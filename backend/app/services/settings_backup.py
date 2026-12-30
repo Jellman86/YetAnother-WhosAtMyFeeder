@@ -18,6 +18,7 @@ from app.config import Settings
 from app.services.notification_links import public_base
 from app.services.refill_mqtt import normalize_refill_topic, reserved_mqtt_topics
 from app.services.second_opinion_policy import canonical_model_id, models_are_same, normalize_secondary_model_id
+from app.services.sso_policy import normalize_recovery_email, normalize_sso_identities
 from app.utils.diagnostic_redaction import REDACTED_VALUE
 from app.utils.integration_url import validated_http_base_url
 
@@ -334,6 +335,44 @@ def validate_and_normalize_imported_settings(
 
     if imported.auth.enabled and not imported.auth.password_hash:
         raise HTTPException(status_code=422, detail=AUTH_PASSWORD_REQUIRED_TO_ENABLE_MESSAGE)
+
+    try:
+        imported.auth.recovery_email = normalize_recovery_email(imported.auth.recovery_email)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"Invalid auth.recovery_email: {exc}") from exc
+
+    try:
+        imported.auth.sso_google_allowed_identities = normalize_sso_identities(
+            "google", imported.auth.sso_google_allowed_identities
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"Invalid auth.sso_google_allowed_identities: {exc}") from exc
+
+    try:
+        imported.auth.sso_github_allowed_identities = normalize_sso_identities(
+            "github", imported.auth.sso_github_allowed_identities
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"Invalid auth.sso_github_allowed_identities: {exc}") from exc
+
+    if imported.auth.sso_google_enabled and (
+        not (imported.auth.sso_google_client_id or "").strip()
+        or not (imported.auth.sso_google_client_secret or "").strip()
+        or not imported.auth.sso_google_allowed_identities
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="Google SSO requires a client ID, client secret, and at least one allowed identity",
+        )
+    if imported.auth.sso_github_enabled and (
+        not (imported.auth.sso_github_client_id or "").strip()
+        or not (imported.auth.sso_github_client_secret or "").strip()
+        or not imported.auth.sso_github_allowed_identities
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="GitHub SSO requires a client ID, client secret, and at least one allowed identity",
+        )
 
     # URL validations matching SettingsUpdate / prepare_update.
     imported.frigate.frigate_url = _validate_http_url_value(

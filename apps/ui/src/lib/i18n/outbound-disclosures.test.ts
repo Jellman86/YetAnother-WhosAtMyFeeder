@@ -79,8 +79,8 @@ const REQUIRED: Record<string, Disclosure[]> = {
     photos_desc: named('Wikimedia', 'iNaturalist', 'IP'),
     osm_desc: named('OpenStreetMap', 'IP'),
     gbif_tiles_desc: named('GBIF', 'IP'),
-    oauth_browser_desc: named('Gmail', 'Outlook', 'iNaturalist'),
-    oauth_server_desc: ['account', ...named('Google', 'Microsoft', 'iNaturalist')],
+    oauth_browser_desc: named('Gmail', 'Outlook', 'iNaturalist', 'Google', 'GitHub'),
+    oauth_server_desc: ['account', ...named('Google', 'Microsoft', 'iNaturalist', 'GitHub')],
     tests_desc: ['saved', 'email', 'token', 'key', ...named('Discord', 'Telegram', 'Pushover', 'placehold.co', 'BirdWeather')],
     diagnostics_desc: named('Frigate', 'iNaturalist', 'YA-WAMF')
 };

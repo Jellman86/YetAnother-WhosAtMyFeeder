@@ -22,6 +22,11 @@ from app.services.bird_model_region_resolver import normalize_bird_model_region
 from app.services.notification_links import public_base
 from app.services.second_opinion_policy import canonical_model_id, models_are_same, normalize_secondary_model_id
 from app.services.refill_mqtt import normalize_refill_topic, reserved_mqtt_topics
+from app.services.sso_policy import (
+    normalize_recovery_email,
+    normalize_sso_identities,
+    sso_access_revoked,
+)
 from app.utils.blocked_species import apply_blocked_list_edits, blocked_label_identity, blocked_species_identity
 
 if TYPE_CHECKING:
@@ -618,6 +623,102 @@ def prepare_update(current: Settings, update: "SettingsUpdate", username: str) -
 
     if "auth_session_expiry_hours" in fields_set and update.auth_session_expiry_hours is not None:
         candidate.auth.session_expiry_hours = update.auth_session_expiry_hours
+    if "auth_recovery_email" in fields_set:
+        try:
+            normalized_recovery = normalize_recovery_email(update.auth_recovery_email)
+        except ValueError as exc:
+            raise field_rejected("auth_recovery_email", str(exc)) from exc
+        if candidate.auth.recovery_email != normalized_recovery:
+            audit_events.append(
+                (
+                    "AUTH_AUDIT: Recovery email updated",
+                    {
+                        "event_type": "recovery_email_updated",
+                        "configured": bool(normalized_recovery),
+                        "changed_by": username,
+                    },
+                )
+            )
+        candidate.auth.recovery_email = normalized_recovery
+
+    if "auth_sso_google_enabled" in fields_set and update.auth_sso_google_enabled is not None:
+        if candidate.auth.sso_google_enabled != update.auth_sso_google_enabled:
+            audit_events.append(
+                (
+                    "AUTH_AUDIT: Google SSO toggled",
+                    {
+                        "event_type": "sso_toggled",
+                        "provider": "google",
+                        "enabled": update.auth_sso_google_enabled,
+                        "changed_by": username,
+                    },
+                )
+            )
+        candidate.auth.sso_google_enabled = update.auth_sso_google_enabled
+    if "auth_sso_google_client_id" in fields_set:
+        candidate.auth.sso_google_client_id = (update.auth_sso_google_client_id or "").strip() or None
+    if "auth_sso_google_client_secret" in fields_set and should_update_secret(update.auth_sso_google_client_secret):
+        candidate.auth.sso_google_client_secret = (update.auth_sso_google_client_secret or "").strip() or None
+    if "auth_sso_google_allowed_identities" in fields_set:
+        try:
+            candidate.auth.sso_google_allowed_identities = normalize_sso_identities(
+                "google", update.auth_sso_google_allowed_identities
+            )
+        except ValueError as exc:
+            raise field_rejected("auth_sso_google_allowed_identities", str(exc)) from exc
+
+    if "auth_sso_github_enabled" in fields_set and update.auth_sso_github_enabled is not None:
+        if candidate.auth.sso_github_enabled != update.auth_sso_github_enabled:
+            audit_events.append(
+                (
+                    "AUTH_AUDIT: GitHub SSO toggled",
+                    {
+                        "event_type": "sso_toggled",
+                        "provider": "github",
+                        "enabled": update.auth_sso_github_enabled,
+                        "changed_by": username,
+                    },
+                )
+            )
+        candidate.auth.sso_github_enabled = update.auth_sso_github_enabled
+    if "auth_sso_github_client_id" in fields_set:
+        candidate.auth.sso_github_client_id = (update.auth_sso_github_client_id or "").strip() or None
+    if "auth_sso_github_client_secret" in fields_set and should_update_secret(update.auth_sso_github_client_secret):
+        candidate.auth.sso_github_client_secret = (update.auth_sso_github_client_secret or "").strip() or None
+    if "auth_sso_github_allowed_identities" in fields_set:
+        try:
+            candidate.auth.sso_github_allowed_identities = normalize_sso_identities(
+                "github", update.auth_sso_github_allowed_identities
+            )
+        except ValueError as exc:
+            raise field_rejected("auth_sso_github_allowed_identities", str(exc)) from exc
+
+    # Fail closed: enabling an SSO provider requires OAuth credentials and at least one allowed owner identity.
+    if candidate.auth.sso_google_enabled:
+        if not (candidate.auth.sso_google_client_id or "").strip():
+            raise field_rejected("auth_sso_google_client_id", "Google client ID is required when Google SSO is enabled")
+        if not (candidate.auth.sso_google_client_secret or "").strip():
+            raise field_rejected(
+                "auth_sso_google_client_secret", "Google client secret is required when Google SSO is enabled"
+            )
+        if not candidate.auth.sso_google_allowed_identities:
+            raise field_rejected(
+                "auth_sso_google_allowed_identities",
+                "Add at least one verified Google email or sub:<id> before enabling Google SSO",
+            )
+    if candidate.auth.sso_github_enabled:
+        if not (candidate.auth.sso_github_client_id or "").strip():
+            raise field_rejected("auth_sso_github_client_id", "GitHub client ID is required when GitHub SSO is enabled")
+        if not (candidate.auth.sso_github_client_secret or "").strip():
+            raise field_rejected(
+                "auth_sso_github_client_secret", "GitHub client secret is required when GitHub SSO is enabled"
+            )
+        if not candidate.auth.sso_github_allowed_identities:
+            raise field_rejected(
+                "auth_sso_github_allowed_identities",
+                "Add at least one verified GitHub email or id:<numeric_id> before enabling GitHub SSO",
+            )
+
     if "trusted_proxy_hosts" in fields_set and update.trusted_proxy_hosts is not None:
         candidate.system.trusted_proxy_hosts = update.trusted_proxy_hosts
     if "beta_garden_animals" in fields_set and update.beta_garden_animals is not None:
@@ -871,7 +972,7 @@ async def apply_update(current: Settings, candidate: Settings) -> None:
     credentials_changed = any(
         getattr(current.auth, field) != getattr(candidate.auth, field)
         for field in ("enabled", "username", "password_hash")
-    )
+    ) or sso_access_revoked(current.auth, candidate.auth)
     candidate.auth.session_version = current.auth.session_version + int(credentials_changed)
     await candidate.save()
     publish_settings(current, candidate)

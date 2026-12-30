@@ -1976,6 +1976,11 @@
             "title": "Needs Initial Setup",
             "type": "boolean"
           },
+          "password_reset_available": {
+            "default": false,
+            "title": "Password Reset Available",
+            "type": "boolean"
+          },
           "public_access_allow_clip_downloads": {
             "default": false,
             "title": "Public Access Allow Clip Downloads",
@@ -2016,6 +2021,17 @@
             "default": false,
             "title": "Scientific Name Primary",
             "type": "boolean"
+          },
+          "sso_providers": {
+            "items": {
+              "enum": [
+                "google",
+                "github"
+              ],
+              "type": "string"
+            },
+            "title": "Sso Providers",
+            "type": "array"
           },
           "time_format": {
             "default": "locale",
@@ -18381,6 +18397,46 @@
         "title": "OverallVerdict",
         "type": "object"
       },
+      "PasswordResetConfirmRequest": {
+        "description": "Complete a password reset using a single-use recovery token.",
+        "properties": {
+          "new_password": {
+            "description": "New passwords must use 72 UTF-8 bytes or fewer",
+            "maxLength": 128,
+            "minLength": 8,
+            "title": "New Password",
+            "type": "string"
+          },
+          "token": {
+            "maxLength": 256,
+            "minLength": 16,
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "new_password"
+        ],
+        "title": "PasswordResetConfirmRequest",
+        "type": "object"
+      },
+      "PasswordResetRequest": {
+        "description": "Unauthenticated request for a self-service owner password reset link.",
+        "properties": {
+          "identifier": {
+            "maxLength": 254,
+            "minLength": 1,
+            "title": "Identifier",
+            "type": "string"
+          }
+        },
+        "required": [
+          "identifier"
+        ],
+        "title": "PasswordResetRequest",
+        "type": "object"
+      },
       "PortraitDay": {
         "properties": {
           "date": {
@@ -20412,6 +20468,17 @@
             "title": "Auth Has Password",
             "type": "boolean"
           },
+          "auth_recovery_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Recovery Email"
+          },
           "auth_session_expiry_hours": {
             "anyOf": [
               {
@@ -20422,6 +20489,100 @@
               }
             ],
             "title": "Auth Session Expiry Hours"
+          },
+          "auth_sso_github_allowed_identities": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Sso Github Allowed Identities"
+          },
+          "auth_sso_github_client_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Sso Github Client Id"
+          },
+          "auth_sso_github_client_secret": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Sso Github Client Secret"
+          },
+          "auth_sso_github_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Sso Github Enabled"
+          },
+          "auth_sso_google_allowed_identities": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Sso Google Allowed Identities"
+          },
+          "auth_sso_google_client_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Sso Google Client Id"
+          },
+          "auth_sso_google_client_secret": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Sso Google Client Secret"
+          },
+          "auth_sso_google_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Sso Google Enabled"
           },
           "auth_username": {
             "anyOf": [
@@ -22811,6 +22972,19 @@
             "description": "New passwords must use 72 UTF-8 bytes or fewer",
             "title": "Auth Password"
           },
+          "auth_recovery_email": {
+            "anyOf": [
+              {
+                "maxLength": 254,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Owner recovery email address for self-service password reset",
+            "title": "Auth Recovery Email"
+          },
           "auth_session_expiry_hours": {
             "anyOf": [
               {
@@ -22823,6 +22997,112 @@
               }
             ],
             "title": "Auth Session Expiry Hours"
+          },
+          "auth_sso_github_allowed_identities": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Verified GitHub email addresses or id:<numeric_id> entries permitted to sign in as owner",
+            "title": "Auth Sso Github Allowed Identities"
+          },
+          "auth_sso_github_client_id": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "GitHub OAuth2 client ID",
+            "title": "Auth Sso Github Client Id"
+          },
+          "auth_sso_github_client_secret": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "GitHub OAuth2 client secret",
+            "title": "Auth Sso Github Client Secret"
+          },
+          "auth_sso_github_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Enable opt-in GitHub OAuth2 owner sign-in",
+            "title": "Auth Sso Github Enabled"
+          },
+          "auth_sso_google_allowed_identities": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Verified Google email addresses or sub:<id> entries permitted to sign in as owner",
+            "title": "Auth Sso Google Allowed Identities"
+          },
+          "auth_sso_google_client_id": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Google OAuth2 client ID",
+            "title": "Auth Sso Google Client Id"
+          },
+          "auth_sso_google_client_secret": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Google OAuth2 client secret",
+            "title": "Auth Sso Google Client Secret"
+          },
+          "auth_sso_google_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Enable opt-in Google OAuth2 owner sign-in",
+            "title": "Auth Sso Google Enabled"
           },
           "auth_username": {
             "anyOf": [
@@ -26689,6 +26969,22 @@
           "recent_sightings"
         ],
         "title": "SpeciesStats",
+        "type": "object"
+      },
+      "SsoExchangeRequest": {
+        "description": "Exchange a single-use SSO callback code for an owner session.",
+        "properties": {
+          "code": {
+            "maxLength": 256,
+            "minLength": 16,
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "SsoExchangeRequest",
         "type": "object"
       },
       "StartRunRequest": {
@@ -30943,6 +31239,90 @@
         ]
       }
     },
+    "/api/auth/password-reset/confirm": {
+      "post": {
+        "description": "Confirm a password reset token, update the owner password, and revoke existing sessions.",
+        "operationId": "password_reset_confirm_api_auth_password_reset_confirm_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordResetConfirmRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Password Reset Confirm",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/password-reset/request": {
+      "post": {
+        "description": "Request a self-service password reset email.\n\nAlways responds uniformly so callers cannot determine whether an account or\nrecovery email exists or whether SMTP delivery is configured.",
+        "operationId": "password_reset_request_api_auth_password_reset_request_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordResetRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Password Reset Request",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/api/auth/session-cookie": {
       "post": {
         "description": "Attach the caller's existing session to the browser as the media cookie.\n\nBrowsers that signed in before the cookie existed still hold a bearer token;\nthe app calls this once on load so their images keep working without a new\nlogin. Only a Bearer session qualifies: the cookie is not accepted here, so\na media-scoped cookie can never widen its own reach.",
@@ -30965,6 +31345,188 @@
           }
         ],
         "summary": "Create Session Cookie",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/sso/exchange": {
+      "post": {
+        "description": "Redeem a single-use browser-bound SSO code for an owner JWT and session cookie.",
+        "operationId": "sso_exchange_api_auth_sso_exchange_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SsoExchangeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Sso Exchange",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/sso/{provider}/authorize": {
+      "get": {
+        "description": "Start an opt-in Google or GitHub OAuth2 owner sign-in flow with CSRF state and PKCE.",
+        "operationId": "sso_authorize_api_auth_sso__provider__authorize_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider",
+            "required": true,
+            "schema": {
+              "enum": [
+                "google",
+                "github"
+              ],
+              "title": "Provider",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthAuthorizeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Sso Authorize",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/sso/{provider}/callback": {
+      "get": {
+        "description": "Handle Google or GitHub OAuth2 callback, enforce verified owner allow-list, and issue exchange code.",
+        "operationId": "sso_callback_api_auth_sso__provider__callback_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider",
+            "required": true,
+            "schema": {
+              "enum": [
+                "google",
+                "github"
+              ],
+              "title": "Provider",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "code",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Code"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "in": "query",
+            "name": "error",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Error"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Sso Callback",
         "tags": [
           "auth"
         ]

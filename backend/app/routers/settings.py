@@ -41,7 +41,7 @@ from app.services.settings_backup import (
 from app.auth import (
     AuthContext,
     require_owner,
-    validate_bcrypt_password_length,
+    validate_password_policy,
 )
 from app.database import get_db
 from app.models.public_settings import PublicSettings, build_public_settings
@@ -1334,6 +1334,25 @@ class SettingsUpdate(BaseModel):
         description="New passwords must use 72 UTF-8 bytes or fewer",
     )
     auth_session_expiry_hours: Optional[int] = Field(None, ge=1, le=720)
+    auth_recovery_email: Optional[str] = Field(
+        None, max_length=254, description="Owner recovery email address for self-service password reset"
+    )
+    auth_sso_google_enabled: Optional[bool] = Field(None, description="Enable opt-in Google OAuth2 owner sign-in")
+    auth_sso_google_client_id: Optional[str] = Field(None, max_length=256, description="Google OAuth2 client ID")
+    auth_sso_google_client_secret: Optional[str] = Field(
+        None, max_length=512, description="Google OAuth2 client secret"
+    )
+    auth_sso_google_allowed_identities: Optional[List[str]] = Field(
+        None, description="Verified Google email addresses or sub:<id> entries permitted to sign in as owner"
+    )
+    auth_sso_github_enabled: Optional[bool] = Field(None, description="Enable opt-in GitHub OAuth2 owner sign-in")
+    auth_sso_github_client_id: Optional[str] = Field(None, max_length=256, description="GitHub OAuth2 client ID")
+    auth_sso_github_client_secret: Optional[str] = Field(
+        None, max_length=512, description="GitHub OAuth2 client secret"
+    )
+    auth_sso_github_allowed_identities: Optional[List[str]] = Field(
+        None, description="Verified GitHub email addresses or id:<numeric_id> entries permitted to sign in as owner"
+    )
     trusted_proxy_hosts: Optional[List[str]] = None
     beta_garden_animals: Optional[bool] = None
 
@@ -1353,17 +1372,7 @@ class SettingsUpdate(BaseModel):
         """Validate password strength."""
         if v is None or not v:  # Allow empty string to mean "don't change"
             return v
-
-        if len(v) < 8:
-            raise ValueError("Password must be at least 8 characters long")
-
-        validate_bcrypt_password_length(v)
-
-        # Check for basic complexity (at least one letter and one number)
-        if not re.search(r"[A-Za-z]", v) or not re.search(r"\d", v):
-            raise ValueError("Password must contain at least one letter and one number")
-
-        return v
+        return validate_password_policy(v)
 
     # Public access
     public_access_enabled: Optional[bool] = None
@@ -2186,6 +2195,15 @@ async def get_settings(auth: AuthContext = Depends(require_owner)):
         "auth_username": settings.auth.username,
         "auth_has_password": settings.auth.password_hash is not None,
         "auth_session_expiry_hours": settings.auth.session_expiry_hours,
+        "auth_recovery_email": settings.auth.recovery_email,
+        "auth_sso_google_enabled": settings.auth.sso_google_enabled,
+        "auth_sso_google_client_id": settings.auth.sso_google_client_id,
+        "auth_sso_google_client_secret": "***REDACTED***" if settings.auth.sso_google_client_secret else None,
+        "auth_sso_google_allowed_identities": settings.auth.sso_google_allowed_identities,
+        "auth_sso_github_enabled": settings.auth.sso_github_enabled,
+        "auth_sso_github_client_id": settings.auth.sso_github_client_id,
+        "auth_sso_github_client_secret": "***REDACTED***" if settings.auth.sso_github_client_secret else None,
+        "auth_sso_github_allowed_identities": settings.auth.sso_github_allowed_identities,
         "trusted_proxy_hosts": settings.system.trusted_proxy_hosts,
         "debug_ui_enabled": settings.system.debug_ui_enabled,
         "beta_garden_animals": settings.system.beta_garden_animals,
@@ -2242,6 +2260,10 @@ async def _update_settings(
     for message, fields in prepared.audit_events:
         log.info(message, **fields)
     fields_set = update.model_fields_set
+    if "auth_password" in fields_set and update.auth_password:
+        from app.services.password_reset_service import invalidate_outstanding_reset_tokens
+
+        await invalidate_outstanding_reset_tokens()
     execution_mode_changed = prepared.execution_mode_changed
     if settings.telemetry.enabled:
         background_tasks.add_task(telemetry_service.force_heartbeat)

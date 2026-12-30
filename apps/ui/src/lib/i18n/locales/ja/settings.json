@@ -696,7 +696,29 @@
     "avatar_saving": "保存中…",
     "avatar_too_large": "ファイルが8 MBを超えています。小さい画像を選んでください。",
     "avatar_failed": "このファイルは画像として使えません。JPEGかPNGを試してください。",
-    "off_status": "サインインがオフのため、このアドレスを開ける人は誰でも、すべてを見てすべての設定を変更できます。"
+    "off_status": "サインインがオフのため、このアドレスを開ける人は誰でも、すべてを見てすべての設定を変更できます。",
+    "recovery_email": "復旧用メールアドレス",
+    "recovery_email_desc": "サインイン画面でパスワードリセットを使ったときの送信先です。空欄にするとサーバー上の手動復旧のみ有効になります。",
+    "recovery_email_placeholder": "owner@example.com",
+    "recovery_email_ready": "設定済みのメールチャネルからパスワードリセットリンクを送信できます。",
+    "recovery_email_needs_email": "リセットメールを送信するには、設定 → 通知 でメールを設定して有効にしてください。config.json による手動復旧も引き続き利用できます。",
+    "sso_title": "シングルサインイン (Google と GitHub)",
+    "sso_intro": "既定ではオフです。下に明示的に登録された確認済みメールアドレスまたはプロバイダー ID を持つアカウントのみがオーナーとしてサインインできます。パスワードでのサインインも復旧用に引き続き利用できます。",
+    "sso_callback_url": "承認済みリダイレクト URI",
+    "sso_google_enabled": "Google でサインイン",
+    "sso_google_enabled_desc": "登録した Google アカウントのオーナーサインインを許可します。",
+    "sso_google_client_id": "Google クライアント ID",
+    "sso_google_client_secret": "Google クライアントシークレット",
+    "sso_google_allowed": "許可する Google アカウント",
+    "sso_google_allowed_desc": "必須。確認済み Google メールアドレスまたは Google サブジェクト ID (sub:123456) をカンマ区切りで入力します。未登録のアカウントは拒否されます。",
+    "sso_google_allowed_placeholder": "owner@example.com, sub:123456789",
+    "sso_github_enabled": "GitHub でサインイン",
+    "sso_github_enabled_desc": "登録した GitHub アカウントのオーナーサインインを許可します。",
+    "sso_github_client_id": "GitHub クライアント ID",
+    "sso_github_client_secret": "GitHub クライアントシークレット",
+    "sso_github_allowed": "許可する GitHub アカウント",
+    "sso_github_allowed_desc": "必須。確認済み GitHub メールアドレスまたは数値ユーザー ID (id:123456) をカンマ区切りで入力します。ユーザー名のみの指定は受け付けません。",
+    "sso_github_allowed_placeholder": "owner@example.com, id:123456"
   },
   "public_access": {
     "title": "公開アクセス",
@@ -1784,7 +1806,14 @@
     "refused": "受け付けられませんでした: {reason}。値を変えてもう一度保存してください。",
     "out_of_range": "{min} から {max} までの値を入力してください。",
     "out_of_range_percent": "{min}% から {max}% までの値を入力してください。",
-    "refill_topic": "# や + を含まず、$ で始まらず、Frigate や BirdNET-Go のトピックでもない、正確なトピックを 1 つ使ってください (例: yawamf/refill)。"
+    "refill_topic": "# や + を含まず、$ で始まらず、Frigate や BirdNET-Go のトピックでもない、正確なトピックを 1 つ使ってください (例: yawamf/refill)。",
+    "auth_recovery_email": "有効なメールアドレスを入力するか、空欄にしてください。",
+    "auth_sso_google_client_id": "Google でサインインを有効にする前に Google OAuth クライアント ID を入力してください。",
+    "auth_sso_google_client_secret": "Google でサインインを有効にする前に Google OAuth クライアントシークレットを入力してください。",
+    "auth_sso_google_allowed_identities": "確認済み Google メールアドレスまたは sub:<id> を1つ以上入力してください。",
+    "auth_sso_github_client_id": "GitHub でサインインを有効にする前に GitHub OAuth クライアント ID を入力してください。",
+    "auth_sso_github_client_secret": "GitHub でサインインを有効にする前に GitHub OAuth クライアントシークレットを入力してください。",
+    "auth_sso_github_allowed_identities": "確認済み GitHub メールアドレスまたは id:<数値ID> を1つ以上入力してください。"
   },
   "secret_fields": {
     "mqtt_password": "MQTT パスワード",
@@ -1802,7 +1831,9 @@
     "notifications_telegram_chat_id": "Telegram チャット ID",
     "notifications_email_gmail_client_secret": "Gmail クライアントシークレット",
     "notifications_email_outlook_client_secret": "Outlook クライアントシークレット",
-    "notifications_email_smtp_password": "SMTP パスワード"
+    "notifications_email_smtp_password": "SMTP パスワード",
+    "auth_sso_google_client_secret": "Google SSO クライアントシークレット",
+    "auth_sso_github_client_secret": "GitHub SSO クライアントシークレット"
   },
   "models": {
     "testing_open": "モデル評価を開く",

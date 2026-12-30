@@ -52,7 +52,38 @@ private storage.
 
 ## Password Reset
 
-Currently, there is no email-based "Forgot Password" flow. If you lose your password, you must reset it manually via the server file system.
+### Self-service password reset (email)
+
+When authentication is enabled, you can opt in to email-based password recovery without needing
+shell access to the server:
+
+1. Configure and turn on **Email** under **Settings → Notifications** (either Traditional SMTP or
+   Gmail/Outlook OAuth).
+2. In **Settings → Access & privacy → Sign-in**, enter a **Recovery email** address and click
+   **Save changes**.
+3. If you forget your password, open **Forgot password?** on the sign-in screen and enter your
+   owner username or recovery email.
+
+Security properties of self-service reset:
+
+- **Non-enumerating response:** requesting a reset always returns the same generic success message
+  regardless of whether the username or email matches.
+- **Short-lived, single-use, hashed tokens:** reset tokens are 32 bytes of OS randomness valid for
+  15 minutes, stored in SQLite only as SHA-256 digests, and invalidated as soon as one is redeemed
+  or a new reset is requested.
+- **Password policy and session revocation:** the replacement password must satisfy the owner
+  password policy (at least 8 characters, at least one letter and one number, at most 72 UTF-8
+  bytes). Completing a reset revokes all existing owner JWTs, media cookies, and unused stream
+  tickets across restarts.
+- **Rate limits:** reset requests are limited to 3 per minute and 10 per hour per client address;
+  reset confirmations are limited to 5 per minute and 20 per hour.
+- **Link base URL:** reset links use `notifications.instance_url` (or `public_access.external_base_url`)
+  when configured, falling back to the trusted request origin.
+
+### Manual recovery fallback (`config.json`)
+
+If email is not configured or cannot be delivered, you can still reset the owner password directly
+from the server file system:
 
 1. Access your server through SSH or direct access.
 2. Stop YA-WAMF so it cannot overwrite the file while you edit it.
@@ -77,6 +108,45 @@ has already completed setup does not reopen the wizard.
   }
 }
 ```
+
+## Single Sign-In (Google & GitHub OAuth2)
+
+Optional OAuth2 single sign-in is **off by default** and keeps your owner password enabled as a
+local recovery fallback.
+
+### Setup
+
+1. Create an OAuth 2.0 Web application in Google Cloud Console and/or a GitHub OAuth App.
+2. Register the exact authorized redirect URI shown under **Settings → Access & privacy → Sign-in →
+   Single sign-in (Google & GitHub)**:
+   - Google: `<your-base-url>/api/auth/sso/google/callback`
+   - GitHub: `<your-base-url>/api/auth/sso/github/callback`
+3. In **Settings → Access & privacy → Sign-in → Single sign-in (Google & GitHub)**, enable the
+   provider, paste the **Client ID** and **Client secret**, and add at least one allowed owner
+   identity.
+4. Click **Save changes**. The **Sign in with Google** and/or **Sign in with GitHub** buttons then
+   appear on the sign-in screen.
+
+### Owner identity binding (fail-closed)
+
+YA-WAMF has a single owner role, so configuring OAuth credentials alone never lets an arbitrary
+Google or GitHub account sign in:
+
+- **Explicit allow-list required:** turning on Google or GitHub SSO fails validation unless at
+  least one allowed identity is configured. If the allow-list is empty at runtime, callbacks fail
+  closed.
+- **Google allowed identities:** verified email addresses (`owner@example.com`, requiring
+  `email_verified: true` from Google) or stable Google subject IDs (`sub:1234567890`).
+- **GitHub allowed identities:** verified email addresses (`owner@example.com`, checked via
+  GitHub `/user/emails` with `verified: true`) or immutable numeric GitHub user IDs
+  (`id:123456`). Mutable GitHub usernames are never accepted on their own.
+- **CSRF, PKCE, and token handling:** authorize requests generate a 32-byte random `state` bound
+  to an `HttpOnly` browser cookie and PKCE S256 verifier. Callbacks issue a 60-second single-use,
+  cookie-bound exchange code delivered in the URL fragment (`#sso_code=`) and swapped via
+  `POST /api/auth/sso/exchange`, so session JWTs never appear in URLs or server access logs.
+- **Secret redaction and session revocation:** client secrets are returned as `***REDACTED***` in
+  Settings API responses, preserved on partial settings saves, and never written to logs. Disabling
+  an SSO provider or removing an entry from its allowed identities revokes existing owner sessions.
 
 ## Public Access (the guest view)
 

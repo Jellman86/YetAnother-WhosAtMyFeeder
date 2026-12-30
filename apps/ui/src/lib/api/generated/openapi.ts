@@ -293,6 +293,7 @@ export interface components {
     location_temperature_unit?: string;
     location_weather_unit_system?: string;
     needs_initial_setup?: boolean;
+    password_reset_available?: boolean;
     public_access_allow_clip_downloads?: boolean;
     public_access_enabled: boolean;
     public_access_rate_limit_per_minute?: number;
@@ -301,6 +302,7 @@ export interface components {
     public_access_show_clips?: boolean;
     public_access_show_snapshots?: boolean;
     scientific_name_primary?: boolean;
+    sso_providers?: Array<"google" | "github">;
     time_format?: string;
     username?: string | null;
 };
@@ -2529,6 +2531,13 @@ export interface components {
     state: "ok" | "degraded" | "unknown";
     subsystem?: "mqtt" | "frigate" | "classifier" | "finder" | "audio" | "storage" | "notifications" | null;
 };
+    PasswordResetConfirmRequest: {
+    new_password: string;
+    token: string;
+};
+    PasswordResetRequest: {
+    identifier: string;
+};
     PortraitDay: {
     date: string;
     visits: number;
@@ -2824,7 +2833,16 @@ export interface components {
     audio_topic?: string;
     auth_enabled?: boolean | null;
     auth_has_password?: boolean;
+    auth_recovery_email?: string | null;
     auth_session_expiry_hours?: number | null;
+    auth_sso_github_allowed_identities?: Array<string> | null;
+    auth_sso_github_client_id?: string | null;
+    auth_sso_github_client_secret?: string | null;
+    auth_sso_github_enabled?: boolean | null;
+    auth_sso_google_allowed_identities?: Array<string> | null;
+    auth_sso_google_client_id?: string | null;
+    auth_sso_google_client_secret?: string | null;
+    auth_sso_google_enabled?: boolean | null;
     auth_username?: string | null;
     auto_analyze_unknowns?: boolean;
     auto_analyze_unknowns_time?: string;
@@ -3061,7 +3079,16 @@ export interface components {
     audio_topic?: string;
     auth_enabled?: boolean | null;
     auth_password?: string | null;
+    auth_recovery_email?: string | null;
     auth_session_expiry_hours?: number | null;
+    auth_sso_github_allowed_identities?: Array<string> | null;
+    auth_sso_github_client_id?: string | null;
+    auth_sso_github_client_secret?: string | null;
+    auth_sso_github_enabled?: boolean | null;
+    auth_sso_google_allowed_identities?: Array<string> | null;
+    auth_sso_google_client_id?: string | null;
+    auth_sso_google_client_secret?: string | null;
+    auth_sso_google_enabled?: boolean | null;
     auth_username?: string | null;
     auto_analyze_unknowns?: boolean;
     auto_analyze_unknowns_time?: string;
@@ -3473,6 +3500,9 @@ export interface components {
     species_name: string;
     taxa_id?: number | null;
     total_sightings: number;
+};
+    SsoExchangeRequest: {
+    code: string;
 };
     StartRunRequest: {
     compat_only?: boolean;
@@ -4138,6 +4168,24 @@ export interface paths {
       response: components['schemas']['MessageResponse'];
     };
   };
+  "/api/auth/password-reset/confirm": {
+    post: {
+      operationId: "password_reset_confirm_api_auth_password_reset_confirm_post";
+      path: never;
+      query: never;
+      requestBody: components['schemas']['PasswordResetConfirmRequest'];
+      response: components['schemas']['MessageResponse'];
+    };
+  };
+  "/api/auth/password-reset/request": {
+    post: {
+      operationId: "password_reset_request_api_auth_password_reset_request_post";
+      path: never;
+      query: never;
+      requestBody: components['schemas']['PasswordResetRequest'];
+      response: components['schemas']['MessageResponse'];
+    };
+  };
   "/api/auth/session-cookie": {
     post: {
       operationId: "create_session_cookie_api_auth_session_cookie_post";
@@ -4145,6 +4193,41 @@ export interface paths {
       query: never;
       requestBody: unknown;
       response: components['schemas']['MessageResponse'];
+    };
+  };
+  "/api/auth/sso/exchange": {
+    post: {
+      operationId: "sso_exchange_api_auth_sso_exchange_post";
+      path: never;
+      query: never;
+      requestBody: components['schemas']['SsoExchangeRequest'];
+      response: components['schemas']['LoginResponse'];
+    };
+  };
+  "/api/auth/sso/{provider}/authorize": {
+    get: {
+      operationId: "sso_authorize_api_auth_sso__provider__authorize_get";
+      path: {
+    provider: "google" | "github";
+};
+      query: never;
+      requestBody: unknown;
+      response: components['schemas']['OAuthAuthorizeResponse'];
+    };
+  };
+  "/api/auth/sso/{provider}/callback": {
+    get: {
+      operationId: "sso_callback_api_auth_sso__provider__callback_get";
+      path: {
+    provider: "google" | "github";
+};
+      query: {
+    code?: string | null;
+    error?: string | null;
+    state?: string | null;
+};
+      requestBody: unknown;
+      response: unknown;
     };
   };
   "/api/auth/status": {

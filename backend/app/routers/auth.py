@@ -2,10 +2,12 @@
 
 import aiosqlite
 import asyncio
-from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status, Request
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status, Request
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
-from typing import Optional
+from typing import Literal, Optional
 from datetime import datetime
+from urllib.parse import urlsplit
 import structlog
 import secrets
 import os
@@ -20,19 +22,47 @@ from app.auth import (
     verify_token,
     require_owner,
     get_auth_context,
-    validate_bcrypt_password_length,
+    validate_password_policy,
     set_session_cookie,
     clear_session_cookie,
 )
 from app.config import Settings, settings
 from app.services import avatar_service
+from app.services.password_reset_service import (
+    confirm_password_reset,
+    is_password_reset_available,
+    request_password_reset,
+    resolve_public_base_url,
+)
 from app.services.settings_update import commit_settings_change
+from app.services.sso_policy import (
+    SsoProvider,
+    available_sso_providers,
+    generate_pkce_pair,
+    is_sso_provider_ready,
+    match_github_identity,
+    match_google_identity,
+)
+from app.services.sso_service import SsoProviderError, build_authorization_url, exchange_code_and_fetch_identity
+from app.services.sso_state import (
+    SSO_EXCHANGE_COOKIE,
+    SSO_EXCHANGE_TTL_SECONDS,
+    SSO_NONCE_COOKIE,
+    SSO_STATE_TTL_SECONDS,
+    sso_auth_states,
+    sso_exchange_codes,
+)
 from app.services.stream_tickets import STREAM_TICKET_TTL_SECONDS, stream_tickets
 from app.database import get_db
-from app.models import MessageResponse
+from app.models import MessageResponse, OAuthAuthorizeResponse
 from app.repositories.oauth_token_repository import OAuthTokenRepository
 from app.utils.enrichment import get_effective_enrichment_settings, is_ebird_active
-from app.ratelimit import login_rate_limit
+from app.ratelimit import (
+    login_rate_limit,
+    password_reset_confirm_rate_limit,
+    password_reset_request_rate_limit,
+)
+from slowapi.util import get_remote_address
 
 router = APIRouter()
 log = structlog.get_logger()
@@ -116,6 +146,37 @@ class AuthStatusResponse(BaseModel):
     avatar_version: Optional[int] = None
     needs_initial_setup: bool = False
     https_warning: bool = False  # True if auth enabled over HTTP
+    password_reset_available: bool = False
+    sso_providers: list[Literal["google", "github"]] = Field(default_factory=list)
+
+
+class PasswordResetRequest(BaseModel):
+    """Unauthenticated request for a self-service owner password reset link."""
+
+    identifier: str = Field(..., min_length=1, max_length=254)
+
+
+class PasswordResetConfirmRequest(BaseModel):
+    """Complete a password reset using a single-use recovery token."""
+
+    token: str = Field(..., min_length=16, max_length=256)
+    new_password: str = Field(
+        ...,
+        min_length=8,
+        max_length=128,
+        description="New passwords must use 72 UTF-8 bytes or fewer",
+    )
+
+    @field_validator("new_password")
+    @classmethod
+    def validate_new_password(cls, value: str) -> str:
+        return validate_password_policy(value)
+
+
+class SsoExchangeRequest(BaseModel):
+    """Exchange a single-use SSO callback code for an owner session."""
+
+    code: str = Field(..., min_length=16, max_length=256)
 
 
 class InitialPasswordRequest(BaseModel):
@@ -144,17 +205,7 @@ class InitialPasswordRequest(BaseModel):
         """Validate password strength."""
         if v is None:
             return v
-
-        if len(v) < 8:
-            raise ValueError("Password must be at least 8 characters long")
-
-        validate_bcrypt_password_length(v)
-
-        # Check for basic complexity (at least one letter and one number)
-        if not re.search(r"[A-Za-z]", v) or not re.search(r"\d", v):
-            raise ValueError("Password must contain at least one letter and one number")
-
-        return v
+        return validate_password_policy(v)
 
     @model_validator(mode="after")
     def require_password_when_enabling_auth(self) -> "InitialPasswordRequest":
@@ -346,6 +397,8 @@ async def get_auth_status(request: Request):
 
     effective_enrichment = get_effective_enrichment_settings()
     ebird_active = is_ebird_active()
+    password_reset_ready = await is_password_reset_available()
+    sso_ready_providers = available_sso_providers(settings.auth)
 
     return AuthStatusResponse(
         auth_required=settings.auth.enabled,
@@ -386,6 +439,8 @@ async def get_auth_status(request: Request):
         avatar_version=avatar_service.avatar_version() if auth_level == AuthLevel.OWNER else None,
         needs_initial_setup=needs_setup,
         https_warning=https_warning,
+        password_reset_available=password_reset_ready,
+        sso_providers=sso_ready_providers,
     )
 
 
@@ -514,3 +569,282 @@ async def logout(response: Response, _auth: AuthContext = Depends(require_owner)
     except aiosqlite.OperationalError:
         pass
     return MessageResponse(message="Logged out successfully. Please clear your token.")
+
+
+PASSWORD_RESET_UNIFORM_RESPONSE = (
+    "If that account has a recovery email configured, a password reset link has been sent."
+)
+SSO_COOKIE_PATH = "/api/auth/sso"
+
+
+@router.post("/auth/password-reset/request", response_model=MessageResponse)
+@password_reset_request_rate_limit()
+async def password_reset_request(request: Request, body: PasswordResetRequest) -> MessageResponse:
+    """Request a self-service password reset email.
+
+    Always responds uniformly so callers cannot determine whether an account or
+    recovery email exists or whether SMTP delivery is configured.
+    """
+    await request_password_reset(
+        body.identifier,
+        request_base_url=str(request.base_url),
+        client_ip=get_remote_address(request),
+    )
+    return MessageResponse(message=PASSWORD_RESET_UNIFORM_RESPONSE)
+
+
+@router.post("/auth/password-reset/confirm", response_model=MessageResponse)
+@password_reset_confirm_rate_limit()
+async def password_reset_confirm(
+    request: Request, body: PasswordResetConfirmRequest, response: Response
+) -> MessageResponse:
+    """Confirm a password reset token, update the owner password, and revoke existing sessions."""
+    completed = await confirm_password_reset(
+        body.token,
+        body.new_password,
+        client_ip=get_remote_address(request),
+    )
+    if not completed:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Reset link is invalid or has expired. Request a new one.",
+        )
+    clear_session_cookie(response)
+    return MessageResponse(message="Password updated. Sign in with your new password.")
+
+
+def _sso_client_credentials(provider: SsoProvider) -> tuple[str, str, list[str]]:
+    if provider == "google":
+        return (
+            (settings.auth.sso_google_client_id or "").strip(),
+            (settings.auth.sso_google_client_secret or "").strip(),
+            list(settings.auth.sso_google_allowed_identities or []),
+        )
+    return (
+        (settings.auth.sso_github_client_id or "").strip(),
+        (settings.auth.sso_github_client_secret or "").strip(),
+        list(settings.auth.sso_github_allowed_identities or []),
+    )
+
+
+def _sso_return_path(request: Request) -> str:
+    base_url = resolve_public_base_url(str(request.base_url))
+    path = urlsplit(base_url).path.rstrip("/")
+    return f"{path}/" if path else "/"
+
+
+def _sso_error_redirect(request: Request, slug: str) -> RedirectResponse:
+    redirect = RedirectResponse(
+        url=f"{_sso_return_path(request)}#sso_error={slug}",
+        status_code=status.HTTP_303_SEE_OTHER,
+        headers={"Cache-Control": "no-store"},
+    )
+    redirect.delete_cookie(SSO_NONCE_COOKIE, path=SSO_COOKIE_PATH)
+    redirect.delete_cookie(SSO_EXCHANGE_COOKIE, path=SSO_COOKIE_PATH)
+    return redirect
+
+
+@router.get("/auth/sso/{provider}/authorize", response_model=OAuthAuthorizeResponse)
+@login_rate_limit()
+async def sso_authorize(provider: SsoProvider, request: Request, response: Response) -> OAuthAuthorizeResponse:
+    """Start an opt-in Google or GitHub OAuth2 owner sign-in flow with CSRF state and PKCE."""
+    if not is_sso_provider_ready(settings.auth, provider):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Single sign-in is not enabled for this provider.",
+        )
+
+    client_id, _client_secret, _allowed = _sso_client_credentials(provider)
+    base_url = resolve_public_base_url(str(request.base_url))
+    redirect_uri = f"{base_url}/api/auth/sso/{provider}/callback"
+    code_verifier, code_challenge = generate_pkce_pair()
+    issued = sso_auth_states.issue(
+        provider,
+        code_verifier=code_verifier,
+        redirect_uri=redirect_uri,
+    )
+    authorization_url = build_authorization_url(
+        provider,
+        client_id=client_id,
+        redirect_uri=redirect_uri,
+        state=issued.state,
+        code_challenge=code_challenge,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    response.set_cookie(
+        SSO_NONCE_COOKIE,
+        issued.browser_nonce,
+        max_age=SSO_STATE_TTL_SECONDS,
+        path=SSO_COOKIE_PATH,
+        httponly=True,
+        secure=request.url.scheme == "https",
+        samesite="lax",
+    )
+    log.info("AUTH_AUDIT: SSO authorization initiated", event_type="sso_authorize", provider=provider)
+    return OAuthAuthorizeResponse(authorization_url=authorization_url, state=issued.state)
+
+
+@router.get("/auth/sso/{provider}/callback")
+@login_rate_limit()
+async def sso_callback(
+    provider: SsoProvider,
+    request: Request,
+    code: Optional[str] = Query(default=None),
+    state: Optional[str] = Query(default=None),
+    error: Optional[str] = Query(default=None),
+) -> RedirectResponse:
+    """Handle Google or GitHub OAuth2 callback, enforce verified owner allow-list, and issue exchange code."""
+    browser_nonce = request.cookies.get(SSO_NONCE_COOKIE)
+    client_ip = get_remote_address(request)
+
+    if not is_sso_provider_ready(settings.auth, provider):
+        log.warning(
+            "AUTH_AUDIT: SSO login rejected",
+            event_type="sso_login_failure",
+            provider=provider,
+            reason="provider_disabled",
+            client_ip=client_ip,
+        )
+        return _sso_error_redirect(request, "disabled")
+
+    if error:
+        sso_auth_states.consume(provider, state, browser_nonce)
+        log.info(
+            "AUTH_AUDIT: SSO login cancelled",
+            event_type="sso_login_cancelled",
+            provider=provider,
+            client_ip=client_ip,
+        )
+        return _sso_error_redirect(request, "cancelled")
+
+    pending = sso_auth_states.consume(provider, state, browser_nonce)
+    if pending is None or not code:
+        log.warning(
+            "AUTH_AUDIT: SSO login rejected",
+            event_type="sso_login_failure",
+            provider=provider,
+            reason="invalid_state",
+            client_ip=client_ip,
+        )
+        return _sso_error_redirect(request, "invalid_state")
+
+    client_id, client_secret, allowed_identities = _sso_client_credentials(provider)
+    try:
+        identity = await exchange_code_and_fetch_identity(
+            provider,
+            code=code,
+            code_verifier=pending.code_verifier,
+            redirect_uri=pending.redirect_uri,
+            client_id=client_id,
+            client_secret=client_secret,
+        )
+    except SsoProviderError:
+        log.warning(
+            "AUTH_AUDIT: SSO login rejected",
+            event_type="sso_login_failure",
+            provider=provider,
+            reason="provider_error",
+            client_ip=client_ip,
+        )
+        return _sso_error_redirect(request, "provider_error")
+
+    if provider == "google":
+        matched, reason = match_google_identity(
+            allowed_identities,
+            subject=identity.subject,
+            email=identity.email,
+            email_verified=identity.email_verified,
+        )
+    else:
+        matched, reason = match_github_identity(
+            allowed_identities,
+            user_id=identity.user_id,
+            verified_emails=identity.verified_emails,
+        )
+
+    if not matched:
+        log.warning(
+            "AUTH_AUDIT: SSO login rejected",
+            event_type="sso_login_failure",
+            provider=provider,
+            reason=reason,
+            client_ip=client_ip,
+        )
+        return _sso_error_redirect(request, "not_authorized")
+
+    issued_exchange = sso_exchange_codes.issue(
+        username=settings.auth.username,
+        provider=provider,
+        session_version=settings.auth.session_version,
+    )
+    redirect = RedirectResponse(
+        url=f"{_sso_return_path(request)}#sso_code={issued_exchange.code}",
+        status_code=status.HTTP_303_SEE_OTHER,
+        headers={"Cache-Control": "no-store"},
+    )
+    redirect.delete_cookie(SSO_NONCE_COOKIE, path=SSO_COOKIE_PATH)
+    redirect.set_cookie(
+        SSO_EXCHANGE_COOKIE,
+        issued_exchange.browser_nonce,
+        max_age=SSO_EXCHANGE_TTL_SECONDS,
+        path=SSO_COOKIE_PATH,
+        httponly=True,
+        secure=request.url.scheme == "https",
+        samesite="lax",
+    )
+    log.info(
+        "AUTH_AUDIT: SSO identity verified",
+        event_type="sso_identity_verified",
+        provider=provider,
+        match_reason=reason,
+        client_ip=client_ip,
+    )
+    return redirect
+
+
+@router.post("/auth/sso/exchange", response_model=LoginResponse)
+@login_rate_limit()
+async def sso_exchange(request: Request, body: SsoExchangeRequest, response: Response) -> LoginResponse:
+    """Redeem a single-use browser-bound SSO code for an owner JWT and session cookie."""
+    response.delete_cookie(SSO_EXCHANGE_COOKIE, path=SSO_COOKIE_PATH)
+    response.headers["Cache-Control"] = "no-store"
+
+    if not settings.auth.enabled or not settings.auth.password_hash:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired sign-in code",
+        )
+
+    exchange_nonce = request.cookies.get(SSO_EXCHANGE_COOKIE)
+    grant = sso_exchange_codes.redeem(
+        body.code.strip(),
+        exchange_nonce,
+        current_session_version=settings.auth.session_version,
+    )
+    if grant is None:
+        log.warning(
+            "AUTH_AUDIT: Login failed - invalid SSO exchange code",
+            event_type="login_failure",
+            auth_method="sso",
+            reason="invalid_exchange_code",
+            client_ip=get_remote_address(request),
+        )
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired sign-in code",
+        )
+
+    token = create_access_token(grant.username, AuthLevel.OWNER)
+    set_session_cookie(response, token, request)
+    log.info(
+        "AUTH_AUDIT: Login successful",
+        username=grant.username,
+        event_type="login_success",
+        auth_method="sso",
+        provider=grant.provider,
+    )
+    return LoginResponse(
+        access_token=token,
+        username=grant.username,
+        expires_in_hours=settings.auth.session_expiry_hours,
+    )

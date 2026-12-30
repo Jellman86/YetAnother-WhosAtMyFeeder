@@ -1,4 +1,5 @@
 import ipaddress
+import json
 import secrets as secrets_lib
 import socket
 from typing import Annotated, Any, Literal, Optional
@@ -6,6 +7,7 @@ from urllib.parse import urlsplit
 
 import structlog
 from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
+from pydantic_settings import NoDecode
 
 from app.services.bird_model_region_resolver import normalize_bird_model_region
 from app.services.garden_domestic_birds import DomesticBirdKey, normalize_domestic_birds
@@ -1266,6 +1268,63 @@ class AuthSettings(BaseModel):
         le=720,  # 30 days max
         description="Session token validity in hours",
     )
+    recovery_email: Optional[str] = Field(
+        default=None,
+        description="Owner recovery email address used for self-service password reset links",
+    )
+    sso_google_enabled: bool = Field(
+        default=False,
+        description="Enable opt-in Google OAuth2 owner sign-in",
+    )
+    sso_google_client_id: Optional[str] = Field(
+        default=None,
+        description="Google OAuth2 client ID for owner sign-in",
+    )
+    sso_google_client_secret: Optional[str] = Field(
+        default=None,
+        description="Google OAuth2 client secret for owner sign-in",
+    )
+    sso_google_allowed_identities: Annotated[list[str], NoDecode] = Field(
+        default_factory=list,
+        description="Verified Google emails or subject IDs (sub:...) permitted to sign in as owner",
+    )
+    sso_github_enabled: bool = Field(
+        default=False,
+        description="Enable opt-in GitHub OAuth2 owner sign-in",
+    )
+    sso_github_client_id: Optional[str] = Field(
+        default=None,
+        description="GitHub OAuth2 client ID for owner sign-in",
+    )
+    sso_github_client_secret: Optional[str] = Field(
+        default=None,
+        description="GitHub OAuth2 client secret for owner sign-in",
+    )
+    sso_github_allowed_identities: Annotated[list[str], NoDecode] = Field(
+        default_factory=list,
+        description="Verified GitHub emails or numeric user IDs (id:...) permitted to sign in as owner",
+    )
+
+    @field_validator("sso_google_allowed_identities", "sso_github_allowed_identities", mode="before")
+    @classmethod
+    def _coerce_sso_identity_list(cls, value: Any) -> list[str]:
+        if value is None:
+            return []
+        if isinstance(value, str):
+            text = value.strip()
+            if not text:
+                return []
+            if text.startswith("["):
+                try:
+                    parsed = json.loads(text)
+                    if isinstance(parsed, list):
+                        return [str(item).strip() for item in parsed if str(item).strip()]
+                except json.JSONDecodeError:
+                    pass
+            return [part.strip() for part in text.split(",") if part.strip()]
+        if isinstance(value, (list, tuple, set)):
+            return [str(item).strip() for item in value if str(item).strip()]
+        return []
 
 
 class PublicAccessSettings(BaseModel):

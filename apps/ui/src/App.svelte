@@ -72,6 +72,7 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
   import { documentTitle, routeIdFor, routeOffersRefresh, type RouteId } from './lib/app/route-title';
   import { createRoutePrefetch } from './lib/app/route-prefetch';
   import { applyRouteNavigation, handleModalPopState } from './lib/utils/modal-history';
+  import { consumeAuthCallbackParams } from './lib/utils/auth-fragment';
 
   // Card analyses are spoken once for the page, aggregated, through the shared announcer below.
   installAnalysisAnnouncements();
@@ -554,12 +555,33 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
           const resolvedPath = path === '' ? '/' : path;
           const canonicalPath = normalizeSettingsRoute(getCanonicalNotificationRoute(resolvedPath) ?? resolvedPath);
           currentRoute = canonicalPath;
-          currentHash = window.location.hash;
-          if (canonicalPath !== resolvedPath) {
-              window.history.replaceState(window.history.state, '', toAppPath(canonicalPath) + currentHash);
+          const authCallback = consumeAuthCallbackParams(window.location.hash, window.location.search);
+          currentHash = authCallback.cleanHash;
+          if (canonicalPath !== resolvedPath || authCallback.hadAuthParams) {
+              window.history.replaceState(
+                  window.history.state,
+                  '',
+                  toAppPath(canonicalPath) + authCallback.cleanSearch + currentHash
+              );
           }
 
-          await authStore.loadStatus();
+          if (authCallback.ssoCode) {
+              try {
+                  await authStore.completeSsoLogin(authCallback.ssoCode);
+              } catch {
+                  authStore.setSsoError('invalid_state');
+                  await authStore.loadStatus();
+                  authStore.requestLogin();
+              }
+          } else {
+              await authStore.loadStatus();
+              if (authCallback.ssoError) {
+                  authStore.setSsoError(authCallback.ssoError);
+                  authStore.requestLogin();
+              } else if (authCallback.resetToken) {
+                  authStore.openPasswordReset(authCallback.resetToken);
+              }
+          }
           if (authStore.statusHealthy) {
               const accessAdjustedPath = canonicalizeNotificationRouteForAccess(currentRoute, authStore.showSettings);
               if (accessAdjustedPath !== currentRoute) {

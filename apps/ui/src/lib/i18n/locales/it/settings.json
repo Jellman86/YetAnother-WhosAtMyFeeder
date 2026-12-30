@@ -696,7 +696,29 @@
     "avatar_saving": "Salvataggio…",
     "avatar_too_large": "Il file supera gli 8 MB. Scegli un'immagine più piccola.",
     "avatar_failed": "Questo file non può essere usato come immagine. Prova un JPEG o un PNG.",
-    "off_status": "L’accesso è disattivato, quindi chiunque possa aprire questo indirizzo può vedere tutto e cambiare ogni impostazione."
+    "off_status": "L’accesso è disattivato, quindi chiunque possa aprire questo indirizzo può vedere tutto e cambiare ogni impostazione.",
+    "recovery_email": "E-mail di recupero",
+    "recovery_email_desc": "Indirizzo a cui vengono inviati i link di reimpostazione della password dalla schermata di accesso. Lascia vuoto per mantenere solo il recupero manuale sul server.",
+    "recovery_email_placeholder": "owner@example.com",
+    "recovery_email_ready": "Pronto a inviare i link di reimpostazione tramite il canale e-mail configurato.",
+    "recovery_email_needs_email": "Per inviare le e-mail di reimpostazione, configura e attiva anche E-mail in Impostazioni → Notifiche. Il recupero manuale tramite config.json resta disponibile.",
+    "sso_title": "Accesso singolo (Google e GitHub)",
+    "sso_intro": "Disattivato per impostazione predefinita. Solo gli account elencati sotto con e-mail verificata o ID del fornitore possono accedere come proprietario. L’accesso con password resta attivo come riserva.",
+    "sso_callback_url": "URI di reindirizzamento autorizzato",
+    "sso_google_enabled": "Accedi con Google",
+    "sso_google_enabled_desc": "Consenti agli account Google elencati di accedere come proprietario.",
+    "sso_google_client_id": "ID client Google",
+    "sso_google_client_secret": "Segreto client Google",
+    "sso_google_allowed": "Account Google consentiti",
+    "sso_google_allowed_desc": "Obbligatorio. Indirizzi e-mail Google verificati o ID soggetto Google (sub:123456) separati da virgole. Chiunque non sia in elenco viene rifiutato.",
+    "sso_google_allowed_placeholder": "owner@example.com, sub:123456789",
+    "sso_github_enabled": "Accedi con GitHub",
+    "sso_github_enabled_desc": "Consenti agli account GitHub elencati di accedere come proprietario.",
+    "sso_github_client_id": "ID client GitHub",
+    "sso_github_client_secret": "Segreto client GitHub",
+    "sso_github_allowed": "Account GitHub consentiti",
+    "sso_github_allowed_desc": "Obbligatorio. Indirizzi e-mail GitHub verificati o ID utente numerici (id:123456) separati da virgole. I soli nomi utente non sono accettati.",
+    "sso_github_allowed_placeholder": "owner@example.com, id:123456"
   },
   "public_access": {
     "title": "Accesso pubblico",
@@ -1784,7 +1806,14 @@
     "refused": "Non accettato: {reason}. Cambia il valore e salva di nuovo.",
     "out_of_range": "Inserisci un valore da {min} a {max}.",
     "out_of_range_percent": "Inserisci un valore da {min}% a {max}%.",
-    "refill_topic": "Usa un solo tema esatto senza # o +, che non inizi con $ e che non sia un tema di Frigate o BirdNET-Go, per esempio yawamf/refill."
+    "refill_topic": "Usa un solo tema esatto senza # o +, che non inizi con $ e che non sia un tema di Frigate o BirdNET-Go, per esempio yawamf/refill.",
+    "auth_recovery_email": "Inserisci un indirizzo e-mail valido oppure lascia il campo vuoto.",
+    "auth_sso_google_client_id": "Inserisci l’ID client OAuth di Google prima di attivare l’accesso con Google.",
+    "auth_sso_google_client_secret": "Inserisci il segreto client OAuth di Google prima di attivare l’accesso con Google.",
+    "auth_sso_google_allowed_identities": "Inserisci almeno un indirizzo e-mail Google verificato o sub:<id>.",
+    "auth_sso_github_client_id": "Inserisci l’ID client OAuth di GitHub prima di attivare l’accesso con GitHub.",
+    "auth_sso_github_client_secret": "Inserisci il segreto client OAuth di GitHub prima di attivare l’accesso con GitHub.",
+    "auth_sso_github_allowed_identities": "Inserisci almeno un indirizzo e-mail GitHub verificato o id:<id_numerico>."
   },
   "secret_fields": {
     "mqtt_password": "Password MQTT",
@@ -1802,7 +1831,9 @@
     "notifications_telegram_chat_id": "ID chat di Telegram",
     "notifications_email_gmail_client_secret": "Segreto client di Gmail",
     "notifications_email_outlook_client_secret": "Segreto client di Outlook",
-    "notifications_email_smtp_password": "Password SMTP"
+    "notifications_email_smtp_password": "Password SMTP",
+    "auth_sso_google_client_secret": "Segreto client SSO Google",
+    "auth_sso_github_client_secret": "Segreto client SSO GitHub"
   },
   "models": {
     "testing_open": "Apri la valutazione dei modelli",

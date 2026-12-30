@@ -258,6 +258,15 @@ export interface Settings {
     auth_has_password: boolean;
     auth_session_expiry_hours: number;
     auth_password?: string;
+    auth_recovery_email?: string | null;
+    auth_sso_google_enabled?: boolean;
+    auth_sso_google_client_id?: string | null;
+    auth_sso_google_client_secret?: string | null;
+    auth_sso_google_allowed_identities?: string[];
+    auth_sso_github_enabled?: boolean;
+    auth_sso_github_client_id?: string | null;
+    auth_sso_github_client_secret?: string | null;
+    auth_sso_github_allowed_identities?: string[];
     trusted_proxy_hosts?: string[];
     debug_ui_enabled?: boolean;
     beta_garden_animals?: boolean;

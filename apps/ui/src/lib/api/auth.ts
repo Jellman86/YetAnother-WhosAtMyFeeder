@@ -7,6 +7,9 @@ export type AuthStatusResponse = paths['/api/auth/status']['get']['response'];
 export type LoginResponse = paths['/api/auth/login']['post']['response'];
 export type InitialSetupResponse = paths['/api/auth/initial-setup']['post']['response'];
 export type StreamTicketResponse = paths['/api/auth/stream-ticket']['post']['response'];
+export type SsoProvider = 'google' | 'github';
+export type SsoAuthorizeResponse = paths['/api/auth/sso/{provider}/authorize']['get']['response'];
+export type PasswordResetResponse = paths['/api/auth/password-reset/request']['post']['response'];
 
 export async function fetchAuthStatus(): Promise<AuthStatusResponse> {
     const response = await apiFetch(`${API_BASE}/auth/status`, { timeoutMs: 10_000 });
@@ -40,6 +43,69 @@ export async function login(username: string, password: string): Promise<LoginRe
 export async function logout(): Promise<void> {
     await apiFetch(`${API_BASE}/auth/logout`, { method: 'POST' });
     setAuthToken(null);
+}
+
+export async function requestPasswordReset(identifier: string): Promise<PasswordResetResponse> {
+    const response = await apiFetch(`${API_BASE}/auth/password-reset/request`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ identifier })
+    });
+
+    if (!response.ok) {
+        throw new ApiRequestError(await readApiErrorMessage(response, 'Password reset request failed'), response.status);
+    }
+
+    return response.json();
+}
+
+export async function confirmPasswordReset(token: string, newPassword: string): Promise<PasswordResetResponse> {
+    const response = await apiFetch(`${API_BASE}/auth/password-reset/confirm`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ token, new_password: newPassword })
+    });
+
+    if (!response.ok) {
+        throw new ApiRequestError(await readApiErrorMessage(response, 'Password reset failed'), response.status);
+    }
+
+    return response.json();
+}
+
+export async function startSsoLogin(provider: SsoProvider): Promise<SsoAuthorizeResponse> {
+    const response = await apiFetch(`${API_BASE}/auth/sso/${provider}/authorize`, {
+        method: 'GET',
+        timeoutMs: 10_000
+    });
+
+    if (!response.ok) {
+        throw new ApiRequestError(await readApiErrorMessage(response, 'Single sign-in could not start'), response.status);
+    }
+
+    return response.json();
+}
+
+export async function exchangeSsoCode(code: string): Promise<LoginResponse> {
+    const response = await apiFetch(`${API_BASE}/auth/sso/exchange`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ code })
+    });
+
+    if (!response.ok) {
+        throw new ApiRequestError(await readApiErrorMessage(response, 'Single sign-in failed'), response.status);
+    }
+
+    const data: LoginResponse = await response.json();
+    setAuthToken(data.access_token, data.expires_in_hours);
+    return data;
 }
 
 export async function setInitialPassword(options: {

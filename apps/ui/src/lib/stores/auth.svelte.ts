@@ -1,12 +1,15 @@
 import {
     createSessionCookie,
+    exchangeSsoCode,
     fetchAuthStatus,
     getAuthToken,
     login as apiLogin,
     logout as apiLogout,
     setAuthToken,
-    setInitialPassword
+    setInitialPassword,
+    type SsoProvider
 } from '../api';
+import type { SsoErrorSlug } from '../utils/auth-fragment';
 import {
     getTemperatureUnitForSystem,
     resolveWeatherUnitSystem,
@@ -39,6 +42,10 @@ class AuthStore {
     private _statusRequestId = 0;
     token = $state(getAuthToken());
     httpsWarning = $state(false);
+    passwordResetAvailable = $state(false);
+    ssoProviders = $state<SsoProvider[]>([]);
+    pendingResetToken = $state<string | null>(null);
+    ssoError = $state<SsoErrorSlug | null>(null);
     forceLogin = $state(false);
     birdnetEnabled = $state(false);
     llmEnabled = $state(false);
@@ -128,6 +135,22 @@ class AuthStore {
 
     cancelLogin() {
         this.forceLogin = false;
+        this.pendingResetToken = null;
+        this.ssoError = null;
+    }
+
+    openPasswordReset(token: string | null = null) {
+        this.pendingResetToken = token;
+        this.ssoError = null;
+        this.forceLogin = true;
+    }
+
+    clearPendingResetToken() {
+        this.pendingResetToken = null;
+    }
+
+    setSsoError(code: SsoErrorSlug | null) {
+        this.ssoError = code;
     }
 
     async loadStatus(): Promise<void> {
@@ -161,6 +184,10 @@ class AuthStore {
                 this.username = status.username ?? null;
                 this.avatarVersion = status.avatar_version ?? null;
                 this.httpsWarning = status.https_warning ?? false;
+                this.passwordResetAvailable = status.password_reset_available ?? false;
+                this.ssoProviders = (status.sso_providers ?? []).filter(
+                    (provider): provider is SsoProvider => provider === 'google' || provider === 'github'
+                );
                 this.birdnetEnabled = status.birdnet_enabled ?? false;
                 this.llmEnabled = status.llm_enabled ?? false;
                 this.llmReady = status.llm_ready ?? false;
@@ -200,6 +227,8 @@ class AuthStore {
                 this.publicAccessAllowClipDownloads = false;
                 this.isAuthenticated = false;
                 this.username = null;
+                this.passwordResetAvailable = false;
+                this.ssoProviders = [];
                 this.statusHealthy = false;
             } finally {
                 if (requestId === this._statusRequestId) {
@@ -228,6 +257,19 @@ class AuthStore {
     async login(username: string, password: string) {
         await apiLogin(username, password);
         this.token = getAuthToken();
+        this.ssoError = null;
+        this.pendingResetToken = null;
+        this.forceLogin = false;
+        this.noteSession(true);
+        await this.loadStatus();
+    }
+
+    async completeSsoLogin(code: string) {
+        await exchangeSsoCode(code);
+        this.token = getAuthToken();
+        this.ssoError = null;
+        this.pendingResetToken = null;
+        this.forceLogin = false;
         this.noteSession(true);
         await this.loadStatus();
     }

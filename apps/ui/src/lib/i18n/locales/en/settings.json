@@ -696,7 +696,29 @@
     "avatar_saving": "Saving…",
     "avatar_too_large": "That file is over 8 MB. Choose a smaller picture.",
     "avatar_failed": "That file could not be used as a picture. Try a JPEG or PNG.",
-    "off_status": "Sign-in is off, so anyone who can open this address can see everything and change every setting."
+    "off_status": "Sign-in is off, so anyone who can open this address can see everything and change every setting.",
+    "recovery_email": "Recovery email",
+    "recovery_email_desc": "Where password reset links are sent when you use Forgot password on the sign-in screen. Leave blank to keep manual server recovery only.",
+    "recovery_email_placeholder": "owner@example.com",
+    "recovery_email_ready": "Ready to send password reset links through your configured email channel.",
+    "recovery_email_needs_email": "To send reset emails, also configure and turn on Email under Settings → Notifications. Manual config.json recovery remains available.",
+    "sso_title": "Single sign-in (Google & GitHub)",
+    "sso_intro": "Off by default. Only accounts explicitly listed below with a verified email or provider ID can sign in as owner. Password sign-in stays enabled as your recovery fallback.",
+    "sso_callback_url": "Authorized redirect URI",
+    "sso_google_enabled": "Sign in with Google",
+    "sso_google_enabled_desc": "Allow listed Google accounts to sign in as owner.",
+    "sso_google_client_id": "Google client ID",
+    "sso_google_client_secret": "Google client secret",
+    "sso_google_allowed": "Allowed Google accounts",
+    "sso_google_allowed_desc": "Required. Comma-separated verified Google email addresses or Google subject IDs (sub:123456). Anyone not listed is refused.",
+    "sso_google_allowed_placeholder": "owner@example.com, sub:123456789",
+    "sso_github_enabled": "Sign in with GitHub",
+    "sso_github_enabled_desc": "Allow listed GitHub accounts to sign in as owner.",
+    "sso_github_client_id": "GitHub client ID",
+    "sso_github_client_secret": "GitHub client secret",
+    "sso_github_allowed": "Allowed GitHub accounts",
+    "sso_github_allowed_desc": "Required. Comma-separated verified GitHub email addresses or numeric user IDs (id:123456). Usernames alone are not accepted.",
+    "sso_github_allowed_placeholder": "owner@example.com, id:123456"
   },
   "public_access": {
     "title": "Public access",
@@ -1784,7 +1806,14 @@
     "refused": "Not accepted: {reason}. Change the value and save again.",
     "out_of_range": "Enter a value from {min} to {max}.",
     "out_of_range_percent": "Enter a value from {min}% to {max}%.",
-    "refill_topic": "Use one exact topic without # or +, not starting with $, and not a Frigate or BirdNET-Go topic, for example yawamf/refill."
+    "refill_topic": "Use one exact topic without # or +, not starting with $, and not a Frigate or BirdNET-Go topic, for example yawamf/refill.",
+    "auth_recovery_email": "Enter a valid email address, or leave the field blank.",
+    "auth_sso_google_client_id": "Enter your Google OAuth client ID before turning on Sign in with Google.",
+    "auth_sso_google_client_secret": "Enter your Google OAuth client secret before turning on Sign in with Google.",
+    "auth_sso_google_allowed_identities": "Enter at least one verified Google email address or sub:<id>.",
+    "auth_sso_github_client_id": "Enter your GitHub OAuth client ID before turning on Sign in with GitHub.",
+    "auth_sso_github_client_secret": "Enter your GitHub OAuth client secret before turning on Sign in with GitHub.",
+    "auth_sso_github_allowed_identities": "Enter at least one verified GitHub email address or id:<numeric_id>."
   },
   "secret_fields": {
     "mqtt_password": "MQTT password",
@@ -1802,7 +1831,9 @@
     "notifications_telegram_chat_id": "Telegram chat ID",
     "notifications_email_gmail_client_secret": "Gmail client secret",
     "notifications_email_outlook_client_secret": "Outlook client secret",
-    "notifications_email_smtp_password": "SMTP password"
+    "notifications_email_smtp_password": "SMTP password",
+    "auth_sso_google_client_secret": "Google SSO client secret",
+    "auth_sso_github_client_secret": "GitHub SSO client secret"
   },
   "models": {
     "testing_open": "Open model evaluation",

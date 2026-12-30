@@ -344,6 +344,13 @@ async def run_cleanup() -> None:
         if deleted_share_links > 0:
             log.info("Video share-link cleanup completed", deleted_count=deleted_share_links)
 
+        # Expired password reset token cleanup
+        from app.services.password_reset_service import cleanup_expired_password_reset_tokens
+
+        pruned_reset_tokens = await cleanup_expired_password_reset_tokens()
+        if pruned_reset_tokens > 0:
+            log.info("Password reset token cleanup completed", deleted_count=pruned_reset_tokens)
+
         # Per-capture diagnostic traces retention (14-day rolling window)
         from app.services.capture_diagnostics_service import capture_diagnostics_service
 

@@ -198,6 +198,20 @@ def _optional_int(raw: str | None) -> int | None:
     return int(raw)
 
 
+def _parse_string_list_env(raw: str | None) -> list[str]:
+    if not raw or not raw.strip():
+        return []
+    text = raw.strip()
+    if text.startswith("["):
+        try:
+            parsed = json.loads(text)
+            if isinstance(parsed, list):
+                return [str(item).strip() for item in parsed if str(item).strip()]
+        except json.JSONDecodeError:
+            pass
+    return [part.strip() for part in text.split(",") if part.strip()]
+
+
 def _visit_settings(data: dict[str, Any]) -> VisitSettings:
     # A mistyped gap must not stop the feeder recording: group by the default and say why.
     try:
@@ -992,6 +1006,15 @@ def load_settings_instance(settings_cls: type[Any], config_path: Path) -> Any:
         "session_secret": os.environ.get("AUTH__SESSION_SECRET", secrets_lib.token_urlsafe(32)),
         "oauth_token_secret": os.environ.get("AUTH__OAUTH_TOKEN_SECRET", None),
         "session_expiry_hours": int(os.environ.get("AUTH__SESSION_EXPIRY_HOURS", "168")),
+        "recovery_email": (os.environ.get("AUTH__RECOVERY_EMAIL") or "").strip() or None,
+        "sso_google_enabled": os.environ.get("AUTH__SSO_GOOGLE_ENABLED", "false").lower() == "true",
+        "sso_google_client_id": (os.environ.get("AUTH__SSO_GOOGLE_CLIENT_ID") or "").strip() or None,
+        "sso_google_client_secret": os.environ.get("AUTH__SSO_GOOGLE_CLIENT_SECRET", None),
+        "sso_google_allowed_identities": _parse_string_list_env(os.environ.get("AUTH__SSO_GOOGLE_ALLOWED_IDENTITIES")),
+        "sso_github_enabled": os.environ.get("AUTH__SSO_GITHUB_ENABLED", "false").lower() == "true",
+        "sso_github_client_id": (os.environ.get("AUTH__SSO_GITHUB_CLIENT_ID") or "").strip() or None,
+        "sso_github_client_secret": os.environ.get("AUTH__SSO_GITHUB_CLIENT_SECRET", None),
+        "sso_github_allowed_identities": _parse_string_list_env(os.environ.get("AUTH__SSO_GITHUB_ALLOWED_IDENTITIES")),
     }
 
     # Public access settings
@@ -1382,6 +1405,9 @@ def load_settings_instance(settings_cls: type[Any], config_path: Path) -> Any:
         enabled=auth_data["enabled"],
         username=auth_data["username"],
         has_password=auth_data["password_hash"] is not None,
+        has_recovery_email=bool(auth_data.get("recovery_email")),
+        sso_google_enabled=bool(auth_data.get("sso_google_enabled")),
+        sso_github_enabled=bool(auth_data.get("sso_github_enabled")),
         initial_setup_complete=auth_data["initial_setup_complete"],
     )
     log.info(
