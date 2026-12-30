@@ -718,7 +718,8 @@
     "sso_github_client_secret": "GitHub 客户端密钥",
     "sso_github_allowed": "允许的 GitHub 账户",
     "sso_github_allowed_desc": "必填。用逗号分隔已验证的 GitHub 邮箱地址或数字用户 ID（id:123456）。仅填写用户名不会被接受。",
-    "sso_github_allowed_placeholder": "owner@example.com, id:123456"
+    "sso_github_allowed_placeholder": "owner@example.com, id:123456",
+    "sso_needs_base_url": "开启单点登录前，请先在设置 → 通知中设置实例地址（或在公开访问中设置共享链接基础 URL）。"
   },
   "public_access": {
     "title": "公开访问",
@@ -1813,7 +1814,9 @@
     "auth_sso_google_allowed_identities": "请至少输入一个已验证的 Google 邮箱地址或 sub:<id>。",
     "auth_sso_github_client_id": "开启使用 GitHub 登录前请先输入 GitHub OAuth 客户端 ID。",
     "auth_sso_github_client_secret": "开启使用 GitHub 登录前请先输入 GitHub OAuth 客户端密钥。",
-    "auth_sso_github_allowed_identities": "请至少输入一个已验证的 GitHub 邮箱地址或 id:<数字ID>。"
+    "auth_sso_github_allowed_identities": "请至少输入一个已验证的 GitHub 邮箱地址或 id:<数字ID>。",
+    "auth_sso_google_enabled": "开启使用 Google 登录前，请先在设置 → 通知中设置实例地址。",
+    "auth_sso_github_enabled": "开启使用 GitHub 登录前，请先在设置 → 通知中设置实例地址。"
   },
   "secret_fields": {
     "mqtt_password": "MQTT 密码",

@@ -718,7 +718,8 @@
     "sso_github_client_secret": "Segreto client GitHub",
     "sso_github_allowed": "Account GitHub consentiti",
     "sso_github_allowed_desc": "Obbligatorio. Indirizzi e-mail GitHub verificati o ID utente numerici (id:123456) separati da virgole. I soli nomi utente non sono accettati.",
-    "sso_github_allowed_placeholder": "owner@example.com, id:123456"
+    "sso_github_allowed_placeholder": "owner@example.com, id:123456",
+    "sso_needs_base_url": "Imposta il tuo Indirizzo dell’istanza in Impostazioni → Notifiche (o l’URL di base dei link condivisi in Accesso pubblico) prima di attivare l’accesso singolo."
   },
   "public_access": {
     "title": "Accesso pubblico",
@@ -1813,7 +1814,9 @@
     "auth_sso_google_allowed_identities": "Inserisci almeno un indirizzo e-mail Google verificato o sub:<id>.",
     "auth_sso_github_client_id": "Inserisci l’ID client OAuth di GitHub prima di attivare l’accesso con GitHub.",
     "auth_sso_github_client_secret": "Inserisci il segreto client OAuth di GitHub prima di attivare l’accesso con GitHub.",
-    "auth_sso_github_allowed_identities": "Inserisci almeno un indirizzo e-mail GitHub verificato o id:<id_numerico>."
+    "auth_sso_github_allowed_identities": "Inserisci almeno un indirizzo e-mail GitHub verificato o id:<id_numerico>.",
+    "auth_sso_google_enabled": "Imposta un Indirizzo dell’istanza in Impostazioni → Notifiche prima di attivare l’accesso con Google.",
+    "auth_sso_github_enabled": "Imposta un Indirizzo dell’istanza in Impostazioni → Notifiche prima di attivare l’accesso con GitHub."
   },
   "secret_fields": {
     "mqtt_password": "Password MQTT",

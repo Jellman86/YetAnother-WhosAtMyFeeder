@@ -15,7 +15,7 @@ from fastapi import HTTPException
 
 from app.auth import is_valid_auth_username, is_valid_bcrypt_hash
 from app.config import Settings
-from app.services.notification_links import public_base
+from app.services.notification_links import configured_public_base, public_base
 from app.services.refill_mqtt import normalize_refill_topic, reserved_mqtt_topics
 from app.services.second_opinion_policy import canonical_model_id, models_are_same, normalize_secondary_model_id
 from app.services.sso_policy import normalize_recovery_email, normalize_sso_identities
@@ -415,6 +415,18 @@ def validate_and_normalize_imported_settings(
             allow_empty=True,
         )
         imported.notifications.email.dashboard_url = normalized_dashboard or None
+
+    sso_base = configured_public_base(imported.notifications, imported.public_access.external_base_url)
+    if imported.auth.sso_google_enabled and not sso_base:
+        raise HTTPException(
+            status_code=422,
+            detail="Google SSO requires a configured public base URL (notifications.instance_url or public_access.external_base_url)",
+        )
+    if imported.auth.sso_github_enabled and not sso_base:
+        raise HTTPException(
+            status_code=422,
+            detail="GitHub SSO requires a configured public base URL (notifications.instance_url or public_access.external_base_url)",
+        )
 
     # MQTT port and refill topic validation.
     mqtt_port = imported.frigate.mqtt_port

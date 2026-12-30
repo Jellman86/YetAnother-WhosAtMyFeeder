@@ -718,7 +718,8 @@
     "sso_github_client_secret": "GitHub クライアントシークレット",
     "sso_github_allowed": "許可する GitHub アカウント",
     "sso_github_allowed_desc": "必須。確認済み GitHub メールアドレスまたは数値ユーザー ID (id:123456) をカンマ区切りで入力します。ユーザー名のみの指定は受け付けません。",
-    "sso_github_allowed_placeholder": "owner@example.com, id:123456"
+    "sso_github_allowed_placeholder": "owner@example.com, id:123456",
+    "sso_needs_base_url": "シングルサインインを有効にする前に、設定 → 通知 でインスタンスのアドレス（または公開アクセスで共有リンクのベース URL）を設定してください。"
   },
   "public_access": {
     "title": "公開アクセス",
@@ -1813,7 +1814,9 @@
     "auth_sso_google_allowed_identities": "確認済み Google メールアドレスまたは sub:<id> を1つ以上入力してください。",
     "auth_sso_github_client_id": "GitHub でサインインを有効にする前に GitHub OAuth クライアント ID を入力してください。",
     "auth_sso_github_client_secret": "GitHub でサインインを有効にする前に GitHub OAuth クライアントシークレットを入力してください。",
-    "auth_sso_github_allowed_identities": "確認済み GitHub メールアドレスまたは id:<数値ID> を1つ以上入力してください。"
+    "auth_sso_github_allowed_identities": "確認済み GitHub メールアドレスまたは id:<数値ID> を1つ以上入力してください。",
+    "auth_sso_google_enabled": "Google でサインインを有効にする前に、設定 → 通知 でインスタンスのアドレスを設定してください。",
+    "auth_sso_github_enabled": "GitHub でサインインを有効にする前に、設定 → 通知 でインスタンスのアドレスを設定してください。"
   },
   "secret_fields": {
     "mqtt_password": "MQTT パスワード",

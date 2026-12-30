@@ -2260,10 +2260,6 @@ async def _update_settings(
     for message, fields in prepared.audit_events:
         log.info(message, **fields)
     fields_set = update.model_fields_set
-    if "auth_password" in fields_set and update.auth_password:
-        from app.services.password_reset_service import invalidate_outstanding_reset_tokens
-
-        await invalidate_outstanding_reset_tokens()
     execution_mode_changed = prepared.execution_mode_changed
     if settings.telemetry.enabled:
         background_tasks.add_task(telemetry_service.force_heartbeat)

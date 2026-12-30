@@ -181,10 +181,11 @@
         publicAccessMediaHistoricalDays = capPublicDays(parseInt(v, 10));
     }
 
+    const configuredSsoBaseUrl = $derived((ssoBaseUrl || '').trim().replace(/\/+$/, ''));
+    const hasConfiguredSsoBaseUrl = $derived(/^https?:\/\//i.test(configuredSsoBaseUrl));
+
     function ssoCallbackUrl(provider: 'google' | 'github'): string {
-        const configured = (ssoBaseUrl || '').trim().replace(/\/+$/, '');
-        const origin = configured || (typeof window !== 'undefined' ? window.location.origin : '');
-        return `${origin}/api/auth/sso/${provider}/callback`;
+        return `${configuredSsoBaseUrl}/api/auth/sso/${provider}/callback`;
     }
 </script>
 
@@ -359,6 +360,7 @@
                 })}
             >
                 <SettingsToggle
+                    id="auth-sso-google-enabled"
                     checked={authSsoGoogleEnabled}
                     labelledBy="setting-auth-sso-google-enabled"
                     srLabel={$_('settings.auth.sso_google_enabled', { default: 'Sign in with Google' })}
@@ -367,12 +369,20 @@
             </SettingsRow>
 
             {#if authSsoGoogleEnabled}
-                <div class="space-y-1 text-xs text-muted">
-                    <p>{$_('settings.auth.sso_callback_url', { default: 'Authorized redirect URI' })}</p>
-                    <code class="block rounded-lg border border-line bg-surface-raised px-3 py-2 text-xs text-strong break-all select-all">
-                        {ssoCallbackUrl('google')}
-                    </code>
-                </div>
+                {#if hasConfiguredSsoBaseUrl}
+                    <div class="space-y-1 text-xs text-muted">
+                        <p>{$_('settings.auth.sso_callback_url', { default: 'Authorized redirect URI' })}</p>
+                        <code class="block rounded-lg border border-line bg-surface-raised px-3 py-2 text-xs text-strong break-all select-all">
+                            {ssoCallbackUrl('google')}
+                        </code>
+                    </div>
+                {:else}
+                    <p class="rounded-lg border border-line bg-surface-raised px-3 py-2 text-xs text-body" data-sso-needs-base-url>
+                        {$_('settings.auth.sso_needs_base_url', {
+                            default: 'Set your Instance address under Settings → Notifications (or Share Link Base URL under Public access) before turning on single sign-in.'
+                        })}
+                    </p>
+                {/if}
 
                 <SettingsRow
                     labelId="setting-auth-sso-google-client-id"
@@ -432,6 +442,7 @@
                 })}
             >
                 <SettingsToggle
+                    id="auth-sso-github-enabled"
                     checked={authSsoGithubEnabled}
                     labelledBy="setting-auth-sso-github-enabled"
                     srLabel={$_('settings.auth.sso_github_enabled', { default: 'Sign in with GitHub' })}
@@ -440,12 +451,20 @@
             </SettingsRow>
 
             {#if authSsoGithubEnabled}
-                <div class="space-y-1 text-xs text-muted">
-                    <p>{$_('settings.auth.sso_callback_url', { default: 'Authorized redirect URI' })}</p>
-                    <code class="block rounded-lg border border-line bg-surface-raised px-3 py-2 text-xs text-strong break-all select-all">
-                        {ssoCallbackUrl('github')}
-                    </code>
-                </div>
+                {#if hasConfiguredSsoBaseUrl}
+                    <div class="space-y-1 text-xs text-muted">
+                        <p>{$_('settings.auth.sso_callback_url', { default: 'Authorized redirect URI' })}</p>
+                        <code class="block rounded-lg border border-line bg-surface-raised px-3 py-2 text-xs text-strong break-all select-all">
+                            {ssoCallbackUrl('github')}
+                        </code>
+                    </div>
+                {:else}
+                    <p class="rounded-lg border border-line bg-surface-raised px-3 py-2 text-xs text-body" data-sso-needs-base-url>
+                        {$_('settings.auth.sso_needs_base_url', {
+                            default: 'Set your Instance address under Settings → Notifications (or Share Link Base URL under Public access) before turning on single sign-in.'
+                        })}
+                    </p>
+                {/if}
 
                 <SettingsRow
                     labelId="setting-auth-sso-github-client-id"

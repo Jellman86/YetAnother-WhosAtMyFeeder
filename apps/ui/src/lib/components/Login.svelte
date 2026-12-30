@@ -182,6 +182,10 @@
                 initialToken={authStore.pendingResetToken}
                 onComplete={() => closeForgotPassword(true)}
                 onCancel={() => closeForgotPassword(false)}
+                onClearInitialToken={() => {
+                    resetFlowOpen = true;
+                    authStore.clearPendingResetToken();
+                }}
             />
         {:else}
         {#if resetSucceeded}

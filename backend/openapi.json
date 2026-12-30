@@ -31214,7 +31214,7 @@
     },
     "/api/auth/logout": {
       "post": {
-        "description": "Logout endpoint (client-side token deletion).\n\nNote: JWT tokens cannot be invalidated server-side without a blacklist.\nClient should delete token from storage.",
+        "description": "Logout endpoint (clears media session cookie; client deletes bearer token).\n\nDoes not delete persisted email or iNaturalist integration OAuth tokens.",
         "operationId": "logout_api_auth_logout_post",
         "responses": {
           "200": {
@@ -31283,7 +31283,7 @@
     },
     "/api/auth/password-reset/request": {
       "post": {
-        "description": "Request a self-service password reset email.\n\nAlways responds uniformly so callers cannot determine whether an account or\nrecovery email exists or whether SMTP delivery is configured.",
+        "description": "Request a self-service password reset email.\n\nAlways responds uniformly and immediately so callers cannot determine\nwhether an account or recovery email exists or whether SMTP delivery is\nconfigured.",
         "operationId": "password_reset_request_api_auth_password_reset_request_post",
         "requestBody": {
           "content": {

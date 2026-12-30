@@ -147,25 +147,31 @@ curl -N "http://localhost:9852/api/sse?ticket=$TICKET"
 
 - `POST /api/auth/password-reset/request` (unauthenticated, rate-limited `3/minute`, `10/hour`):
   accepts `{"identifier": "<username or recovery email>"}`. Always returns a uniform `200` message
-  without revealing whether the account exists or whether email is configured. When the identifier
-  matches the owner and Email notifications plus `auth.recovery_email` are configured, emails a
-  15-minute single-use token (stored in SQLite only as its SHA-256 hash).
+  immediately without revealing whether the account exists or whether email is configured; matching
+  and email dispatch run in a background task with a 60-second per-account cooldown. When the
+  identifier matches the owner and Email notifications plus `auth.recovery_email` are configured,
+  emails a 15-minute single-use token (stored in SQLite only as its SHA-256 hash, bound to the
+  current `session_version`). A clickable link is included only when a configured public base URL
+  (`notifications.instance_url`, `public_access.external_base_url`, or
+  `notifications.email.dashboard_url`) is set; otherwise a code-only email is sent with no URL.
 - `POST /api/auth/password-reset/confirm` (unauthenticated, rate-limited `5/minute`, `20/hour`):
   accepts `{"token": "...", "new_password": "..."}`. Enforces the owner password policy (`422` on
-  violation), atomically consumes a valid unexpired token (`400` on invalid, expired, or reused
-  token), updates the password hash, and revokes all prior owner sessions.
+  violation), atomically consumes a valid unexpired token matching the current `session_version`
+  (`400` on invalid, expired, superseded, or reused token), updates the password hash, and revokes
+  all prior owner sessions.
 - `GET /api/auth/sso/{provider}/authorize` (`google` or `github`, unauthenticated, rate-limited):
   returns `{"authorization_url": "..."}` with PKCE S256 and random CSRF `state`, and sets a
-  short-lived `HttpOnly` browser nonce cookie (`yawamf_sso_nonce`). Returns `404` if the provider
-  is disabled or missing credentials or an allow-list.
+  short-lived `HttpOnly` browser nonce cookie (`yawamf_sso_nonce`). Returns `400` if the provider
+  is disabled, missing credentials or an allow-list, or no configured public base URL is set.
 - `GET /api/auth/sso/{provider}/callback` (browser redirect from Google or GitHub): validates the
-  CSRF `state` and browser nonce cookie, exchanges the authorization code with PKCE, fetches the
-  verified provider identity, checks it fail-closed against `auth.sso_<provider>_allowed_identities`,
-  and redirects back to `/#sso_code=...` (or `/#sso_error=<slug>` on failure) with a 60-second
-  single-use cookie-bound exchange code.
+  CSRF `state`, browser nonce cookie, and `session_version`, exchanges the authorization code with
+  PKCE, re-checks provider readiness, `session_version`, and `auth.sso_<provider>_allowed_identities`
+  after the provider exchange, and redirects back to `/#sso_code=...` (or `/#sso_error=<slug>` on
+  failure) with a 60-second single-use cookie-bound exchange code.
 - `POST /api/auth/sso/exchange` (unauthenticated, cookie-bound): accepts `{"code": "..."}` together
-  with the `yawamf_sso_exchange` cookie set by the callback, consumes the one-time code, sets the
-  media session cookie, and returns the owner bearer JWT (`TokenResponse`).
+  with the `yawamf_sso_exchange` cookie set by the callback, re-verifies provider readiness,
+  `session_version`, and allow-list membership, consumes the one-time code, sets the media session
+  cookie, and returns the owner bearer JWT (`LoginResponse`).
 
 ## Health, Readiness, Version, Streaming
 

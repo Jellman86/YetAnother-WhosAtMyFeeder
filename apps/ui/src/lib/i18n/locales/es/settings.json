@@ -718,7 +718,8 @@
     "sso_github_client_secret": "Secreto de cliente de GitHub",
     "sso_github_allowed": "Cuentas de GitHub permitidas",
     "sso_github_allowed_desc": "Obligatorio. Correos de GitHub verificados o ID numéricos de usuario (id:123456) separados por comas. No se aceptan nombres de usuario por sí solos.",
-    "sso_github_allowed_placeholder": "owner@example.com, id:123456"
+    "sso_github_allowed_placeholder": "owner@example.com, id:123456",
+    "sso_needs_base_url": "Configura tu Dirección de la instancia en Ajustes → Notificaciones (o la URL base de enlaces compartidos en Acceso público) antes de activar el inicio de sesión único."
   },
   "public_access": {
     "title": "Acceso público",
@@ -1813,7 +1814,9 @@
     "auth_sso_google_allowed_identities": "Introduce al menos un correo de Google verificado o sub:<id>.",
     "auth_sso_github_client_id": "Introduce tu ID de cliente OAuth de GitHub antes de activar Iniciar sesión con GitHub.",
     "auth_sso_github_client_secret": "Introduce tu secreto de cliente OAuth de GitHub antes de activar Iniciar sesión con GitHub.",
-    "auth_sso_github_allowed_identities": "Introduce al menos un correo de GitHub verificado o id:<id_numérico>."
+    "auth_sso_github_allowed_identities": "Introduce al menos un correo de GitHub verificado o id:<id_numérico>.",
+    "auth_sso_google_enabled": "Configura una Dirección de la instancia en Ajustes → Notificaciones antes de activar Iniciar sesión con Google.",
+    "auth_sso_github_enabled": "Configura una Dirección de la instancia en Ajustes → Notificaciones antes de activar Iniciar sesión con GitHub."
   },
   "secret_fields": {
     "mqtt_password": "Contraseña de MQTT",

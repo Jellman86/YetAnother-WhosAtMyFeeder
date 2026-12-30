@@ -718,7 +718,8 @@
     "sso_github_client_secret": "Segredo de cliente do GitHub",
     "sso_github_allowed": "Contas GitHub permitidas",
     "sso_github_allowed_desc": "Obrigatório. Endereços de e-mail GitHub verificados ou IDs numéricos de usuário (id:123456) separados por vírgula. Nomes de usuário sozinhos não são aceitos.",
-    "sso_github_allowed_placeholder": "owner@example.com, id:123456"
+    "sso_github_allowed_placeholder": "owner@example.com, id:123456",
+    "sso_needs_base_url": "Defina seu Endereço da instância em Configurações → Notificações (ou a URL base de links compartilhados em Acesso público) antes de ativar o login único."
   },
   "public_access": {
     "title": "Acesso público",
@@ -1813,7 +1814,9 @@
     "auth_sso_google_allowed_identities": "Digite pelo menos um e-mail Google verificado ou sub:<id>.",
     "auth_sso_github_client_id": "Digite o ID de cliente OAuth do GitHub antes de ativar Entrar com o GitHub.",
     "auth_sso_github_client_secret": "Digite o segredo de cliente OAuth do GitHub antes de ativar Entrar com o GitHub.",
-    "auth_sso_github_allowed_identities": "Digite pelo menos um e-mail GitHub verificado ou id:<id_numérico>."
+    "auth_sso_github_allowed_identities": "Digite pelo menos um e-mail GitHub verificado ou id:<id_numérico>.",
+    "auth_sso_google_enabled": "Defina um Endereço da instância em Configurações → Notificações antes de ativar Entrar com o Google.",
+    "auth_sso_github_enabled": "Defina um Endereço da instância em Configurações → Notificações antes de ativar Entrar com o GitHub."
   },
   "secret_fields": {
     "mqtt_password": "Senha do MQTT",

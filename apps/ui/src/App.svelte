@@ -522,7 +522,25 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
           window.addEventListener('popstate', handlePopState);
           // A fragment typed or followed on the same page moves within it without a popstate.
           const handleHashChange = () => {
-              currentHash = window.location.hash;
+              const authCallback = consumeAuthCallbackParams(window.location.hash, window.location.search);
+              currentHash = authCallback.cleanHash;
+              if (!authCallback.hadAuthParams) return;
+              window.history.replaceState(
+                  window.history.state,
+                  '',
+                  window.location.pathname + authCallback.cleanSearch + currentHash
+              );
+              if (authCallback.ssoCode) {
+                  void authStore.completeSsoLogin(authCallback.ssoCode).catch(() => {
+                      authStore.setSsoError('invalid_state');
+                      authStore.requestLogin();
+                  });
+              } else if (authCallback.ssoError) {
+                  authStore.setSsoError(authCallback.ssoError);
+                  authStore.requestLogin();
+              } else if (authCallback.resetToken) {
+                  authStore.openPasswordReset(authCallback.resetToken);
+              }
           };
           window.addEventListener('hashchange', handleHashChange);
 

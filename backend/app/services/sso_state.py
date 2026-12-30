@@ -38,6 +38,7 @@ class ConsumedSsoState:
     provider: SsoProvider
     code_verifier: str
     redirect_uri: str
+    session_version: int
 
 
 @dataclass(frozen=True)
@@ -45,6 +46,7 @@ class _PendingStateRecord:
     provider: SsoProvider
     code_verifier: str
     redirect_uri: str
+    session_version: int
     nonce_hash: str
     expires_at: float
 
@@ -63,6 +65,7 @@ class SsoStateStore:
         *,
         code_verifier: str,
         redirect_uri: str,
+        session_version: int = 0,
         now: Optional[float] = None,
     ) -> IssuedSsoState:
         moment = monotonic() if now is None else now
@@ -74,6 +77,7 @@ class SsoStateStore:
             provider=provider,
             code_verifier=code_verifier,
             redirect_uri=redirect_uri,
+            session_version=session_version,
             nonce_hash=_digest(browser_nonce),
             expires_at=moment + self._ttl_seconds,
         )
@@ -106,6 +110,7 @@ class SsoStateStore:
             provider=record.provider,
             code_verifier=record.code_verifier,
             redirect_uri=record.redirect_uri,
+            session_version=record.session_version,
         )
 
     def outstanding_keys(self) -> list[str]:
@@ -131,6 +136,7 @@ class SsoExchangeGrant:
     username: str
     provider: SsoProvider
     session_version: int
+    matched_identity: str
 
 
 @dataclass(frozen=True)
@@ -154,6 +160,7 @@ class SsoExchangeStore:
         username: str,
         provider: SsoProvider,
         session_version: int,
+        matched_identity: str = "",
         now: Optional[float] = None,
     ) -> IssuedSsoExchange:
         moment = monotonic() if now is None else now
@@ -161,7 +168,12 @@ class SsoExchangeStore:
         code = secrets.token_urlsafe(32)
         browser_nonce = secrets.token_urlsafe(32)
         self._records[_digest(code)] = _ExchangeRecord(
-            grant=SsoExchangeGrant(username=username, provider=provider, session_version=session_version),
+            grant=SsoExchangeGrant(
+                username=username,
+                provider=provider,
+                session_version=session_version,
+                matched_identity=matched_identity,
+            ),
             nonce_hash=_digest(browser_nonce),
             expires_at=moment + self._ttl_seconds,
         )

@@ -75,8 +75,18 @@ def enable_rate_limiting():
 
 def _extract_reset_token(email_body: str) -> str:
     match = re.search(r"#reset_token=([A-Za-z0-9_-]+)", email_body)
-    assert match, f"Expected #reset_token= in email body: {email_body}"
-    return match.group(1)
+    if match:
+        return match.group(1)
+    # Code-only emails (when no public base URL is configured) render the code on its own line.
+    code_match = re.search(r"(?:^|\n)([A-Za-z0-9_-]{32,})(?:\n|$)", email_body)
+    assert code_match, f"Expected reset token or code in email body: {email_body}"
+    return code_match.group(1)
+
+
+async def _drain_reset_tasks() -> None:
+    from app.services.password_reset_service import drain_pending_password_reset_tasks
+
+    await drain_pending_password_reset_tasks()
 
 
 class TestPasswordResetFlow:
@@ -111,9 +121,286 @@ class TestPasswordResetFlow:
 
         # All responses are identical to prevent account/email enumeration.
         assert r1.json() == r2.json() == r3.json()
+        await _drain_reset_tasks()
         send_mock.assert_not_awaited()
         with sqlite3.connect(db_path) as conn:
             assert conn.execute("SELECT COUNT(*) FROM password_reset_tokens").fetchone()[0] == 0
+
+    @pytest.mark.asyncio
+    async def test_request_ignores_host_header_and_sends_code_only_when_no_base_url_configured(
+        self, isolated_env, monkeypatch
+    ):
+        client, _db_path, _cfg_path, _database = isolated_env
+        sent_emails: list[dict] = []
+
+        async def fake_send(**kwargs):
+            sent_emails.append(kwargs)
+            return True
+
+        monkeypatch.setattr("app.services.password_reset_service.smtp_service.send_email_password", fake_send)
+
+        settings.auth.enabled = True
+        settings.auth.initial_setup_complete = True
+        settings.auth.username = "owner"
+        settings.auth.password_hash = hash_password("OldPass123")
+        settings.auth.recovery_email = "owner@example.com"
+        settings.notifications.email.enabled = True
+        settings.notifications.email.smtp_host = "smtp.example.com"
+        settings.notifications.email.from_email = "feeder@example.com"
+        settings.notifications.instance_url = None
+        settings.public_access.external_base_url = None
+        settings.notifications.email.dashboard_url = None
+
+        # Spoofed Host header MUST NEVER enter the reset email.
+        resp = await client.post(
+            "/api/auth/password-reset/request",
+            json={"identifier": "owner"},
+            headers={"Host": "evil.example"},
+        )
+        assert resp.status_code == 200
+        await _drain_reset_tasks()
+        assert len(sent_emails) == 1
+        plain_body = sent_emails[0]["plain_body"]
+        html_body = sent_emails[0]["html_body"]
+        assert "evil.example" not in plain_body
+        assert "evil.example" not in html_body
+        assert "http://" not in plain_body and "https://" not in plain_body
+        assert 'href="' not in html_body
+
+        # The emailed one-time code still confirms cleanly.
+        code = _extract_reset_token(plain_body)
+        confirm = await client.post(
+            "/api/auth/password-reset/confirm",
+            json={"token": code, "new_password": "newpass1234"},
+        )
+        assert confirm.status_code == 200
+
+    @pytest.mark.asyncio
+    async def test_request_handles_non_ascii_identifiers_and_dispatches_in_background(self, isolated_env, monkeypatch):
+        client, _db_path, _cfg_path, _database = isolated_env
+        smtp_started = asyncio.Event()
+        release_smtp = asyncio.Event()
+        sent_emails: list[dict] = []
+
+        async def blocking_send(**kwargs):
+            smtp_started.set()
+            await release_smtp.wait()
+            sent_emails.append(kwargs)
+            return True
+
+        monkeypatch.setattr("app.services.password_reset_service.smtp_service.send_email_password", blocking_send)
+
+        settings.auth.enabled = True
+        settings.auth.initial_setup_complete = True
+        settings.auth.username = "owner"
+        settings.auth.password_hash = hash_password("OldPass123")
+        settings.auth.recovery_email = "owner@example.com"
+        settings.notifications.email.enabled = True
+        settings.notifications.email.smtp_host = "smtp.example.com"
+        settings.notifications.email.from_email = "feeder@example.com"
+        settings.notifications.instance_url = "https://birds.example.com"
+
+        # Non-ASCII identifiers must never trigger a 500 TypeError in compare_digest.
+        r_non_ascii_1 = await client.post("/api/auth/password-reset/request", json={"identifier": "é"})
+        r_non_ascii_2 = await client.post("/api/auth/password-reset/request", json={"identifier": "jürgen@example.com"})
+        assert r_non_ascii_1.status_code == 200
+        assert r_non_ascii_2.status_code == 200
+        await _drain_reset_tasks()
+        assert sent_emails == []
+
+        # Valid identifier returns HTTP 200 immediately without waiting for slow SMTP delivery.
+        valid_resp = await client.post("/api/auth/password-reset/request", json={"identifier": "owner"})
+        assert valid_resp.status_code == 200
+        assert valid_resp.json() == r_non_ascii_1.json()
+        await asyncio.wait_for(smtp_started.wait(), timeout=2.0)
+        assert sent_emails == []
+        release_smtp.set()
+        await _drain_reset_tasks()
+        assert len(sent_emails) == 1
+
+    @pytest.mark.asyncio
+    async def test_logout_preserves_email_oauth_tokens_and_password_reset_availability(self, isolated_env):
+        client, db_path, _cfg_path, _database = isolated_env
+        settings.auth.enabled = True
+        settings.auth.initial_setup_complete = True
+        settings.auth.username = "owner"
+        settings.auth.password_hash = hash_password("OldPass123")
+        settings.auth.recovery_email = "owner@example.com"
+        settings.notifications.email.enabled = True
+        settings.notifications.email.use_oauth = True
+        settings.notifications.email.oauth_provider = "gmail"
+
+        with sqlite3.connect(db_path) as conn:
+            conn.execute(
+                """
+                INSERT INTO oauth_tokens (provider, email, access_token, refresh_token, token_type, expires_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                ("gmail", "feeder@gmail.com", "dummy-access", "dummy-refresh", "Bearer", "2099-01-01 00:00:00"),
+            )
+            conn.commit()
+
+        before = await client.get("/api/auth/status")
+        assert before.json()["password_reset_available"] is True
+
+        login_resp = await client.post("/api/auth/login", json={"username": "owner", "password": "OldPass123"})
+        assert login_resp.status_code == 200
+        owner_token = login_resp.json()["access_token"]
+
+        logout_resp = await client.post("/api/auth/logout", headers={"Authorization": f"Bearer {owner_token}"})
+        assert logout_resp.status_code == 200
+
+        with sqlite3.connect(db_path) as conn:
+            count = conn.execute("SELECT COUNT(*) FROM oauth_tokens WHERE provider = 'gmail'").fetchone()[0]
+        assert count == 1
+
+        after = await client.get("/api/auth/status")
+        assert after.json()["password_reset_available"] is True
+
+    @pytest.mark.asyncio
+    async def test_changing_recovery_email_and_session_version_invalidates_reset_tokens(
+        self, isolated_env, monkeypatch
+    ):
+        client, _db_path, _cfg_path, _database = isolated_env
+        sent_tokens: list[str] = []
+
+        async def fake_send(**kwargs):
+            sent_tokens.append(_extract_reset_token(kwargs["plain_body"]))
+            return True
+
+        monkeypatch.setattr("app.services.password_reset_service.smtp_service.send_email_password", fake_send)
+        monkeypatch.setattr("app.services.password_reset_service.PASSWORD_RESET_COOLDOWN_SECONDS", 0)
+
+        settings.auth.enabled = True
+        settings.auth.initial_setup_complete = True
+        settings.auth.username = "owner"
+        settings.auth.password_hash = hash_password("OldPass123")
+        settings.auth.recovery_email = "old-mailbox@example.com"
+        settings.notifications.email.enabled = True
+        settings.notifications.email.smtp_host = "smtp.example.com"
+        settings.notifications.email.from_email = "feeder@example.com"
+        settings.notifications.instance_url = "https://birds.example.com"
+
+        await client.post("/api/auth/password-reset/request", json={"identifier": "owner"})
+        await _drain_reset_tasks()
+        assert len(sent_tokens) == 1
+        old_mailbox_token = sent_tokens[0]
+
+        owner_token = create_access_token("owner", AuthLevel.OWNER)
+        headers = {"Authorization": f"Bearer {owner_token}"}
+        update_resp = await client.post(
+            "/api/settings",
+            headers=headers,
+            json={"auth_recovery_email": "new-mailbox@example.com"},
+        )
+        assert update_resp.status_code == 200
+
+        # Token sent to old mailbox MUST be invalidated immediately.
+        assert (
+            await client.post(
+                "/api/auth/password-reset/confirm",
+                json={"token": old_mailbox_token, "new_password": "newpass1234"},
+            )
+        ).status_code == 400
+
+        # Token bound to an earlier session_version is also rejected if session_version advances.
+        await client.post("/api/auth/password-reset/request", json={"identifier": "owner"})
+        await _drain_reset_tasks()
+        assert len(sent_tokens) == 2
+        versioned_token = sent_tokens[1]
+        settings.auth.session_version += 1
+        assert (
+            await client.post(
+                "/api/auth/password-reset/confirm",
+                json={"token": versioned_token, "new_password": "newpass1234"},
+            )
+        ).status_code == 400
+
+    @pytest.mark.asyncio
+    async def test_failed_send_deletes_only_failed_token_and_cooldown_protects_active_token(
+        self, isolated_env, monkeypatch
+    ):
+        client, _db_path, _cfg_path, _database = isolated_env
+        from app.services.password_reset_service import request_password_reset
+
+        sent_tokens: list[str] = []
+        should_fail = {"value": False}
+
+        async def flaky_send(**kwargs):
+            if should_fail["value"]:
+                return False
+            sent_tokens.append(_extract_reset_token(kwargs["plain_body"]))
+            return True
+
+        monkeypatch.setattr("app.services.password_reset_service.smtp_service.send_email_password", flaky_send)
+
+        settings.auth.enabled = True
+        settings.auth.initial_setup_complete = True
+        settings.auth.username = "owner"
+        settings.auth.password_hash = hash_password("OldPass123")
+        settings.auth.recovery_email = "owner@example.com"
+        settings.notifications.email.enabled = True
+        settings.notifications.email.smtp_host = "smtp.example.com"
+        settings.notifications.email.from_email = "feeder@example.com"
+        settings.notifications.instance_url = "https://birds.example.com"
+
+        # 1. First request from IP A succeeds and delivers Token A.
+        assert await request_password_reset("owner", client_ip="198.51.100.1") is True
+        assert len(sent_tokens) == 1
+        token_a = sent_tokens[0]
+
+        # 2. Immediate second request from rotating IP B hits per-account cooldown:
+        #    returns quietly without sending another email or wiping Token A.
+        assert await request_password_reset("owner", client_ip="203.0.113.2") is False
+        assert len(sent_tokens) == 1
+        from app.repositories.password_reset_repository import PasswordResetRepository
+        from app.services.password_reset_service import hash_reset_token
+
+        async with _database() as db:
+            assert (
+                await PasswordResetRepository(db).has_valid_token(
+                    token_hash=hash_reset_token(token_a),
+                    username="owner",
+                    session_version=settings.auth.session_version,
+                )
+                is True
+            )
+
+        # 3. Interleaved failed send must delete ONLY its own token hash, never a newer delivered token.
+        monkeypatch.setattr("app.services.password_reset_service.PASSWORD_RESET_COOLDOWN_SECONDS", 0)
+
+        first_smtp_entered = asyncio.Event()
+        release_failed_smtp = asyncio.Event()
+
+        async def slow_fail_send(**_kwargs):
+            first_smtp_entered.set()
+            await release_failed_smtp.wait()
+            return False
+
+        monkeypatch.setattr("app.services.password_reset_service.smtp_service.send_email_password", slow_fail_send)
+        failing_task = asyncio.create_task(request_password_reset("owner", client_ip="198.51.100.3"))
+        await asyncio.wait_for(first_smtp_entered.wait(), timeout=2.0)
+
+        # While the failing send is still in flight, a newer token is issued and delivered.
+        newer_token = "b" * 32
+        async with _database() as db:
+            await PasswordResetRepository(db).create_token(
+                token_hash=hash_reset_token(newer_token),
+                username="owner",
+                session_version=settings.auth.session_version,
+                expires_at=datetime.now(timezone.utc) + timedelta(minutes=15),
+                requested_ip="198.51.100.4",
+            )
+
+        # Now the slow failing send finishes with False -> MUST NOT delete newer_token!
+        release_failed_smtp.set()
+        assert await failing_task is False
+
+        confirm_newer = await client.post(
+            "/api/auth/password-reset/confirm",
+            json={"token": newer_token, "new_password": "newpass1234"},
+        )
+        assert confirm_newer.status_code == 200
 
     @pytest.mark.asyncio
     async def test_request_stores_hashed_token_only_and_confirm_revokes_prior_sessions(
@@ -153,6 +440,7 @@ class TestPasswordResetFlow:
         # Request reset by recovery email (case-insensitive).
         req_resp = await client.post("/api/auth/password-reset/request", json={"identifier": "OWNER@EXAMPLE.COM"})
         assert req_resp.status_code == 200
+        await _drain_reset_tasks()
         assert len(sent_emails) == 1
         assert sent_emails[0]["to_email"] == "owner@example.com"
         raw_token = _extract_reset_token(sent_emails[0]["plain_body"])
@@ -224,6 +512,7 @@ class TestPasswordResetFlow:
             return True
 
         monkeypatch.setattr("app.services.password_reset_service.smtp_service.send_email_password", fake_send)
+        monkeypatch.setattr("app.services.password_reset_service.PASSWORD_RESET_COOLDOWN_SECONDS", 0)
 
         settings.auth.enabled = True
         settings.auth.username = "admin"
@@ -232,6 +521,7 @@ class TestPasswordResetFlow:
         settings.notifications.email.enabled = True
         settings.notifications.email.smtp_host = "smtp.example.com"
         settings.notifications.email.from_email = "feeder@example.com"
+        settings.notifications.instance_url = "https://birds.example.com"
 
         # Invalid token fails.
         assert (
@@ -243,7 +533,9 @@ class TestPasswordResetFlow:
 
         # Issue first token then supersede with second token.
         await client.post("/api/auth/password-reset/request", json={"identifier": "admin"})
+        await _drain_reset_tasks()
         await client.post("/api/auth/password-reset/request", json={"identifier": "admin"})
+        await _drain_reset_tasks()
         assert len(sent_tokens) == 2
         first_token, second_token = sent_tokens
 
@@ -287,6 +579,7 @@ class TestPasswordResetFlow:
         settings.notifications.email.from_email = "feeder@example.com"
 
         await client.post("/api/auth/password-reset/request", json={"identifier": "admin"})
+        await _drain_reset_tasks()
         token = tokens[0]
 
         r1, r2 = await asyncio.gather(
@@ -313,11 +606,14 @@ class TestPasswordResetFlow:
         settings.notifications.email.enabled = True
         settings.notifications.email.smtp_host = "smtp.example.com"
         settings.notifications.email.from_email = "feeder@example.com"
+        settings.notifications.instance_url = "https://birds.example.com"
 
         await client.post("/api/auth/password-reset/request", json={"identifier": "admin"})
+        await _drain_reset_tasks()
         token = tokens[0]
         old_hash = settings.auth.password_hash
 
+        original_save = Settings.save
         monkeypatch.setattr(Settings, "save", AsyncMock(side_effect=OSError("disk full")))
         with pytest.raises(OSError, match="disk full"):
             await client.post(
@@ -325,6 +621,15 @@ class TestPasswordResetFlow:
                 json={"token": token, "new_password": "RecoveredPass123"},
             )
         assert settings.auth.password_hash == old_hash
+
+        # Restoring disk write lets the preserved token complete cleanly.
+        monkeypatch.setattr(Settings, "save", original_save)
+        recovered = await client.post(
+            "/api/auth/password-reset/confirm",
+            json={"token": token, "new_password": "RecoveredPass123"},
+        )
+        assert recovered.status_code == 200
+        assert settings.auth.password_hash != old_hash
 
     @pytest.mark.usefixtures("enable_rate_limiting")
     @pytest.mark.asyncio
@@ -354,7 +659,7 @@ class TestPasswordResetFlow:
 
 
 class TestOAuthSsoFlow:
-    def _configure_google(self, allowed: list[str]):
+    def _configure_google(self, allowed: list[str], *, base_url: str | None = "https://birds.example.com"):
         settings.auth.enabled = True
         settings.auth.initial_setup_complete = True
         settings.auth.username = "owner"
@@ -363,8 +668,11 @@ class TestOAuthSsoFlow:
         settings.auth.sso_google_client_id = "google-client-id"
         settings.auth.sso_google_client_secret = "google-client-secret-value"
         settings.auth.sso_google_allowed_identities = allowed
+        settings.notifications.instance_url = base_url
+        settings.public_access.external_base_url = None
+        settings.notifications.email.dashboard_url = None
 
-    def _configure_github(self, allowed: list[str]):
+    def _configure_github(self, allowed: list[str], *, base_url: str | None = "https://birds.example.com"):
         settings.auth.enabled = True
         settings.auth.initial_setup_complete = True
         settings.auth.username = "owner"
@@ -373,9 +681,12 @@ class TestOAuthSsoFlow:
         settings.auth.sso_github_client_id = "github-client-id"
         settings.auth.sso_github_client_secret = "github-client-secret-value"
         settings.auth.sso_github_allowed_identities = allowed
+        settings.notifications.instance_url = base_url
+        settings.public_access.external_base_url = None
+        settings.notifications.email.dashboard_url = None
 
     @pytest.mark.asyncio
-    async def test_sso_off_by_default_and_fails_closed_with_empty_allowlist(self, isolated_env):
+    async def test_sso_off_by_default_and_fails_closed_with_empty_allowlist_or_missing_base_url(self, isolated_env):
         client, _db_path, _cfg_path, _database = isolated_env
         settings.auth.enabled = True
         settings.auth.password_hash = hash_password("OwnerPass123")
@@ -389,6 +700,12 @@ class TestOAuthSsoFlow:
         self._configure_google(allowed=[])
         assert (await client.get("/api/auth/status")).json()["sso_providers"] == []
         assert (await client.get("/api/auth/sso/google/authorize")).status_code == 400
+
+        # Credentials + allow-list present, but NO configured public base URL -> MUST fail closed
+        # and never build redirect_uri from a spoofed Host header.
+        self._configure_google(allowed=["owner@example.com"], base_url=None)
+        assert (await client.get("/api/auth/status")).json()["sso_providers"] == []
+        assert (await client.get("/api/auth/sso/google/authorize", headers={"Host": "evil.example"})).status_code == 400
 
     @pytest.mark.asyncio
     async def test_google_sso_full_flow_pkce_state_exchange_and_replay_rejection(self, isolated_env, monkeypatch):
@@ -613,6 +930,73 @@ class TestOAuthSsoFlow:
 
         assert outbound_calls == []
 
+    @pytest.mark.asyncio
+    async def test_sso_revocation_mid_callback_and_before_exchange_fails_closed(self, isolated_env, monkeypatch):
+        client, _db_path, _cfg_path, _database = isolated_env
+        self._configure_google(allowed=["owner@example.com", "backup@example.com"])
+
+        original_send = httpx.AsyncClient.send
+        mutate_mid_flight = {"mode": "remove_identity"}
+
+        async def mock_send(session, request, **kwargs):
+            if request.url.host == "feeder.test":
+                return await original_send(session, request, **kwargs)
+            if str(request.url) == "https://oauth2.googleapis.com/token":
+                if mutate_mid_flight["mode"] == "remove_identity":
+                    settings.auth.sso_google_allowed_identities = ["backup@example.com"]
+                    settings.auth.session_version += 1
+                elif mutate_mid_flight["mode"] == "disable_provider":
+                    settings.auth.sso_google_enabled = False
+                    settings.auth.session_version += 1
+                return httpx.Response(200, json={"access_token": "google-ephemeral-token"}, request=request)
+            if str(request.url) == "https://www.googleapis.com/oauth2/v3/userinfo":
+                return httpx.Response(
+                    200,
+                    json={"sub": "google-sub-1", "email": "owner@example.com", "email_verified": True},
+                    request=request,
+                )
+            raise AssertionError(f"Unexpected outbound call: {request.url}")
+
+        monkeypatch.setattr(httpx.AsyncClient, "send", mock_send)
+
+        # Case 1: Identity removed while outbound provider exchange is in flight.
+        s1 = await client.get("/api/auth/sso/google/authorize")
+        cb1 = await client.get(
+            "/api/auth/sso/google/callback",
+            params={"code": "provider-code", "state": s1.json()["state"]},
+            follow_redirects=False,
+        )
+        assert cb1.status_code == 303
+        assert cb1.headers["location"] == "/#sso_error=not_authorized"
+
+        # Case 2: Provider disabled while outbound provider exchange is in flight.
+        self._configure_google(allowed=["owner@example.com"])
+        mutate_mid_flight["mode"] = "disable_provider"
+        s2 = await client.get("/api/auth/sso/google/authorize")
+        cb2 = await client.get(
+            "/api/auth/sso/google/callback",
+            params={"code": "provider-code", "state": s2.json()["state"]},
+            follow_redirects=False,
+        )
+        assert cb2.status_code == 303
+        assert cb2.headers["location"] == "/#sso_error=disabled"
+
+        # Case 3: Callback completes, then identity is removed before /auth/sso/exchange.
+        self._configure_google(allowed=["owner@example.com", "backup@example.com"])
+        mutate_mid_flight["mode"] = "none"
+        s3 = await client.get("/api/auth/sso/google/authorize")
+        cb3 = await client.get(
+            "/api/auth/sso/google/callback",
+            params={"code": "provider-code", "state": s3.json()["state"]},
+            follow_redirects=False,
+        )
+        assert cb3.status_code == 303
+        sso_code = cb3.headers["location"].split("#sso_code=", 1)[1]
+        # Mutate allow-list directly (even without session_version bump) -> exchange MUST still refuse.
+        settings.auth.sso_google_allowed_identities = ["backup@example.com"]
+        ex = await client.post("/api/auth/sso/exchange", json={"code": sso_code})
+        assert ex.status_code == 401
+
 
 class TestAuthSettingsSecretsAndBoundaries:
     @pytest.mark.asyncio
@@ -633,15 +1017,28 @@ class TestAuthSettingsSecretsAndBoundaries:
         owner_token = create_access_token("owner", AuthLevel.OWNER)
         headers = {"Authorization": f"Bearer {owner_token}"}
 
-        # Enabling Google SSO without allow-list / credentials fails closed with 422.
+        # Enabling Google SSO without allow-list / credentials or base URL fails closed with 422.
         bad = await client.post("/api/settings", headers=headers, json={"auth_sso_google_enabled": True})
         assert bad.status_code == 422
 
-        # Save valid Google SSO + recovery email.
+        no_base_url = await client.post(
+            "/api/settings",
+            headers=headers,
+            json={
+                "auth_sso_google_enabled": True,
+                "auth_sso_google_client_id": "g-cid-123",
+                "auth_sso_google_client_secret": "g-super-secret",
+                "auth_sso_google_allowed_identities": ["owner@example.com"],
+            },
+        )
+        assert no_base_url.status_code == 422
+
+        # Save valid Google SSO + recovery email with configured instance URL.
         ok = await client.post(
             "/api/settings",
             headers=headers,
             json={
+                "notifications_instance_url": "https://birds.example.com",
                 "auth_recovery_email": "Owner@Example.com",
                 "auth_sso_google_enabled": True,
                 "auth_sso_google_client_id": "g-cid-123",

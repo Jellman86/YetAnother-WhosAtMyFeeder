@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import os
 import secrets
+from typing import Any
 
 import aiofiles
 import aiosqlite
@@ -18,7 +19,7 @@ from app.config import Settings, settings
 from app.config_models import EmailSettings
 from app.database import get_db
 from app.repositories.password_reset_repository import PasswordResetRepository
-from app.services.notification_links import public_base
+from app.services.notification_links import configured_public_base
 from app.services.settings_update import persist_alongside, run_settings_writer
 from app.services.smtp_service import smtp_service
 from app.utils.diagnostic_redaction import safe_error_message
@@ -27,9 +28,13 @@ from app.utils.font_theme import get_email_font_family
 log = structlog.get_logger()
 
 PASSWORD_RESET_TOKEN_TTL_MINUTES = 15
+PASSWORD_RESET_COOLDOWN_SECONDS = 60
+_MAX_PENDING_RESET_TASKS = 16
 _TEMPLATE_DIR = os.path.join(os.path.dirname(__file__), "..", "templates", "email")
 _HTML_ENV = Environment(autoescape=True)
 _TEXT_ENV = Environment(autoescape=False)
+_reset_request_lock = asyncio.Lock()
+_pending_reset_tasks: set[asyncio.Task[Any]] = set()
 
 
 class _InvalidResetToken(Exception):
@@ -41,19 +46,12 @@ def hash_reset_token(raw_token: str) -> str:
     return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
 
 
-def resolve_public_base_url(request_base_url: str) -> str:
-    """Resolve the safest public base URL for links and OAuth redirect URIs."""
-    candidates = (
-        settings.notifications.instance_url,
-        settings.public_access.external_base_url,
-        settings.notifications.email.dashboard_url,
-        request_base_url,
+def resolve_configured_public_base_url(current: Settings = settings) -> str | None:
+    """Return the owner-configured public base URL or None. Never trusts request Host headers."""
+    return configured_public_base(
+        current.notifications,
+        current.public_access.external_base_url,
     )
-    for candidate in candidates:
-        resolved = public_base(candidate)
-        if resolved:
-            return resolved
-    return request_base_url.strip().rstrip("/")
 
 
 def is_email_transport_configured(email_config: EmailSettings) -> bool:
@@ -87,13 +85,19 @@ def _identifier_matches_owner(identifier: str, username: str, recovery_email: st
     normalized = identifier.strip()
     if not normalized:
         return False
-    username_match = secrets.compare_digest(normalized, username.strip())
-    email_match = secrets.compare_digest(normalized.lower(), recovery_email.strip().lower())
+    username_match = secrets.compare_digest(
+        normalized.encode("utf-8"),
+        username.strip().encode("utf-8"),
+    )
+    email_match = secrets.compare_digest(
+        normalized.lower().encode("utf-8"),
+        recovery_email.strip().lower().encode("utf-8"),
+    )
     return username_match or email_match
 
 
 async def _render_reset_email(
-    *, username: str, reset_url: str, raw_token: str, expires_minutes: int
+    *, username: str, reset_url: str | None, raw_token: str, expires_minutes: int
 ) -> tuple[str, str]:
     async with aiofiles.open(os.path.join(_TEMPLATE_DIR, "password_reset.html"), "r") as handle:
         html_template = _HTML_ENV.from_string(await handle.read())
@@ -114,10 +118,58 @@ async def _render_reset_email(
     return html_template.render(**context), text_template.render(**context)
 
 
+def dispatch_password_reset_request(
+    identifier: str,
+    *,
+    client_ip: str | None = None,
+) -> None:
+    """Schedule password reset matching and SMTP delivery off the request path.
+
+    Detached from the HTTP response so slow SMTP delivery never creates a timing
+    oracle behind Starlette BaseHTTPMiddleware.
+    """
+    if len(_pending_reset_tasks) >= _MAX_PENDING_RESET_TASKS:
+        log.warning(
+            "AUTH_AUDIT: Password reset dispatch skipped due to saturated background queue",
+            event_type="password_reset_queue_full",
+            client_ip=client_ip,
+        )
+        return
+
+    task = asyncio.create_task(
+        request_password_reset(
+            identifier,
+            client_ip=client_ip,
+        )
+    )
+    _pending_reset_tasks.add(task)
+
+    def _on_done(done_task: asyncio.Task[Any]) -> None:
+        _pending_reset_tasks.discard(done_task)
+        if done_task.cancelled():
+            return
+        exc = done_task.exception()
+        if exc is not None:
+            log.error(
+                "AUTH_AUDIT: Password reset background task failed",
+                event_type="password_reset_delivery_failed",
+                error=safe_error_message(exc),
+                client_ip=client_ip,
+            )
+
+    task.add_done_callback(_on_done)
+
+
+async def drain_pending_password_reset_tasks() -> None:
+    """Wait for any in-flight background password reset tasks to finish."""
+    while _pending_reset_tasks:
+        pending = list(_pending_reset_tasks)
+        await asyncio.gather(*pending, return_exceptions=True)
+
+
 async def request_password_reset(
     identifier: str,
     *,
-    request_base_url: str,
     client_ip: str | None = None,
 ) -> bool:
     """Issue and email a password reset token when the identifier matches the owner.
@@ -147,23 +199,41 @@ async def request_password_reset(
 
     raw_token = secrets.token_urlsafe(32)
     token_hash = hash_reset_token(raw_token)
-    now = datetime.now(timezone.utc)
-    expires_at = now + timedelta(minutes=PASSWORD_RESET_TOKEN_TTL_MINUTES)
+    username = settings.auth.username
+    session_version = settings.auth.session_version
 
-    async with get_db() as db:
-        repo = PasswordResetRepository(db)
-        await repo.create_token(
-            token_hash=token_hash,
-            username=settings.auth.username,
-            expires_at=expires_at,
-            requested_ip=client_ip,
-            now=now,
-        )
+    async with _reset_request_lock:
+        now = datetime.now(timezone.utc)
+        expires_at = now + timedelta(minutes=PASSWORD_RESET_TOKEN_TTL_MINUTES)
+        async with get_db() as db:
+            repo = PasswordResetRepository(db)
+            if PASSWORD_RESET_COOLDOWN_SECONDS > 0:
+                latest = await repo.latest_unused_created_at(
+                    username=username,
+                    session_version=session_version,
+                    now=now,
+                )
+                if latest is not None and (now - latest).total_seconds() < PASSWORD_RESET_COOLDOWN_SECONDS:
+                    log.info(
+                        "AUTH_AUDIT: Password reset request throttled by per-account cooldown",
+                        event_type="password_reset_cooldown",
+                        client_ip=client_ip,
+                    )
+                    return False
 
-    base_url = resolve_public_base_url(request_base_url)
-    reset_url = f"{base_url}/#reset_token={raw_token}"
+            await repo.create_token(
+                token_hash=token_hash,
+                username=username,
+                session_version=session_version,
+                expires_at=expires_at,
+                requested_ip=client_ip,
+                now=now,
+            )
+
+    base_url = resolve_configured_public_base_url(settings)
+    reset_url = f"{base_url}/#reset_token={raw_token}" if base_url else None
     html_body, plain_body = await _render_reset_email(
-        username=settings.auth.username,
+        username=username,
         reset_url=reset_url,
         raw_token=raw_token,
         expires_minutes=PASSWORD_RESET_TOKEN_TTL_MINUTES,
@@ -206,7 +276,7 @@ async def request_password_reset(
     if not sent:
         try:
             async with get_db() as db:
-                await PasswordResetRepository(db).invalidate_all_unused()
+                await PasswordResetRepository(db).delete_by_token_hash(token_hash)
         except aiosqlite.OperationalError:
             pass
 
@@ -215,6 +285,7 @@ async def request_password_reset(
         event_type="password_reset_requested",
         matched=True,
         email_sent=sent,
+        link_included=bool(reset_url),
         client_ip=client_ip,
     )
     return sent
@@ -243,20 +314,27 @@ async def confirm_password_reset(
     async def apply_reset() -> bool:
         now = datetime.now(timezone.utc)
         username = current.auth.username
+        session_version = current.auth.session_version
         async with get_db() as db:
             repo = PasswordResetRepository(db)
-            if not await repo.has_valid_token(token_hash=token_hash, username=username, now=now):
+            if not await repo.has_valid_token(
+                token_hash=token_hash,
+                username=username,
+                session_version=session_version,
+                now=now,
+            ):
                 return False
 
         candidate = current.model_copy(deep=True)
         candidate.auth.password_hash = hash_password(new_password)
-        candidate.auth.session_version = current.auth.session_version + 1
+        candidate.auth.session_version = session_version + 1
 
         async def commit_consumption() -> None:
             async with get_db() as db:
                 consumed = await PasswordResetRepository(db).consume_token(
                     token_hash=token_hash,
                     username=username,
+                    session_version=session_version,
                     now=datetime.now(timezone.utc),
                 )
                 if not consumed:
@@ -287,11 +365,11 @@ async def confirm_password_reset(
 
 
 async def invalidate_outstanding_reset_tokens() -> None:
-    """Clear unconsumed reset tokens after a manual password change."""
+    """Clear unconsumed reset tokens after password, recovery email, or auth changes."""
     try:
         async with get_db() as db:
             await PasswordResetRepository(db).invalidate_all_unused()
-    except aiosqlite.OperationalError:
+    except (aiosqlite.Error, RuntimeError):
         pass
 
 

@@ -12,13 +12,16 @@
         initialToken: string | null;
         onComplete: () => void;
         onCancel: () => void;
+        onClearInitialToken?: () => void;
     }
 
-    let { initialToken, onComplete, onCancel }: Props = $props();
+    let { initialToken, onComplete, onCancel, onClearInitialToken }: Props = $props();
 
     let stage = $state<'request' | 'confirm'>('request');
     let identifier = $state('');
     let resetCode = $state('');
+    let tokenLockedFromLink = $state(false);
+    let appliedInitialToken = $state<string | null>(null);
     let newPassword = $state('');
     let confirmPassword = $state('');
 
@@ -35,9 +38,13 @@
     let passwordInput = $state<HTMLInputElement | null>(null);
 
     $effect(() => {
-        if (initialToken) {
+        if (initialToken && initialToken !== appliedInitialToken) {
+            appliedInitialToken = initialToken;
             resetCode = initialToken;
+            tokenLockedFromLink = true;
             stage = 'confirm';
+        } else if (!initialToken) {
+            appliedInitialToken = null;
         }
     });
 
@@ -48,13 +55,20 @@
         confirmError = '';
         stage = 'confirm';
         void tick().then(() => {
-            (resetCode ? passwordInput : tokenInput)?.focus();
+            (tokenLockedFromLink ? passwordInput : tokenInput)?.focus();
         });
     }
 
     function switchToRequest() {
         errorMessage = '';
         identifierError = '';
+        tokenError = '';
+        passwordError = '';
+        confirmError = '';
+        requestSent = false;
+        resetCode = '';
+        tokenLockedFromLink = false;
+        onClearInitialToken?.();
         stage = 'request';
         void tick().then(() => identifierInput?.focus());
     }
@@ -244,7 +258,7 @@
             })}
         </p>
 
-        {#if !initialToken}
+        {#if !tokenLockedFromLink}
             <div>
                 <label for="reset-token" class="mb-1.5 block text-sm font-medium text-body">
                     {$_('auth.reset_code_label', { default: 'Reset code' })}

@@ -13,17 +13,45 @@ def _utc_stamp(value: datetime) -> str:
     return value.strftime("%Y-%m-%d %H:%M:%S")
 
 
+def _parse_utc_stamp(raw: str) -> datetime:
+    return datetime.strptime(raw, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+
+
 class PasswordResetRepository:
     """Own SQLite reads and writes for hashed password reset tokens."""
 
     def __init__(self, db: aiosqlite.Connection) -> None:
         self.db = db
 
+    async def latest_unused_created_at(
+        self,
+        *,
+        username: str,
+        session_version: int,
+        now: datetime | None = None,
+    ) -> datetime | None:
+        """Return creation time of the newest unexpired, unused token for this owner."""
+        current = _utc_stamp(now or datetime.now(timezone.utc))
+        cursor = await self.db.execute(
+            """
+            SELECT created_at FROM password_reset_tokens
+            WHERE username = ? AND session_version = ? AND used_at IS NULL AND expires_at > ?
+            ORDER BY id DESC
+            LIMIT 1
+            """,
+            (username, session_version, current),
+        )
+        row = await cursor.fetchone()
+        if not row or not row[0]:
+            return None
+        return _parse_utc_stamp(str(row[0]))
+
     async def create_token(
         self,
         *,
         token_hash: str,
         username: str,
+        session_version: int,
         expires_at: datetime,
         requested_ip: str | None = None,
         now: datetime | None = None,
@@ -37,10 +65,12 @@ class PasswordResetRepository:
         )
         await self.db.execute(
             """
-            INSERT INTO password_reset_tokens (token_hash, username, expires_at, created_at, requested_ip)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO password_reset_tokens (
+                token_hash, username, session_version, expires_at, created_at, requested_ip
+            )
+            VALUES (?, ?, ?, ?, ?, ?)
             """,
-            (token_hash, username, expiry, current, requested_ip),
+            (token_hash, username, session_version, expiry, current, requested_ip),
         )
         await self.db.commit()
 
@@ -49,17 +79,22 @@ class PasswordResetRepository:
         *,
         token_hash: str,
         username: str,
+        session_version: int,
         now: datetime | None = None,
     ) -> bool:
-        """Return True if an unexpired, unused token hash exists for this username."""
+        """Return True if an unexpired, unused token hash exists for this username and session version."""
         current = _utc_stamp(now or datetime.now(timezone.utc))
         cursor = await self.db.execute(
             """
             SELECT 1 FROM password_reset_tokens
-            WHERE token_hash = ? AND username = ? AND used_at IS NULL AND expires_at > ?
+            WHERE token_hash = ?
+              AND username = ?
+              AND session_version = ?
+              AND used_at IS NULL
+              AND expires_at > ?
             LIMIT 1
             """,
-            (token_hash, username, current),
+            (token_hash, username, session_version, current),
         )
         row = await cursor.fetchone()
         return row is not None
@@ -69,6 +104,7 @@ class PasswordResetRepository:
         *,
         token_hash: str,
         username: str,
+        session_version: int,
         now: datetime | None = None,
     ) -> bool:
         """Atomically mark a valid token as used and invalidate any other unused tokens."""
@@ -77,15 +113,28 @@ class PasswordResetRepository:
             """
             UPDATE password_reset_tokens
             SET used_at = ?
-            WHERE token_hash = ? AND username = ? AND used_at IS NULL AND expires_at > ?
+            WHERE token_hash = ?
+              AND username = ?
+              AND session_version = ?
+              AND used_at IS NULL
+              AND expires_at > ?
             """,
-            (current, token_hash, username, current),
+            (current, token_hash, username, session_version, current),
         )
         consumed = cursor.rowcount == 1
         if consumed:
             await self.db.execute("DELETE FROM password_reset_tokens WHERE used_at IS NULL")
             await self.db.commit()
         return consumed
+
+    async def delete_by_token_hash(self, token_hash: str) -> int:
+        """Delete only a specific unconsumed token hash without touching newer tokens."""
+        cursor = await self.db.execute(
+            "DELETE FROM password_reset_tokens WHERE token_hash = ? AND used_at IS NULL",
+            (token_hash,),
+        )
+        await self.db.commit()
+        return int(cursor.rowcount or 0)
 
     async def invalidate_all_unused(self) -> int:
         """Delete all unconsumed password reset tokens."""

@@ -150,11 +150,58 @@ def available_sso_providers(auth: AuthSettings) -> list[SsoProvider]:
 
 
 def _in_allowlist(candidate: str, allowed: Sequence[str]) -> bool:
+    candidate_bytes = candidate.encode("utf-8")
     matched = False
     for entry in allowed:
-        if secrets.compare_digest(candidate, entry):
+        if secrets.compare_digest(candidate_bytes, entry.encode("utf-8")):
             matched = True
     return matched
+
+
+def _find_allowlist_match(candidate: str, allowed: Sequence[str]) -> str | None:
+    candidate_bytes = candidate.encode("utf-8")
+    matched_entry: str | None = None
+    for entry in allowed:
+        if secrets.compare_digest(candidate_bytes, entry.encode("utf-8")):
+            matched_entry = entry
+    return matched_entry
+
+
+def is_identity_in_provider_allowlist(auth: AuthSettings, provider: SsoProvider, identity_entry: str | None) -> bool:
+    """Re-verify that a previously matched canonical identity entry is still allowed."""
+    if not identity_entry or not is_sso_provider_ready(auth, provider):
+        return False
+    raw_allowed = auth.sso_google_allowed_identities if provider == "google" else auth.sso_github_allowed_identities
+    allowed = _safe_identities(provider, raw_allowed)
+    return _in_allowlist(identity_entry, allowed)
+
+
+def match_google_identity_entry(
+    allowed_identities: Sequence[str],
+    *,
+    subject: str | None,
+    email: str | None,
+    email_verified: Any,
+) -> tuple[bool, str, str | None]:
+    """Check Google claims against the allow-list and return (matched, reason, canonical_entry)."""
+    allowed = _safe_identities("google", allowed_identities)
+    if not allowed:
+        return False, "empty_allowlist", None
+
+    if isinstance(subject, str) and subject.strip():
+        matched = _find_allowlist_match(f"sub:{subject.strip()}", allowed)
+        if matched is not None:
+            return True, "matched_subject", matched
+
+    normalized_email = email.strip().lower() if isinstance(email, str) and email.strip() else None
+    if normalized_email:
+        if email_verified is not True:
+            return False, "unverified_email", None
+        matched = _find_allowlist_match(normalized_email, allowed)
+        if matched is not None:
+            return True, "matched_verified_email", matched
+
+    return False, "identity_not_allowed", None
 
 
 def match_google_identity(
@@ -169,22 +216,13 @@ def match_google_identity(
     Fails closed when the allow-list is empty or when ``email_verified`` is not
     strictly boolean ``True``.
     """
-    allowed = _safe_identities("google", allowed_identities)
-    if not allowed:
-        return False, "empty_allowlist"
-
-    if isinstance(subject, str) and subject.strip():
-        if _in_allowlist(f"sub:{subject.strip()}", allowed):
-            return True, "matched_subject"
-
-    normalized_email = email.strip().lower() if isinstance(email, str) and email.strip() else None
-    if normalized_email:
-        if email_verified is not True:
-            return False, "unverified_email"
-        if _in_allowlist(normalized_email, allowed):
-            return True, "matched_verified_email"
-
-    return False, "identity_not_allowed"
+    matched, reason, _entry = match_google_identity_entry(
+        allowed_identities,
+        subject=subject,
+        email=email,
+        email_verified=email_verified,
+    )
+    return matched, reason
 
 
 def extract_verified_github_emails(payload: Any) -> list[str]:
@@ -208,6 +246,34 @@ def extract_verified_github_emails(payload: Any) -> list[str]:
     return emails
 
 
+def match_github_identity_entry(
+    allowed_identities: Sequence[str],
+    *,
+    user_id: Any,
+    verified_emails: Sequence[str],
+) -> tuple[bool, str, str | None]:
+    """Check GitHub claims against the allow-list and return (matched, reason, canonical_entry)."""
+    allowed = _safe_identities("github", allowed_identities)
+    if not allowed:
+        return False, "empty_allowlist", None
+
+    valid_user_id = isinstance(user_id, int) and not isinstance(user_id, bool) and user_id > 0
+    if valid_user_id:
+        matched = _find_allowlist_match(f"id:{user_id}", allowed)
+        if matched is not None:
+            return True, "matched_user_id", matched
+
+    normalized_emails = [email.strip().lower() for email in verified_emails if isinstance(email, str) and email.strip()]
+    for email in normalized_emails:
+        matched = _find_allowlist_match(email, allowed)
+        if matched is not None:
+            return True, "matched_verified_email", matched
+
+    if valid_user_id and not normalized_emails:
+        return False, "unverified_email", None
+    return False, "identity_not_allowed", None
+
+
 def match_github_identity(
     allowed_identities: Sequence[str],
     *,
@@ -215,22 +281,12 @@ def match_github_identity(
     verified_emails: Sequence[str],
 ) -> tuple[bool, str]:
     """Check a GitHub user ID and verified emails against the owner's explicit allow-list."""
-    allowed = _safe_identities("github", allowed_identities)
-    if not allowed:
-        return False, "empty_allowlist"
-
-    valid_user_id = isinstance(user_id, int) and not isinstance(user_id, bool) and user_id > 0
-    if valid_user_id and _in_allowlist(f"id:{user_id}", allowed):
-        return True, "matched_user_id"
-
-    normalized_emails = [email.strip().lower() for email in verified_emails if isinstance(email, str) and email.strip()]
-    for email in normalized_emails:
-        if _in_allowlist(email, allowed):
-            return True, "matched_verified_email"
-
-    if valid_user_id and not normalized_emails:
-        return False, "unverified_email"
-    return False, "identity_not_allowed"
+    matched, reason, _entry = match_github_identity_entry(
+        allowed_identities,
+        user_id=user_id,
+        verified_emails=verified_emails,
+    )
+    return matched, reason
 
 
 def sso_access_revoked(current: AuthSettings, candidate: AuthSettings) -> bool:

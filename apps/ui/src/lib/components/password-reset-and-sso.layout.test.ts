@@ -19,11 +19,19 @@ describe('self-service password reset UI', () => {
         expect(loginSource).toContain('<PasswordResetForm');
     });
 
-    it('strips reset_token and sso_code from the address bar on load via replaceState', () => {
+    it('clears resetCode and initial token when switching back to request stage', () => {
+        expect(resetFormSource).toContain('onClearInitialToken');
+        expect(resetFormSource).toContain("resetCode = ''");
+        expect(resetFormSource).toContain('tokenLockedFromLink = false');
+    });
+
+    it('strips reset_token and sso_code on load and hashchange via replaceState', () => {
         expect(appSource).toContain('consumeAuthCallbackParams(window.location.hash, window.location.search)');
         expect(appSource).toContain('window.history.replaceState(');
         expect(appSource).toContain('authStore.completeSsoLogin(authCallback.ssoCode)');
         expect(appSource).toContain('authStore.openPasswordReset(authCallback.resetToken)');
+        expect(appSource).toContain("window.addEventListener('hashchange'");
+        expect(appSource).toContain("window.removeEventListener('hashchange'");
     });
 });
 
@@ -35,7 +43,7 @@ describe('optional SSO UI and Settings', () => {
         expect(loginSource).toContain('auth.sso_not_authorized');
     });
 
-    it('uses SecretInput for OAuth client secrets and reveals provider fields only when toggled on', () => {
+    it('uses SecretInput for OAuth client secrets, shows base-URL guidance without fabricating origin, and reveals provider fields only when toggled on', () => {
         expect(authSettingsSource).toContain('id="auth-sso"');
         expect(authSettingsSource).toContain('{#if authSsoGoogleEnabled}');
         expect(authSettingsSource).toContain('{#if authSsoGithubEnabled}');
@@ -45,5 +53,7 @@ describe('optional SSO UI and Settings', () => {
         expect(authSettingsSource).toContain('field="auth_sso_github_allowed_identities"');
         expect(authSettingsSource).toContain('data-recovery-email-ready');
         expect(authSettingsSource).toContain('data-recovery-email-needs-smtp');
+        expect(authSettingsSource).toContain('data-sso-needs-base-url');
+        expect(authSettingsSource).not.toContain('window.location.origin');
     });
 });

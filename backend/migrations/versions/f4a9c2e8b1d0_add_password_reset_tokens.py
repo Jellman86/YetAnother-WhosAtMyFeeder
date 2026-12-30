@@ -25,6 +25,7 @@ def upgrade() -> None:
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             token_hash TEXT NOT NULL UNIQUE,
             username TEXT NOT NULL,
+            session_version INTEGER NOT NULL DEFAULT 0,
             expires_at TIMESTAMP NOT NULL,
             used_at TIMESTAMP NULL,
             created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,

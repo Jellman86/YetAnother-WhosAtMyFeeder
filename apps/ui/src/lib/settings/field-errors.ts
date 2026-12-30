@@ -46,6 +46,10 @@ const FIELD_MESSAGES: Readonly<Record<string, { key: string; fallback: string }>
         key: 'settings.field_errors.auth_recovery_email',
         fallback: 'Enter a valid email address, or leave the field blank.'
     },
+    auth_sso_google_enabled: {
+        key: 'settings.field_errors.auth_sso_google_enabled',
+        fallback: 'Set an Instance address under Settings → Notifications before turning on Sign in with Google.'
+    },
     auth_sso_google_client_id: {
         key: 'settings.field_errors.auth_sso_google_client_id',
         fallback: 'Enter your Google OAuth client ID before turning on Sign in with Google.'
@@ -57,6 +61,10 @@ const FIELD_MESSAGES: Readonly<Record<string, { key: string; fallback: string }>
     auth_sso_google_allowed_identities: {
         key: 'settings.field_errors.auth_sso_google_allowed_identities',
         fallback: 'Enter at least one verified Google email address or sub:<id>.'
+    },
+    auth_sso_github_enabled: {
+        key: 'settings.field_errors.auth_sso_github_enabled',
+        fallback: 'Set an Instance address under Settings → Notifications before turning on Sign in with GitHub.'
     },
     auth_sso_github_client_id: {
         key: 'settings.field_errors.auth_sso_github_client_id',

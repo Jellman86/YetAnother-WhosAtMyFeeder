@@ -419,6 +419,7 @@
     let emailFromEmail = $state('');
     let emailToEmail = $state('');
     let emailIncludeSnapshot = $state(true);
+    let emailDashboardUrl = $state('');
     let instanceUrl = $state('');
     let notifyLinkTarget = $state<NotificationLinkTarget>('yawamf');
     let emailGmailClientId = $state('');
@@ -1118,7 +1119,13 @@
             ? Boolean(emailOAuthProvider && emailConnectedEmail)
             : Boolean(emailSmtpHost.trim() && emailFromEmail.trim()))
     );
-    const ssoBaseUrl = $derived((instanceUrl || publicAccessExternalBaseUrl || '').trim());
+    const ssoBaseUrl = $derived.by(() => {
+        for (const candidate of [instanceUrl, publicAccessExternalBaseUrl, emailDashboardUrl]) {
+            const trimmed = (candidate || '').trim().replace(/\/+$/, '');
+            if (/^https?:\/\//i.test(trimmed)) return trimmed;
+        }
+        return '';
+    });
 
     // The secrets typed into the form. Filling the form from the saved copy clears them, because
     // the server never sends a saved secret back.
@@ -3114,6 +3121,7 @@
         emailFromEmail = settings.notifications_email_from_email || '';
         emailToEmail = settings.notifications_email_to_email || '';
         emailIncludeSnapshot = settings.notifications_email_include_snapshot ?? true;
+        emailDashboardUrl = settings.notifications_email_dashboard_url || '';
         instanceUrl = settings.notifications_instance_url || '';
         notifyLinkTarget = settings.notifications_link_target ?? 'yawamf';
 

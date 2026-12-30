@@ -718,7 +718,8 @@
     "sso_github_client_secret": "Секрет клиента GitHub",
     "sso_github_allowed": "Разрешённые учётные записи GitHub",
     "sso_github_allowed_desc": "Обязательно. Подтверждённые адреса почты GitHub или числовые ID пользователей (id:123456) через запятую. Одни имена пользователей не принимаются.",
-    "sso_github_allowed_placeholder": "owner@example.com, id:123456"
+    "sso_github_allowed_placeholder": "owner@example.com, id:123456",
+    "sso_needs_base_url": "Укажите Адрес экземпляра в разделе Настройки → Уведомления (или базовый URL ссылок доступа в разделе Публичный доступ), прежде чем включать единый вход."
   },
   "public_access": {
     "title": "Публичный доступ",
@@ -1813,7 +1814,9 @@
     "auth_sso_google_allowed_identities": "Введите хотя бы один подтверждённый адрес почты Google или sub:<id>.",
     "auth_sso_github_client_id": "Введите ID клиента OAuth GitHub, прежде чем включать вход через GitHub.",
     "auth_sso_github_client_secret": "Введите секрет клиента OAuth GitHub, прежде чем включать вход через GitHub.",
-    "auth_sso_github_allowed_identities": "Введите хотя бы один подтверждённый адрес почты GitHub или id:<числовой_id>."
+    "auth_sso_github_allowed_identities": "Введите хотя бы один подтверждённый адрес почты GitHub или id:<числовой_id>.",
+    "auth_sso_google_enabled": "Укажите Адрес экземпляра в разделе Настройки → Уведомления, прежде чем включать вход через Google.",
+    "auth_sso_github_enabled": "Укажите Адрес экземпляра в разделе Настройки → Уведомления, прежде чем включать вход через GitHub."
   },
   "secret_fields": {
     "mqtt_password": "Пароль MQTT",

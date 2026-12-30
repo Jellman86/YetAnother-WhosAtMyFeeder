@@ -718,7 +718,8 @@
     "sso_github_client_secret": "GitHub client secret",
     "sso_github_allowed": "Allowed GitHub accounts",
     "sso_github_allowed_desc": "Required. Comma-separated verified GitHub email addresses or numeric user IDs (id:123456). Usernames alone are not accepted.",
-    "sso_github_allowed_placeholder": "owner@example.com, id:123456"
+    "sso_github_allowed_placeholder": "owner@example.com, id:123456",
+    "sso_needs_base_url": "Set your Instance address under Settings → Notifications (or Share Link Base URL under Public access) before turning on single sign-in."
   },
   "public_access": {
     "title": "Public access",
@@ -1813,7 +1814,9 @@
     "auth_sso_google_allowed_identities": "Enter at least one verified Google email address or sub:<id>.",
     "auth_sso_github_client_id": "Enter your GitHub OAuth client ID before turning on Sign in with GitHub.",
     "auth_sso_github_client_secret": "Enter your GitHub OAuth client secret before turning on Sign in with GitHub.",
-    "auth_sso_github_allowed_identities": "Enter at least one verified GitHub email address or id:<numeric_id>."
+    "auth_sso_github_allowed_identities": "Enter at least one verified GitHub email address or id:<numeric_id>.",
+    "auth_sso_google_enabled": "Set an Instance address under Settings → Notifications before turning on Sign in with Google.",
+    "auth_sso_github_enabled": "Set an Instance address under Settings → Notifications before turning on Sign in with GitHub."
   },
   "secret_fields": {
     "mqtt_password": "MQTT password",

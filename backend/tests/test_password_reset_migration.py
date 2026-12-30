@@ -39,6 +39,8 @@ def test_password_reset_tokens_migration_is_single_head_reversible_and_idempoten
     with sqlite3.connect(db_path) as conn:
         tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
         assert "password_reset_tokens" in tables
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(password_reset_tokens)").fetchall()}
+        assert "session_version" in columns
         indexes = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='index'").fetchall()}
         assert "idx_password_reset_tokens_expires_at" in indexes
 

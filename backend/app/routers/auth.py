@@ -1,6 +1,5 @@
 """Authentication endpoints for YA-WAMF."""
 
-import aiosqlite
 import asyncio
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status, Request
 from fastapi.responses import RedirectResponse
@@ -30,18 +29,19 @@ from app.config import Settings, settings
 from app.services import avatar_service
 from app.services.password_reset_service import (
     confirm_password_reset,
+    dispatch_password_reset_request,
     is_password_reset_available,
-    request_password_reset,
-    resolve_public_base_url,
+    resolve_configured_public_base_url,
 )
 from app.services.settings_update import commit_settings_change
 from app.services.sso_policy import (
     SsoProvider,
     available_sso_providers,
     generate_pkce_pair,
+    is_identity_in_provider_allowlist,
     is_sso_provider_ready,
-    match_github_identity,
-    match_google_identity,
+    match_github_identity_entry,
+    match_google_identity_entry,
 )
 from app.services.sso_service import SsoProviderError, build_authorization_url, exchange_code_and_fetch_identity
 from app.services.sso_state import (
@@ -53,9 +53,7 @@ from app.services.sso_state import (
     sso_exchange_codes,
 )
 from app.services.stream_tickets import STREAM_TICKET_TTL_SECONDS, stream_tickets
-from app.database import get_db
 from app.models import MessageResponse, OAuthAuthorizeResponse
-from app.repositories.oauth_token_repository import OAuthTokenRepository
 from app.utils.enrichment import get_effective_enrichment_settings, is_ebird_active
 from app.ratelimit import (
     login_rate_limit,
@@ -353,7 +351,7 @@ async def get_auth_status(request: Request):
             header_key = request.headers.get("X-API-Key")
             query_key = request.query_params.get("api_key")
             api_key = header_key or query_key
-            if api_key and secrets.compare_digest(api_key, legacy_key):
+            if api_key and secrets.compare_digest(api_key.encode("utf-8"), legacy_key.encode("utf-8")):
                 auth_level = AuthLevel.OWNER
                 username = "legacy_api_key"
 
@@ -398,7 +396,7 @@ async def get_auth_status(request: Request):
     effective_enrichment = get_effective_enrichment_settings()
     ebird_active = is_ebird_active()
     password_reset_ready = await is_password_reset_available()
-    sso_ready_providers = available_sso_providers(settings.auth)
+    sso_ready_providers = available_sso_providers(settings.auth) if resolve_configured_public_base_url() else []
 
     return AuthStatusResponse(
         auth_required=settings.auth.enabled,
@@ -557,17 +555,11 @@ async def set_initial_password(
 
 @router.post("/auth/logout", response_model=MessageResponse)
 async def logout(response: Response, _auth: AuthContext = Depends(require_owner)) -> MessageResponse:
-    """Logout endpoint (client-side token deletion).
+    """Logout endpoint (clears media session cookie; client deletes bearer token).
 
-    Note: JWT tokens cannot be invalidated server-side without a blacklist.
-    Client should delete token from storage.
+    Does not delete persisted email or iNaturalist integration OAuth tokens.
     """
     clear_session_cookie(response)
-    try:
-        async with get_db() as db:
-            await OAuthTokenRepository(db).delete_all()
-    except aiosqlite.OperationalError:
-        pass
     return MessageResponse(message="Logged out successfully. Please clear your token.")
 
 
@@ -582,12 +574,12 @@ SSO_COOKIE_PATH = "/api/auth/sso"
 async def password_reset_request(request: Request, body: PasswordResetRequest) -> MessageResponse:
     """Request a self-service password reset email.
 
-    Always responds uniformly so callers cannot determine whether an account or
-    recovery email exists or whether SMTP delivery is configured.
+    Always responds uniformly and immediately so callers cannot determine
+    whether an account or recovery email exists or whether SMTP delivery is
+    configured.
     """
-    await request_password_reset(
+    dispatch_password_reset_request(
         body.identifier,
-        request_base_url=str(request.base_url),
         client_ip=get_remote_address(request),
     )
     return MessageResponse(message=PASSWORD_RESET_UNIFORM_RESPONSE)
@@ -627,15 +619,17 @@ def _sso_client_credentials(provider: SsoProvider) -> tuple[str, str, list[str]]
     )
 
 
-def _sso_return_path(request: Request) -> str:
-    base_url = resolve_public_base_url(str(request.base_url))
+def _sso_return_path() -> str:
+    base_url = resolve_configured_public_base_url()
+    if not base_url:
+        return "/"
     path = urlsplit(base_url).path.rstrip("/")
     return f"{path}/" if path else "/"
 
 
-def _sso_error_redirect(request: Request, slug: str) -> RedirectResponse:
+def _sso_error_redirect(slug: str) -> RedirectResponse:
     redirect = RedirectResponse(
-        url=f"{_sso_return_path(request)}#sso_error={slug}",
+        url=f"{_sso_return_path()}#sso_error={slug}",
         status_code=status.HTTP_303_SEE_OTHER,
         headers={"Cache-Control": "no-store"},
     )
@@ -648,20 +642,21 @@ def _sso_error_redirect(request: Request, slug: str) -> RedirectResponse:
 @login_rate_limit()
 async def sso_authorize(provider: SsoProvider, request: Request, response: Response) -> OAuthAuthorizeResponse:
     """Start an opt-in Google or GitHub OAuth2 owner sign-in flow with CSRF state and PKCE."""
-    if not is_sso_provider_ready(settings.auth, provider):
+    base_url = resolve_configured_public_base_url()
+    if not base_url or not is_sso_provider_ready(settings.auth, provider):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Single sign-in is not enabled for this provider.",
         )
 
     client_id, _client_secret, _allowed = _sso_client_credentials(provider)
-    base_url = resolve_public_base_url(str(request.base_url))
     redirect_uri = f"{base_url}/api/auth/sso/{provider}/callback"
     code_verifier, code_challenge = generate_pkce_pair()
     issued = sso_auth_states.issue(
         provider,
         code_verifier=code_verifier,
         redirect_uri=redirect_uri,
+        session_version=settings.auth.session_version,
     )
     authorization_url = build_authorization_url(
         provider,
@@ -697,7 +692,7 @@ async def sso_callback(
     browser_nonce = request.cookies.get(SSO_NONCE_COOKIE)
     client_ip = get_remote_address(request)
 
-    if not is_sso_provider_ready(settings.auth, provider):
+    if not resolve_configured_public_base_url() or not is_sso_provider_ready(settings.auth, provider):
         log.warning(
             "AUTH_AUDIT: SSO login rejected",
             event_type="sso_login_failure",
@@ -705,7 +700,7 @@ async def sso_callback(
             reason="provider_disabled",
             client_ip=client_ip,
         )
-        return _sso_error_redirect(request, "disabled")
+        return _sso_error_redirect("disabled")
 
     if error:
         sso_auth_states.consume(provider, state, browser_nonce)
@@ -715,7 +710,7 @@ async def sso_callback(
             provider=provider,
             client_ip=client_ip,
         )
-        return _sso_error_redirect(request, "cancelled")
+        return _sso_error_redirect("cancelled")
 
     pending = sso_auth_states.consume(provider, state, browser_nonce)
     if pending is None or not code:
@@ -726,9 +721,20 @@ async def sso_callback(
             reason="invalid_state",
             client_ip=client_ip,
         )
-        return _sso_error_redirect(request, "invalid_state")
+        return _sso_error_redirect("invalid_state")
 
-    client_id, client_secret, allowed_identities = _sso_client_credentials(provider)
+    version_before_exchange = settings.auth.session_version
+    if pending.session_version != version_before_exchange:
+        log.warning(
+            "AUTH_AUDIT: SSO login rejected",
+            event_type="sso_login_failure",
+            provider=provider,
+            reason="session_version_changed",
+            client_ip=client_ip,
+        )
+        return _sso_error_redirect("not_authorized")
+
+    client_id, client_secret, _allowed_snapshot = _sso_client_credentials(provider)
     try:
         identity = await exchange_code_and_fetch_identity(
             provider,
@@ -746,23 +752,46 @@ async def sso_callback(
             reason="provider_error",
             client_ip=client_ip,
         )
-        return _sso_error_redirect(request, "provider_error")
+        return _sso_error_redirect("provider_error")
 
+    # Re-check provider readiness, session_version, and allow-list AFTER the outbound provider
+    # exchange so disabling SSO or removing an identity mid-login always fails closed.
+    if not resolve_configured_public_base_url() or not is_sso_provider_ready(settings.auth, provider):
+        log.warning(
+            "AUTH_AUDIT: SSO login rejected",
+            event_type="sso_login_failure",
+            provider=provider,
+            reason="provider_disabled_mid_login",
+            client_ip=client_ip,
+        )
+        return _sso_error_redirect("disabled")
+
+    if settings.auth.session_version != version_before_exchange:
+        log.warning(
+            "AUTH_AUDIT: SSO login rejected",
+            event_type="sso_login_failure",
+            provider=provider,
+            reason="session_version_changed_mid_login",
+            client_ip=client_ip,
+        )
+        return _sso_error_redirect("not_authorized")
+
+    _fresh_client_id, _fresh_client_secret, allowed_identities = _sso_client_credentials(provider)
     if provider == "google":
-        matched, reason = match_google_identity(
+        matched, reason, matched_entry = match_google_identity_entry(
             allowed_identities,
             subject=identity.subject,
             email=identity.email,
             email_verified=identity.email_verified,
         )
     else:
-        matched, reason = match_github_identity(
+        matched, reason, matched_entry = match_github_identity_entry(
             allowed_identities,
             user_id=identity.user_id,
             verified_emails=identity.verified_emails,
         )
 
-    if not matched:
+    if not matched or not matched_entry:
         log.warning(
             "AUTH_AUDIT: SSO login rejected",
             event_type="sso_login_failure",
@@ -770,15 +799,16 @@ async def sso_callback(
             reason=reason,
             client_ip=client_ip,
         )
-        return _sso_error_redirect(request, "not_authorized")
+        return _sso_error_redirect("not_authorized")
 
     issued_exchange = sso_exchange_codes.issue(
         username=settings.auth.username,
         provider=provider,
-        session_version=settings.auth.session_version,
+        session_version=version_before_exchange,
+        matched_identity=matched_entry,
     )
     redirect = RedirectResponse(
-        url=f"{_sso_return_path(request)}#sso_code={issued_exchange.code}",
+        url=f"{_sso_return_path()}#sso_code={issued_exchange.code}",
         status_code=status.HTTP_303_SEE_OTHER,
         headers={"Cache-Control": "no-store"},
     )
@@ -809,7 +839,7 @@ async def sso_exchange(request: Request, body: SsoExchangeRequest, response: Res
     response.delete_cookie(SSO_EXCHANGE_COOKIE, path=SSO_COOKIE_PATH)
     response.headers["Cache-Control"] = "no-store"
 
-    if not settings.auth.enabled or not settings.auth.password_hash:
+    if not settings.auth.enabled or not settings.auth.password_hash or not resolve_configured_public_base_url():
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired sign-in code",
@@ -821,7 +851,7 @@ async def sso_exchange(request: Request, body: SsoExchangeRequest, response: Res
         exchange_nonce,
         current_session_version=settings.auth.session_version,
     )
-    if grant is None:
+    if grant is None or not is_identity_in_provider_allowlist(settings.auth, grant.provider, grant.matched_identity):
         log.warning(
             "AUTH_AUDIT: Login failed - invalid SSO exchange code",
             event_type="login_failure",

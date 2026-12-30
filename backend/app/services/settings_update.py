@@ -19,7 +19,7 @@ from app.config_models import (
     normalize_crop_source_override,
 )
 from app.services.bird_model_region_resolver import normalize_bird_model_region
-from app.services.notification_links import public_base
+from app.services.notification_links import configured_public_base, public_base
 from app.services.second_opinion_policy import canonical_model_id, models_are_same, normalize_secondary_model_id
 from app.services.refill_mqtt import normalize_refill_topic, reserved_mqtt_topics
 from app.services.sso_policy import (
@@ -693,7 +693,10 @@ def prepare_update(current: Settings, update: "SettingsUpdate", username: str) -
         except ValueError as exc:
             raise field_rejected("auth_sso_github_allowed_identities", str(exc)) from exc
 
-    # Fail closed: enabling an SSO provider requires OAuth credentials and at least one allowed owner identity.
+    # Fail closed: enabling an SSO provider requires a configured public base URL,
+    # OAuth credentials, and at least one allowed owner identity.
+    # Base URL fields (notifications_instance_url / public_access_external_base_url) may appear
+    # later in prepare_update, so evaluate them after all fields are staged below.
     if candidate.auth.sso_google_enabled:
         if not (candidate.auth.sso_google_client_id or "").strip():
             raise field_rejected("auth_sso_google_client_id", "Google client ID is required when Google SSO is enabled")
@@ -943,6 +946,20 @@ def prepare_update(current: Settings, update: "SettingsUpdate", username: str) -
     if update.species_info_source:
         candidate.species_info_source = update.species_info_source
 
+    # Enforce configured public base URL after notifications_instance_url and
+    # public_access_external_base_url have both been staged on candidate.
+    sso_base = configured_public_base(candidate.notifications, candidate.public_access.external_base_url)
+    if candidate.auth.sso_google_enabled and not sso_base:
+        raise field_rejected(
+            "auth_sso_google_enabled",
+            "Set a public instance URL before enabling Google SSO",
+        )
+    if candidate.auth.sso_github_enabled and not sso_base:
+        raise field_rejected(
+            "auth_sso_github_enabled",
+            "Set a public instance URL before enabling GitHub SSO",
+        )
+
     return PreparedSettings(
         candidate, inference_provider_changed, execution_mode_changed, ebird_naming_changed, audit_events
     )
@@ -973,9 +990,14 @@ async def apply_update(current: Settings, candidate: Settings) -> None:
         getattr(current.auth, field) != getattr(candidate.auth, field)
         for field in ("enabled", "username", "password_hash")
     ) or sso_access_revoked(current.auth, candidate.auth)
+    reset_tokens_invalidated = credentials_changed or (current.auth.recovery_email != candidate.auth.recovery_email)
     candidate.auth.session_version = current.auth.session_version + int(credentials_changed)
     await candidate.save()
     publish_settings(current, candidate)
+    if reset_tokens_invalidated:
+        from app.services.password_reset_service import invalidate_outstanding_reset_tokens
+
+        await invalidate_outstanding_reset_tokens()
 
 
 async def persist_alongside(current: Settings, candidate: Settings, commit: Callable[[], Awaitable[None]]) -> None:

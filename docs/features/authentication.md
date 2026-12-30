@@ -66,19 +66,26 @@ shell access to the server:
 
 Security properties of self-service reset:
 
-- **Non-enumerating response:** requesting a reset always returns the same generic success message
+- **Non-enumerating, constant-time response:** requesting a reset dispatches matching and SMTP
+  delivery in a background task and always returns the same generic `200` message immediately,
   regardless of whether the username or email matches.
 - **Short-lived, single-use, hashed tokens:** reset tokens are 32 bytes of OS randomness valid for
-  15 minutes, stored in SQLite only as SHA-256 digests, and invalidated as soon as one is redeemed
-  or a new reset is requested.
+  15 minutes, stored in SQLite only as SHA-256 digests bound to the current `session_version`, and
+  invalidated as soon as one is redeemed, a new reset is issued, or the owner changes their
+  password or recovery email.
 - **Password policy and session revocation:** the replacement password must satisfy the owner
   password policy (at least 8 characters, at least one letter and one number, at most 72 UTF-8
   bytes). Completing a reset revokes all existing owner JWTs, media cookies, and unused stream
   tickets across restarts.
-- **Rate limits:** reset requests are limited to 3 per minute and 10 per hour per client address;
-  reset confirmations are limited to 5 per minute and 20 per hour.
-- **Link base URL:** reset links use `notifications.instance_url` (or `public_access.external_base_url`)
-  when configured, falling back to the trusted request origin.
+- **Rate limits and cooldown:** reset requests are limited to 3 per minute and 10 per hour per
+  client address plus a 60-second per-account cooldown; reset confirmations are limited to 5 per
+  minute and 20 per hour.
+- **Link base URL (Host-header safe):** reset links are included only when a configured public base
+  URL (`notifications.instance_url`, `public_access.external_base_url`, or
+  `notifications.email.dashboard_url`) is set. When no public base URL is configured, YA-WAMF
+  sends a code-only email with no URL so client-supplied `Host` headers can never poison reset
+  links; paste the one-time code under **Forgot password? → Enter a reset code** on your feeder's
+  sign-in screen.
 
 ### Manual recovery fallback (`config.json`)
 
@@ -116,15 +123,18 @@ local recovery fallback.
 
 ### Setup
 
-1. Create an OAuth 2.0 Web application in Google Cloud Console and/or a GitHub OAuth App.
-2. Register the exact authorized redirect URI shown under **Settings → Access & privacy → Sign-in →
+1. Set your feeder's public base URL (**Instance address** under **Settings → Notifications → More
+   options**, or **Share Link Base URL** under **Public access**). Single sign-in requires a
+   configured public base URL so redirect URIs never depend on client-supplied `Host` headers.
+2. Create an OAuth 2.0 Web application in Google Cloud Console and/or a GitHub OAuth App.
+3. Register the exact authorized redirect URI shown under **Settings → Access & privacy → Sign-in →
    Single sign-in (Google & GitHub)**:
    - Google: `<your-base-url>/api/auth/sso/google/callback`
    - GitHub: `<your-base-url>/api/auth/sso/github/callback`
-3. In **Settings → Access & privacy → Sign-in → Single sign-in (Google & GitHub)**, enable the
+4. In **Settings → Access & privacy → Sign-in → Single sign-in (Google & GitHub)**, enable the
    provider, paste the **Client ID** and **Client secret**, and add at least one allowed owner
    identity.
-4. Click **Save changes**. The **Sign in with Google** and/or **Sign in with GitHub** buttons then
+5. Click **Save changes**. The **Sign in with Google** and/or **Sign in with GitHub** buttons then
    appear on the sign-in screen.
 
 ### Owner identity binding (fail-closed)

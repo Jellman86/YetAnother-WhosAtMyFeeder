@@ -718,7 +718,8 @@
     "sso_github_client_secret": "GitHub-Client-Secret",
     "sso_github_allowed": "Zugelassene GitHub-Konten",
     "sso_github_allowed_desc": "Erforderlich. Kommagetrennte bestätigte GitHub-E-Mail-Adressen oder numerische Benutzer-IDs (id:123456). Benutzernamen allein werden nicht akzeptiert.",
-    "sso_github_allowed_placeholder": "besitzer@example.com, id:123456"
+    "sso_github_allowed_placeholder": "besitzer@example.com, id:123456",
+    "sso_needs_base_url": "Legen Sie Ihre Adresse der Instanz unter Einstellungen → Benachrichtigungen (oder die Basis-URL für Freigabelinks unter Öffentlicher Zugriff) fest, bevor Sie die Einzelanmeldung einschalten."
   },
   "public_access": {
     "title": "Öffentlicher Zugriff",
@@ -1813,7 +1814,9 @@
     "auth_sso_google_allowed_identities": "Geben Sie mindestens eine bestätigte Google-E-Mail-Adresse oder sub:<id> ein.",
     "auth_sso_github_client_id": "Geben Sie Ihre GitHub-OAuth-Client-ID ein, bevor Sie die Anmeldung mit GitHub einschalten.",
     "auth_sso_github_client_secret": "Geben Sie Ihr GitHub-OAuth-Client-Secret ein, bevor Sie die Anmeldung mit GitHub einschalten.",
-    "auth_sso_github_allowed_identities": "Geben Sie mindestens eine bestätigte GitHub-E-Mail-Adresse oder id:<nummer> ein."
+    "auth_sso_github_allowed_identities": "Geben Sie mindestens eine bestätigte GitHub-E-Mail-Adresse oder id:<nummer> ein.",
+    "auth_sso_google_enabled": "Legen Sie eine Adresse der Instanz unter Einstellungen → Benachrichtigungen fest, bevor Sie die Anmeldung mit Google einschalten.",
+    "auth_sso_github_enabled": "Legen Sie eine Adresse der Instanz unter Einstellungen → Benachrichtigungen fest, bevor Sie die Anmeldung mit GitHub einschalten."
   },
   "secret_fields": {
     "mqtt_password": "MQTT-Passwort",

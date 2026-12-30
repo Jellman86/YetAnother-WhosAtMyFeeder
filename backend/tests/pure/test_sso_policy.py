@@ -164,12 +164,33 @@ def test_generate_pkce_pair_produces_valid_s256_challenge():
     assert "=" not in challenge
 
 
+def test_match_google_identity_handles_non_ascii_email_without_crashing():
+    allowed = ["owner@example.com"]
+    assert match_google_identity(allowed, subject="sub-1", email="jürgen@example.com", email_verified=True) == (
+        False,
+        "identity_not_allowed",
+    )
+    assert match_google_identity(allowed, subject="jürgen-sub", email="owner@example.com", email_verified=True) == (
+        True,
+        "matched_verified_email",
+    )
+
+
+def test_match_github_identity_handles_non_ascii_email_without_crashing():
+    allowed = ["owner@example.com"]
+    assert match_github_identity(allowed, user_id=42, verified_emails=["jürgen@example.com"]) == (
+        False,
+        "identity_not_allowed",
+    )
+
+
 def test_sso_state_store_enforces_provider_nonce_expiry_and_single_use():
     store = SsoStateStore(ttl_seconds=300, max_pending=2)
     issued = store.issue(
         "google",
         code_verifier="verifier-1",
         redirect_uri="https://feeder.example.com/api/auth/sso/google/callback",
+        session_version=7,
         now=100.0,
     )
     # Raw state and browser nonce are never stored directly in keys.
@@ -179,32 +200,46 @@ def test_sso_state_store_enforces_provider_nonce_expiry_and_single_use():
     # Wrong or missing browser nonce fails closed without consuming the legitimate flow.
     assert store.consume("google", issued.state, "wrong-nonce", now=101.0) is None
     assert store.consume("google", issued.state, None, now=101.0) is None
-    # Correct provider + state + nonce consumes once.
+    # Correct provider + state + nonce consumes once and preserves session_version.
     consumed = store.consume("google", issued.state, issued.browser_nonce, now=102.0)
     assert consumed is not None
     assert consumed.code_verifier == "verifier-1"
     assert consumed.redirect_uri == "https://feeder.example.com/api/auth/sso/google/callback"
+    assert consumed.session_version == 7
     # Replay fails.
     assert store.consume("google", issued.state, issued.browser_nonce, now=103.0) is None
 
     # Expiry boundary fails closed.
-    expiring = store.issue("github", code_verifier="v2", redirect_uri="https://x/cb", now=200.0)
+    expiring = store.issue("github", code_verifier="v2", redirect_uri="https://x/cb", session_version=7, now=200.0)
     assert store.consume("github", expiring.state, expiring.browser_nonce, now=500.0) is None
 
 
 def test_sso_exchange_store_enforces_nonce_session_version_and_single_use():
     store = SsoExchangeStore(ttl_seconds=60, max_pending=2)
-    issued = store.issue(username="admin", provider="google", session_version=3, now=10.0)
+    issued = store.issue(
+        username="admin",
+        provider="google",
+        session_version=3,
+        matched_identity="owner@example.com",
+        now=10.0,
+    )
     assert issued.code not in store.outstanding_keys()
     # Wrong browser nonce rejected.
     assert store.redeem(issued.code, "wrong-nonce", current_session_version=3, now=20.0) is None
     # Session version bump invalidates pending exchange code.
     assert store.redeem(issued.code, issued.browser_nonce, current_session_version=4, now=20.0) is None
 
-    fresh = store.issue(username="admin", provider="github", session_version=4, now=30.0)
+    fresh = store.issue(
+        username="admin",
+        provider="github",
+        session_version=4,
+        matched_identity="id:42",
+        now=30.0,
+    )
     grant = store.redeem(fresh.code, fresh.browser_nonce, current_session_version=4, now=40.0)
     assert grant is not None
     assert grant.username == "admin"
     assert grant.provider == "github"
+    assert grant.matched_identity == "id:42"
     # Single-use replay rejected.
     assert store.redeem(fresh.code, fresh.browser_nonce, current_session_version=4, now=41.0) is None
