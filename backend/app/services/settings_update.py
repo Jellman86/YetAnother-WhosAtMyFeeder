@@ -387,6 +387,20 @@ def prepare_update(current: Settings, update: "SettingsUpdate", username: str) -
                 identity=blocked_species_identity,
             )
         )
+    if "held_species" in fields_set:
+        edited_held_species = normalize_blocked_species_entries(update.held_species)
+        candidate.classification.held_species = (
+            edited_held_species
+            if update.held_species_base is None
+            else apply_blocked_list_edits(
+                current=candidate.classification.held_species,
+                loaded=normalize_blocked_species_entries(update.held_species_base),
+                edited=edited_held_species,
+                identity=blocked_species_identity,
+            )
+        )
+    if "notify_on_held_species" in fields_set:
+        candidate.classification.notify_on_held_species = bool(update.notify_on_held_species)
     if "trust_frigate_sublabel" in fields_set:
         candidate.classification.trust_frigate_sublabel = update.trust_frigate_sublabel
     if "write_frigate_sublabel" in fields_set:

@@ -4,6 +4,8 @@
     "detection_body": "{species} detectada en {camera} con {confidence}% de confianza",
     "audio_confirmed": "🎤 Audio confirmado por BirdNET-Go",
     "view_detection": "Ver detección",
+    "held_title": "Necesita tu decisión: ¿{species}?",
+    "held_body": "Esta captura de {camera} podría ser {species} ({confidence}% de confianza). No aparecerá en tu historial hasta que decidas.",
     "garden_title": "Animal del jardín: {name}",
     "garden_body": "Visto: {camera} · {timestamp}\n{source}",
     "garden_automatic": "Identificado automáticamente",
@@ -59,6 +61,7 @@
       "undo_unavailable": "Esta decisión ya no se puede deshacer. Corrige la captura decidiendo de nuevo."
     },
     "species": {
+      "hold_needs_species": "Ave desconocida no es una especie, así que no se puede retener para revisión.",
       "unknown_bird": "Ave Desconocida",
       "species_not_found": "Especie no encontrada"
     },

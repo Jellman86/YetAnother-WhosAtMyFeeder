@@ -345,7 +345,8 @@ class BirdObservationRepository:
             """SELECT COUNT(CASE WHEN b.is_hidden = 0 THEN 1 END), COUNT(DISTINCT b.frigate_event)
                FROM bird_observations b JOIN detections d ON d.frigate_event = b.frigate_event
                WHERE d.detection_time >= ? AND d.detection_time < ?
-                 AND COALESCE(d.is_hidden, 0) = 0""",
+                 AND COALESCE(d.is_hidden, 0) = 0
+                 AND COALESCE(d.held_for_review, 0) = 0""",
             (start.isoformat(sep=" "), end.isoformat(sep=" ")),
         ) as cursor:
             row = await cursor.fetchone()
@@ -487,7 +488,7 @@ class BirdObservationRepository:
         if hidden_only:
             conditions.append("d.is_hidden = 1")
         elif not include_hidden:
-            conditions.append("COALESCE(d.is_hidden, 0) = 0")
+            conditions.append("COALESCE(d.is_hidden, 0) = 0 AND COALESCE(d.held_for_review, 0) = 0")
         for bound, operator in ((start, ">="), (end, "<=")):
             if bound is not None:
                 conditions.append(f"d.detection_time {operator} ?")
@@ -587,7 +588,7 @@ class BirdObservationRepository:
             """SELECT b.species, COUNT(*)
                FROM bird_observations b JOIN detections d ON d.frigate_event = b.frigate_event
                WHERE d.detection_time >= ? AND d.detection_time < ?
-                 AND COALESCE(d.is_hidden, 0) = 0 AND b.is_hidden = 0
+                 AND COALESCE(d.is_hidden, 0) = 0 AND COALESCE(d.held_for_review, 0) = 0 AND b.is_hidden = 0
                GROUP BY b.species ORDER BY COUNT(*) DESC, b.species""",
             (start.isoformat(sep=" "), end.isoformat(sep=" ")),
         ) as cursor:

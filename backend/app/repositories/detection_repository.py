@@ -58,7 +58,7 @@ CHOOSE_ANOTHER_PHOTOGRAPH_FIRST = "Choose another photograph before removing thi
 
 OWNER_SPECIES_REJECTION = "owner_species_rejection"
 REVIEW_QUEUE_MAX_NEW_SPECIES_DAYS = 365
-ReviewReason = Literal["unknown_species", "low_score", "new_species"]
+ReviewReason = Literal["unknown_species", "low_score", "new_species", "always_review"]
 
 
 def _waiting_reason(
@@ -85,9 +85,22 @@ WAITING_IN_WINDOW_SQL = """
            d.review_deferred_at
     FROM detections d
     WHERE COALESCE(d.is_hidden, 0) = 0
+      AND COALESCE(d.held_for_review, 0) = 0
       AND COALESCE(d.manual_tagged, 0) = 0
       AND d.detection_time >= ?
       AND d.detection_time <= ?
+"""
+
+# Captures held for review (#1389) wait however old they are, so none can drop out of sight. They
+# are counted from their own partial index and read only as far as the list shows, in the order of
+# `_queue_position`: never skipped first, oldest first, then the skipped ones as they were skipped.
+HELD_COUNT_SQL = "SELECT COUNT(*) FROM detections d WHERE d.held_for_review = 1"
+HELD_IN_QUEUE_ORDER_SQL = """
+    SELECT d.id, d.frigate_event, d.detection_time, d.review_deferred_at
+    FROM detections d
+    WHERE d.held_for_review = 1
+    ORDER BY d.review_deferred_at IS NOT NULL, d.review_deferred_at, d.detection_time, d.id
+    LIMIT ?
 """
 
 # New-species discovery scans only detections inside the recent arrival window through the time
@@ -98,6 +111,7 @@ NEW_SPECIES_RECENT_WINDOW_SQL = """
            d.manual_tagged
     FROM detections d
     WHERE COALESCE(d.is_hidden, 0) = 0
+      AND COALESCE(d.held_for_review, 0) = 0
       AND d.display_name IS NOT NULL
       AND d.detection_time >= ?
 """
@@ -429,7 +443,7 @@ DETECTION_SELECT_COLUMNS = """d.id, d.detection_time, d.detection_index, d.score
                                              'score', i.score, 'model_output_index', i.model_output_index)
                           FROM detection_initial_classifications i WHERE i.detection_id = d.id
                       ) END,
-                      d.classification_model_id"""
+                      d.classification_model_id, COALESCE(d.held_for_review, 0)"""
 
 
 @dataclass(frozen=True)
@@ -454,6 +468,7 @@ class Detection:
     camera_name: str
     id: Optional[int] = None
     is_hidden: bool = False
+    held_for_review: bool = False
     is_favorite: bool = False
     archive_state: Optional[str] = None
     classification_input: ClassificationEvidence | None = None
@@ -707,6 +722,9 @@ def _row_to_detection(row: aiosqlite.Row) -> Detection:
 
     if len(row) > 56:
         d.classification_model_id = row[56]
+
+    if len(row) > 57:
+        d.held_for_review = bool(row[57])
 
     return d
 
@@ -1688,6 +1706,7 @@ class DetectionRepository:
         audio_score: float | None,
         manual_override: bool,
         confirmation_stands: bool = False,
+        held_for_review: bool | None = None,
         species_id: int | None = None,
         model_artifact_id: int | None = None,
         model_output_index: int | None = None,
@@ -1762,7 +1781,11 @@ class DetectionRepository:
                 audio_confirmed = :audio_confirmed,
                 audio_species = :audio_species,
                 audio_score = :audio_score,
-                manual_tagged = CASE WHEN :confirmation_stands THEN manual_tagged ELSE 0 END
+                manual_tagged = CASE WHEN :confirmation_stands THEN manual_tagged ELSE 0 END,
+                held_for_review = CASE
+                    WHEN COALESCE(is_hidden, 0) = 1 THEN 0
+                    ELSE COALESCE(:held_for_review, held_for_review)
+                END
             WHERE frigate_event = :frigate_event
               AND (:manual_override OR COALESCE(manual_tagged, 0) = 0)
               AND (:expected_input IS NULL OR (COALESCE(is_hidden, 0) = 0 AND classification_input_json IS :expected_input))
@@ -1787,6 +1810,7 @@ class DetectionRepository:
                 "audio_score": audio_score,
                 "manual_override": 1 if manual_override else 0,
                 "confirmation_stands": 1 if confirmation_stands else 0,
+                "held_for_review": None if held_for_review is None else (1 if held_for_review else 0),
                 "frigate_event": frigate_event,
                 "expected_input": expected_input,
                 "expected_category": expected_category_name,
@@ -2897,6 +2921,7 @@ class DetectionRepository:
 
         common_tail_base = (
             f"AND COALESCE(d.is_hidden, 0) = 0 "
+            f"AND COALESCE(d.held_for_review, 0) = 0 "
             f"AND d.display_name IS NOT NULL "
             f"AND {det_utc} < ? "
             f"{named_clause} "
@@ -3354,6 +3379,7 @@ class DetectionRepository:
             SELECT d.display_name, d.category_name, d.scientific_name, d.common_name, d.taxa_id, COUNT(*) AS captures
             FROM detections d
             WHERE (d.is_hidden = 0 OR d.is_hidden IS NULL)
+              AND COALESCE(d.held_for_review, 0) = 0
               AND d.display_name IS NOT NULL
             GROUP BY d.display_name, d.category_name, d.scientific_name, d.common_name, d.taxa_id
             ORDER BY captures DESC, d.display_name ASC
@@ -3432,20 +3458,43 @@ class DetectionRepository:
                 )
         return waiting
 
+    async def count_held_for_review(self) -> int:
+        """Captures waiting because the owner always holds their species, whatever their age."""
+        async with self.db.execute(HELD_COUNT_SQL) as cursor:
+            row = await cursor.fetchone()
+        return int(row[0]) if row else 0
+
+    async def _first_held_for_review(self, limit: int) -> dict[str, _WaitingCapture]:
+        async with self.db.execute(HELD_IN_QUEUE_ORDER_SQL, (max(1, int(limit)),)) as cursor:
+            rows = await cursor.fetchall()
+        return {
+            frigate_event: _WaitingCapture(
+                utc_naive_datetime(_parse_datetime(detection_time)),
+                int(row_id),
+                "always_review",
+                deferred_at=_stored_deferral(deferred_at),
+            )
+            for row_id, frigate_event, detection_time, deferred_at in rows
+        }
+
     async def count_unresolved_in_window(
         self,
         *,
         window_start: datetime,
         window_end: datetime,
         threshold: float,
+        include_held: bool = False,
     ) -> int:
-        """Count visible undecided detections inside [window_start, window_end)."""
+        """Count visible undecided detections inside [window_start, window_end).
+
+        ``include_held`` adds every capture held for review, whatever its age, as the queue lists them.
+        """
         waiting = await self._scan_waiting_in_window(
             window_start=window_start,
             window_end=window_end,
             threshold=threshold,
         )
-        return len(waiting)
+        return len(waiting) + (await self.count_held_for_review() if include_held else 0)
 
     async def get_review_queue(
         self,
@@ -3495,7 +3544,8 @@ class DetectionRepository:
 
         A detection waits when it is visible, no person has decided it, it falls inside the
         window, and it has no species or scores below the threshold. Each new species' latest
-        sighting waits too, wherever it falls, and counts once if it qualifies both ways.
+        sighting waits too, wherever it falls, and counts once if it qualifies both ways. A capture
+        held for review waits whatever its age, and is in neither of those groups.
 
         The captures nobody has skipped come first, oldest first, and the skipped ones after them
         in the order they were skipped (#1183). A skipped capture is still waiting and still counted.
@@ -3510,7 +3560,8 @@ class DetectionRepository:
             window_end=window_end,
             threshold=threshold,
         )
-        unresolved_count = len(waiting)
+        held_count = await self.count_held_for_review()
+        unresolved_count = len(waiting) + held_count
         newcomers = {detection.frigate_event: detection for detection, _sightings in new_species}
         newcomer_deferrals = await self._review_deferrals([int(d.id or 0) for d in newcomers.values()])
         # "First of its kind here" is the sharper question than "shaky score".
@@ -3521,6 +3572,9 @@ class DetectionRepository:
                 at, row_id, "new_species", sightings, deferred_at=newcomer_deferrals.get(row_id)
             )
 
+        total = len(waiting) + held_count
+        if held_count:
+            waiting.update(await self._first_held_for_review(limit))
         ordered = sorted(waiting.items(), key=lambda item: _queue_position(item[1]))[: max(1, int(limit))]
         to_read = [item[1].row_id for item in ordered if item[0] not in newcomers]
         detections: dict[str, Detection] = dict(newcomers)
@@ -3544,7 +3598,7 @@ class DetectionRepository:
             for event, item in ordered
             if event in detections
         ]
-        return entries, len(waiting), unresolved_count
+        return entries, total, unresolved_count
 
     async def _review_deferrals(self, row_ids: Sequence[int]) -> dict[int, datetime]:
         """When each of these captures was last skipped, for those that were."""
@@ -3558,25 +3612,47 @@ class DetectionRepository:
         ) as cursor:
             return {int(row_id): _stored_deferral(value) for row_id, value in await cursor.fetchall()}
 
+    async def note_birdweather_report_due(self, frigate_event: str) -> None:
+        """Remember that a held capture has yet to be reported to BirdWeather."""
+        await self.db.execute(
+            "UPDATE detections SET birdweather_report_due = 1 WHERE frigate_event = ? AND held_for_review = 1",
+            (frigate_event,),
+        )
+        await self.db.commit()
+
+    async def claim_birdweather_report(self, frigate_event: str) -> bool:
+        """Take the report a released capture still owes. True once per capture, however it is decided again."""
+        await self.db.execute(
+            """UPDATE detections SET birdweather_report_due = 0
+               WHERE frigate_event = ? AND birdweather_report_due = 1
+                 AND held_for_review = 0 AND COALESCE(is_hidden, 0) = 0""",
+            (frigate_event,),
+        )
+        claimed = await self._last_statement_changes() > 0
+        await self.db.commit()
+        return claimed
+
     async def defer_review(self, frigate_event: str) -> Optional[bool]:
         """Send a capture to the back of Needs your call (#1183). None when there is no such capture.
 
         A decided or hidden capture, or one outside the longest supported queue lookback, is left
-        unchanged. Skipping again moves it behind the captures skipped since.
+        unchanged. A capture held for review has no lookback. Skipping again moves it behind the captures skipped since.
         """
         await self.db.execute("BEGIN IMMEDIATE")
         try:
             async with self.db.execute(
-                "SELECT id, detection_time, is_hidden, manual_tagged FROM detections WHERE frigate_event = ?",
+                """SELECT id, detection_time, is_hidden, manual_tagged, held_for_review
+                   FROM detections WHERE frigate_event = ?""",
                 (frigate_event,),
             ) as cursor:
                 capture = await cursor.fetchone()
             if capture is None:
                 return None
-            row_id, detection_time, hidden, decided = capture
+            row_id, detection_time, hidden, decided, held = capture
             now = utc_naive_now()
             cutoff = now - timedelta(days=REVIEW_QUEUE_MAX_NEW_SPECIES_DAYS)
-            if hidden or decided or not cutoff <= utc_naive_datetime(_parse_datetime(detection_time)) < now:
+            in_lookback = cutoff <= utc_naive_datetime(_parse_datetime(detection_time)) < now
+            if hidden or decided or not (held or in_lookback):
                 return False
             async with self.db.execute(
                 "SELECT last_deferred_at FROM review_deferral_clock WHERE singleton = 1"
@@ -3627,8 +3703,8 @@ class DetectionRepository:
         try:
             await self.db.execute(
                 """
-                INSERT INTO detections (detection_time, detection_index, score, display_name, category_name, frigate_event, camera_name, is_hidden, frigate_score, sub_label, audio_confirmed, audio_species, audio_score, temperature, weather_condition, weather_cloud_cover, weather_wind_speed, weather_wind_direction, weather_precipitation, weather_rain, weather_snowfall, scientific_name, common_name, taxa_id, species_id, model_artifact_id, model_output_index, classification_model_id, manual_tagged, frigate_status, frigate_missing_since, frigate_last_checked_at, frigate_last_error, classification_input_json, illuminance_lux)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO detections (detection_time, detection_index, score, display_name, category_name, frigate_event, camera_name, is_hidden, held_for_review, frigate_score, sub_label, audio_confirmed, audio_species, audio_score, temperature, weather_condition, weather_cloud_cover, weather_wind_speed, weather_wind_direction, weather_precipitation, weather_rain, weather_snowfall, scientific_name, common_name, taxa_id, species_id, model_artifact_id, model_output_index, classification_model_id, manual_tagged, frigate_status, frigate_missing_since, frigate_last_checked_at, frigate_last_error, classification_input_json, illuminance_lux)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
                 (
                     detection.detection_time,
@@ -3639,6 +3715,7 @@ class DetectionRepository:
                     detection.frigate_event,
                     detection.camera_name,
                     1 if detection.is_hidden else 0,
+                    1 if (detection.held_for_review and not detection.is_hidden and not detection.manual_tagged) else 0,
                     detection.frigate_score,
                     sub_label,
                     1 if detection.audio_confirmed else 0,
@@ -3684,7 +3761,7 @@ class DetectionRepository:
         await self.db.execute(
             """
             UPDATE detections
-            SET detection_time = ?, detection_index = ?, score = ?, display_name = ?, category_name = ?, frigate_score = ?, sub_label = ?, audio_confirmed = ?, audio_species = ?, audio_score = ?, temperature = ?, weather_condition = ?, weather_cloud_cover = ?, weather_wind_speed = ?, weather_wind_direction = ?, weather_precipitation = ?, weather_rain = ?, weather_snowfall = ?, scientific_name = ?, common_name = ?, taxa_id = ?, manual_tagged = ?, frigate_status = 'present', frigate_missing_since = NULL, frigate_last_checked_at = ?, frigate_last_error = NULL, classification_input_json = ?
+            SET detection_time = ?, detection_index = ?, score = ?, display_name = ?, category_name = ?, frigate_score = ?, sub_label = ?, audio_confirmed = ?, audio_species = ?, audio_score = ?, temperature = ?, weather_condition = ?, weather_cloud_cover = ?, weather_wind_speed = ?, weather_wind_direction = ?, weather_precipitation = ?, weather_rain = ?, weather_snowfall = ?, scientific_name = ?, common_name = ?, taxa_id = ?, manual_tagged = ?, held_for_review = ?, frigate_status = 'present', frigate_missing_since = NULL, frigate_last_checked_at = ?, frigate_last_error = NULL, classification_input_json = ?
             WHERE frigate_event = ?
         """,
             (
@@ -3710,6 +3787,7 @@ class DetectionRepository:
                 detection.common_name,
                 detection.taxa_id,
                 1 if detection.manual_tagged else 0,
+                1 if (detection.held_for_review and not detection.is_hidden and not detection.manual_tagged) else 0,
                 checked_at,
                 _classification_input_json(detection.classification_input),
                 detection.frigate_event,
@@ -3819,6 +3897,7 @@ class DetectionRepository:
             detection.frigate_event,
             detection.camera_name,
             1 if detection.is_hidden else 0,
+            1 if (detection.held_for_review and not detection.is_hidden and not detection.manual_tagged) else 0,
             detection.frigate_score,
             sub_label,
             1 if detection.audio_confirmed else 0,
@@ -3852,8 +3931,8 @@ class DetectionRepository:
         await self.db.execute(
             """
             INSERT OR IGNORE INTO detections
-            (detection_time, detection_index, score, display_name, category_name, frigate_event, camera_name, is_hidden, frigate_score, sub_label, audio_confirmed, audio_species, audio_score, temperature, weather_condition, weather_cloud_cover, weather_wind_speed, weather_wind_direction, weather_precipitation, weather_rain, weather_snowfall, scientific_name, common_name, taxa_id, species_id, model_artifact_id, model_output_index, classification_model_id, manual_tagged, frigate_status, frigate_missing_since, frigate_last_checked_at, frigate_last_error, classification_input_json, illuminance_lux)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (detection_time, detection_index, score, display_name, category_name, frigate_event, camera_name, is_hidden, held_for_review, frigate_score, sub_label, audio_confirmed, audio_species, audio_score, temperature, weather_condition, weather_cloud_cover, weather_wind_speed, weather_wind_direction, weather_precipitation, weather_rain, weather_snowfall, scientific_name, common_name, taxa_id, species_id, model_artifact_id, model_output_index, classification_model_id, manual_tagged, frigate_status, frigate_missing_since, frigate_last_checked_at, frigate_last_error, classification_input_json, illuminance_lux)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
             insert_params,
         )
@@ -3932,6 +4011,17 @@ class DetectionRepository:
                 classification_model_id = :classification_model_id,
                 classification_input_json = :classification_input_json,
                 manual_tagged = manual_tagged,
+                -- The hold follows the name. A better frame of the same bird changes nothing: a
+                -- capture already in history stays there, and one already waiting still waits.
+                held_for_review = CASE
+                    WHEN COALESCE(is_hidden, 0) = 1 THEN 0
+                    WHEN LOWER(TRIM(:category_name)) = LOWER(TRIM(category_name))
+                      OR LOWER(TRIM(:scientific_name)) = LOWER(TRIM(scientific_name))
+                      OR :species_id = species_id
+                      OR :taxa_id = taxa_id
+                    THEN held_for_review
+                    ELSE :held_for_review
+                END,
                 frigate_status = 'present',
                 frigate_missing_since = NULL,
                 frigate_last_checked_at = :checked_at,
@@ -3977,6 +4067,7 @@ class DetectionRepository:
                 "model_output_index": detection.model_output_index,
                 "classification_model_id": detection.classification_model_id,
                 "classification_input_json": _classification_input_json(detection.classification_input),
+                "held_for_review": 1 if detection.held_for_review else 0,
                 "checked_at": checked_at,
                 "frigate_event": detection.frigate_event,
             },
@@ -4070,8 +4161,8 @@ class DetectionRepository:
         await self.db.execute(
             """
             INSERT OR IGNORE INTO detections
-            (detection_time, detection_index, score, display_name, category_name, frigate_event, camera_name, is_hidden, frigate_score, sub_label, audio_confirmed, audio_species, audio_score, temperature, weather_condition, weather_cloud_cover, weather_wind_speed, weather_wind_direction, weather_precipitation, weather_rain, weather_snowfall, scientific_name, common_name, taxa_id, species_id, model_artifact_id, model_output_index, classification_model_id, manual_tagged, frigate_status, frigate_missing_since, frigate_last_checked_at, frigate_last_error, classification_input_json, illuminance_lux)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (detection_time, detection_index, score, display_name, category_name, frigate_event, camera_name, is_hidden, held_for_review, frigate_score, sub_label, audio_confirmed, audio_species, audio_score, temperature, weather_condition, weather_cloud_cover, weather_wind_speed, weather_wind_direction, weather_precipitation, weather_rain, weather_snowfall, scientific_name, common_name, taxa_id, species_id, model_artifact_id, model_output_index, classification_model_id, manual_tagged, frigate_status, frigate_missing_since, frigate_last_checked_at, frigate_last_error, classification_input_json, illuminance_lux)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
             (
                 detection.detection_time,
@@ -4082,6 +4173,7 @@ class DetectionRepository:
                 detection.frigate_event,
                 detection.camera_name,
                 1 if detection.is_hidden else 0,
+                1 if (detection.held_for_review and not detection.is_hidden and not detection.manual_tagged) else 0,
                 detection.frigate_score,
                 sub_label,
                 1 if detection.audio_confirmed else 0,
@@ -4214,6 +4306,7 @@ class DetectionRepository:
         sort: str,
         include_hidden: bool,
         hidden_only: bool,
+        include_held: bool = False,
     ) -> tuple[str, list]:
         """One newest-first (or oldest-first) seek per species term.
 
@@ -4226,9 +4319,13 @@ class DetectionRepository:
         if hidden_only:
             hidden_clause = "is_hidden = 1"
         elif include_hidden:
-            hidden_clause = "1 = 1"
+            hidden_clause = "1 = 1" if include_held else "COALESCE(held_for_review, 0) = 0"
         else:
-            hidden_clause = "(is_hidden = 0 OR is_hidden IS NULL)"
+            hidden_clause = (
+                "(is_hidden = 0 OR is_hidden IS NULL)"
+                if include_held
+                else "(is_hidden = 0 OR is_hidden IS NULL) AND COALESCE(held_for_review, 0) = 0"
+            )
         branch_limit = max(1, int(limit)) + max(0, int(offset))
 
         branches: list[str] = []
@@ -4277,6 +4374,7 @@ class DetectionRepository:
         sort: str = "newest",
         include_hidden: bool = False,
         hidden_only: bool = False,
+        include_held: bool = False,
         favorite_only: bool = False,
         audio_confirmed_only: bool = False,
         public_audio_evidence: bool = False,
@@ -4313,6 +4411,7 @@ class DetectionRepository:
                     sort=sort,
                     include_hidden=include_hidden,
                     hidden_only=hidden_only,
+                    include_held=include_held,
                 )
                 async with self.db.execute(query, params) as cursor:
                     rows = await cursor.fetchall()
@@ -4346,6 +4445,8 @@ class DetectionRepository:
             conditions.append("d.is_hidden = 1")
         elif not include_hidden:
             conditions.append("(d.is_hidden = 0 OR d.is_hidden IS NULL)")
+        if not hidden_only and not include_held:
+            conditions.append("COALESCE(d.held_for_review, 0) = 0")
 
         window_conditions, window_params = utc_window_conditions(
             "d.detection_time", start_date, end_date, end_inclusive=True
@@ -4521,6 +4622,8 @@ class DetectionRepository:
             conditions.append("d.is_hidden = 1")
         elif not include_hidden:
             conditions.append("(d.is_hidden = 0 OR d.is_hidden IS NULL)")
+        if not hidden_only:
+            conditions.append("COALESCE(d.held_for_review, 0) = 0")
 
         window_conditions, window_params = utc_window_conditions(
             "d.detection_time", start_date, end_date, end_inclusive=True
@@ -4592,7 +4695,10 @@ class DetectionRepository:
 
     async def get_unique_species(self) -> list[str]:
         """Get list of unique species names, sorted alphabetically."""
-        async with self.db.execute("SELECT DISTINCT display_name FROM detections ORDER BY display_name ASC") as cursor:
+        async with self.db.execute(
+            "SELECT DISTINCT display_name FROM detections "
+            "WHERE COALESCE(held_for_review, 0) = 0 ORDER BY display_name ASC"
+        ) as cursor:
             rows = await cursor.fetchall()
             return [row[0] for row in rows]
 
@@ -4621,7 +4727,11 @@ class DetectionRepository:
         lists the species of hidden records instead, for a view of only those.
         """
         start_filter, params = _history_bounds_sql(start_date, end_date, "d.detection_time")
-        visibility = "d.is_hidden = 1" if hidden else "(d.is_hidden = 0 OR d.is_hidden IS NULL)"
+        visibility = (
+            "d.is_hidden = 1"
+            if hidden
+            else "(d.is_hidden = 0 OR d.is_hidden IS NULL) AND COALESCE(d.held_for_review, 0) = 0"
+        )
         species_key = "COALESCE(CAST(taxa_id AS TEXT), LOWER(scientific_name), LOWER(display_name))"
         async with self.db.execute(
             f"""
@@ -4699,7 +4809,9 @@ class DetectionRepository:
     ) -> list[str]:
         """Get list of unique camera names, sorted alphabetically; of hidden records with ``hidden``."""
         start_filter, params = _history_bounds_sql(start_date, end_date, "detection_time")
-        visibility = "is_hidden = 1" if hidden else "(is_hidden = 0 OR is_hidden IS NULL)"
+        visibility = (
+            "is_hidden = 1" if hidden else "(is_hidden = 0 OR is_hidden IS NULL) AND COALESCE(held_for_review, 0) = 0"
+        )
         async with self.db.execute(
             f"""
             SELECT DISTINCT camera_name
@@ -4784,6 +4896,7 @@ class DetectionRepository:
                 model_artifact_id = NULL, model_output_index = NULL, classification_model_id = NULL,
                 classification_input_json = ?,
                 audio_confirmed = 0, audio_species = NULL, audio_score = NULL,
+                held_for_review = 0,
                 video_result_blocked = CASE WHEN ? THEN 1 ELSE video_result_blocked END
             WHERE id = ?
             """,
@@ -5081,6 +5194,7 @@ class DetectionRepository:
                 FROM detections fl
                 {join}
                 WHERE (fl.is_hidden = 0 OR fl.is_hidden IS NULL)
+                  AND COALESCE(fl.held_for_review, 0) = 0
             ) WHERE rn <= {int(minimum)}
         """
 
@@ -5718,7 +5832,7 @@ class DetectionRepository:
         bounds_sql, bounds_params = _history_bounds_sql(start_date, end_date, "detection_time")
         instant = stored_utc_sql("detection_time")
         async with self.db.execute(
-            f"SELECT MIN({instant}), MAX({instant}) FROM detections WHERE (is_hidden = 0 OR is_hidden IS NULL){bounds_sql}",
+            f"SELECT MIN({instant}), MAX({instant}) FROM detections WHERE (is_hidden = 0 OR is_hidden IS NULL) AND COALESCE(held_for_review, 0) = 0{bounds_sql}",
             bounds_params,
         ) as cursor:
             row = await cursor.fetchone()
@@ -5748,7 +5862,7 @@ class DetectionRepository:
                        CASE WHEN {confirmed_sql} THEN 1 ELSE 0 END AS is_confirmed,
                        {canonical_key} AS species_key
                 FROM detections d
-                WHERE (d.is_hidden = 0 OR d.is_hidden IS NULL) AND d.display_name IS NOT NULL{bounds_sql}
+                WHERE (d.is_hidden = 0 OR d.is_hidden IS NULL) AND COALESCE(d.held_for_review, 0) = 0 AND d.display_name IS NOT NULL{bounds_sql}
             ),
             latest AS (
                 SELECT species_key, display_name, common_name, scientific_name, taxa_id,
@@ -5816,6 +5930,7 @@ class DetectionRepository:
             FROM detections
             WHERE {window_sql}
               AND (is_hidden = 0 OR is_hidden IS NULL)
+              AND COALESCE(held_for_review, 0) = 0
             GROUP BY bucket
             ORDER BY bucket ASC
         """
@@ -5840,6 +5955,7 @@ class DetectionRepository:
             FROM detections
             WHERE {window_sql}
               AND (is_hidden = 0 OR is_hidden IS NULL)
+              AND COALESCE(held_for_review, 0) = 0
             GROUP BY d, hour_start
             ORDER BY d ASC, hour_start ASC
         """
@@ -5863,6 +5979,7 @@ class DetectionRepository:
             FROM detections
             WHERE {window_sql}
               AND (is_hidden = 0 OR is_hidden IS NULL)
+              AND COALESCE(held_for_review, 0) = 0
             GROUP BY d
             ORDER BY d ASC
         """
@@ -5879,6 +5996,7 @@ class DetectionRepository:
             FROM detections
             WHERE {window_sql}
               AND (is_hidden = 0 OR is_hidden IS NULL)
+              AND COALESCE(held_for_review, 0) = 0
             GROUP BY m
             ORDER BY m ASC
         """
@@ -5919,6 +6037,7 @@ class DetectionRepository:
                 FROM detections d
                 WHERE {window_sql}
                   AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
+                  AND COALESCE(d.held_for_review, 0) = 0
                 GROUP BY bucket
                 ORDER BY bucket ASC
             """
@@ -5945,6 +6064,7 @@ class DetectionRepository:
                 FROM detections d
                 WHERE {window_sql}
                   AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
+                  AND COALESCE(d.held_for_review, 0) = 0
                 GROUP BY d, hour_start
                 ORDER BY d ASC, hour_start ASC
             """
@@ -5970,6 +6090,7 @@ class DetectionRepository:
                 FROM detections d
                 WHERE {window_sql}
                   AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
+                  AND COALESCE(d.held_for_review, 0) = 0
                 GROUP BY d
                 ORDER BY d ASC
             """
@@ -5995,6 +6116,7 @@ class DetectionRepository:
                 FROM detections d
                 WHERE {window_sql}
                   AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
+                  AND COALESCE(d.held_for_review, 0) = 0
                 GROUP BY m
                 ORDER BY m ASC
             """
@@ -6084,6 +6206,7 @@ class DetectionRepository:
                 FROM detections
                 WHERE {window_sql}
                   AND (is_hidden = 0 OR is_hidden IS NULL)
+                  AND COALESCE(held_for_review, 0) = 0
                   AND (display_name IN ({placeholders}) OR scientific_name IN ({placeholders}))
                 GROUP BY bucket_key, display_name, scientific_name
                 ORDER BY bucket_key ASC
@@ -6100,6 +6223,7 @@ class DetectionRepository:
                 FROM detections
                 WHERE {window_sql}
                   AND (is_hidden = 0 OR is_hidden IS NULL)
+                  AND COALESCE(held_for_review, 0) = 0
                   AND (display_name IN ({placeholders}) OR scientific_name IN ({placeholders}))
                 GROUP BY d, hour_start, display_name, scientific_name
                 ORDER BY d ASC, hour_start ASC
@@ -6115,6 +6239,7 @@ class DetectionRepository:
                 FROM detections
                 WHERE {window_sql}
                   AND (is_hidden = 0 OR is_hidden IS NULL)
+                  AND COALESCE(held_for_review, 0) = 0
                   AND (display_name IN ({placeholders}) OR scientific_name IN ({placeholders}))
                 GROUP BY d, display_name, scientific_name
                 ORDER BY d ASC
@@ -6130,6 +6255,7 @@ class DetectionRepository:
                 FROM detections
                 WHERE {window_sql}
                   AND (is_hidden = 0 OR is_hidden IS NULL)
+                  AND COALESCE(held_for_review, 0) = 0
                   AND (display_name IN ({placeholders}) OR scientific_name IN ({placeholders}))
                 GROUP BY m, display_name, scientific_name
                 ORDER BY m ASC
@@ -6229,6 +6355,7 @@ class DetectionRepository:
                     {join_sql}
                     WHERE {window_sql}
                       AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
+                      AND COALESCE(d.held_for_review, 0) = 0
                       AND {species_condition}
                     GROUP BY bucket_key
                     ORDER BY bucket_key ASC
@@ -6243,6 +6370,7 @@ class DetectionRepository:
                     {join_sql}
                     WHERE {window_sql}
                       AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
+                      AND COALESCE(d.held_for_review, 0) = 0
                       AND {species_condition}
                     GROUP BY d, hour_start
                     ORDER BY d ASC, hour_start ASC
@@ -6256,6 +6384,7 @@ class DetectionRepository:
                     {join_sql}
                     WHERE {window_sql}
                       AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
+                      AND COALESCE(d.held_for_review, 0) = 0
                       AND {species_condition}
                     GROUP BY d
                     ORDER BY d ASC
@@ -6269,6 +6398,7 @@ class DetectionRepository:
                     {join_sql}
                     WHERE {window_sql}
                       AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
+                      AND COALESCE(d.held_for_review, 0) = 0
                       AND {species_condition}
                     GROUP BY m
                     ORDER BY m ASC
@@ -6341,6 +6471,7 @@ class DetectionRepository:
             {join_sql}
             WHERE {window_sql}
               AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
+              AND COALESCE(d.held_for_review, 0) = 0
               AND {species_condition}
             GROUP BY bucket_start
             ORDER BY bucket_start ASC
@@ -6364,7 +6495,7 @@ class DetectionRepository:
         bounds_sql, bounds_params = _history_bounds_sql(start_date, end_date, "d.detection_time")
         query = f"""
             SELECT d.species_id, COUNT(*) FROM detections d
-            WHERE d.species_id IS NOT NULL AND (d.is_hidden = 0 OR d.is_hidden IS NULL){bounds_sql}
+            WHERE d.species_id IS NOT NULL AND (d.is_hidden = 0 OR d.is_hidden IS NULL) AND COALESCE(d.held_for_review, 0) = 0{bounds_sql}
             GROUP BY d.species_id
         """
         async with self.db.execute(query, bounds_params) as cursor:
@@ -6390,7 +6521,8 @@ class DetectionRepository:
                 ) AS position
                 FROM detections d
                 WHERE d.species_id IN ({",".join("?" * len(ids))})
-                  AND (d.is_hidden = 0 OR d.is_hidden IS NULL){bounds_sql}
+                  AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
+                  AND COALESCE(d.held_for_review, 0) = 0{bounds_sql}
             ) WHERE position <= ? ORDER BY species_id, position
         """
         found: dict[int, list[tuple[str, str]]] = {}
@@ -6414,7 +6546,11 @@ class DetectionRepository:
     ) -> Detection | None:
         """One detection by its Frigate event, only when it lies in the window and, unless asked, is not hidden."""
         bounds_sql, bounds_params = _history_bounds_sql(start_date, end_date, "d.detection_time")
-        hidden_sql = "" if include_hidden else " AND (d.is_hidden = 0 OR d.is_hidden IS NULL)"
+        hidden_sql = (
+            ""
+            if include_hidden
+            else " AND (d.is_hidden = 0 OR d.is_hidden IS NULL) AND COALESCE(d.held_for_review, 0) = 0"
+        )
         async with self.db.execute(
             f"""SELECT {DETECTION_SELECT_COLUMNS}
                FROM detections d
@@ -6459,7 +6595,7 @@ class DetectionRepository:
                 MAX(tc.manual_common_name) as manual_common_name
             FROM detections d
             {taxonomy_join}
-            WHERE (d.is_hidden = 0 OR d.is_hidden IS NULL){bounds_sql}
+            WHERE (d.is_hidden = 0 OR d.is_hidden IS NULL) AND COALESCE(d.held_for_review, 0) = 0{bounds_sql}
             GROUP BY {canonical_key}
             ORDER BY total_count DESC
         """
@@ -6600,6 +6736,7 @@ class DetectionRepository:
             FROM detections d CROSS JOIN bounds
             {taxonomy_join}
             WHERE (d.is_hidden = 0 OR d.is_hidden IS NULL)
+              AND COALESCE(d.held_for_review, 0) = 0
               AND {span_sql}
             GROUP BY {canonical_key}
         """
@@ -6682,6 +6819,7 @@ class DetectionRepository:
                 COUNT(DISTINCT CASE WHEN {current_window} THEN camera_name ELSE NULL END) as window_camera_count
             FROM detections CROSS JOIN bounds
             WHERE (is_hidden = 0 OR is_hidden IS NULL)
+              AND COALESCE(held_for_review, 0) = 0
               AND display_name IN ({placeholders})
               AND {span_sql}
         """
@@ -6739,6 +6877,15 @@ class DetectionRepository:
         )
         await self.db.commit()
 
+    async def refresh_daily_rollup(self, day: date) -> None:
+        """Rebuild one day's rollup, if it has been built, after captures joined or left the history."""
+        latest = await self.get_latest_rollup_date()
+        if latest is None or day > latest:
+            return
+        await self.db.execute("DELETE FROM species_daily_rollup WHERE rollup_date = ?", (day.isoformat(),))
+        await self.upsert_daily_rollups(day, day)
+        await self.db.commit()
+
     async def _build_daily_rollup_rows(
         self,
         start_date: date,
@@ -6766,6 +6913,7 @@ class DetectionRepository:
                     {taxonomy_join}
                     WHERE d.detection_time >= ? AND d.detection_time < ?
                       AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
+                      AND COALESCE(d.held_for_review, 0) = 0
                 )
                 SELECT
                     rollup_date,
@@ -6822,6 +6970,7 @@ class DetectionRepository:
                     FROM detections
                     WHERE detection_time >= ? AND detection_time < ?
                       AND (is_hidden = 0 OR is_hidden IS NULL)
+                      AND COALESCE(held_for_review, 0) = 0
                 )
                 SELECT
                     rollup_date,
@@ -7060,7 +7209,8 @@ class DetectionRepository:
             FROM detections d
             {taxonomy_join}
             WHERE d.detection_time >= datetime('now', ?)
-              AND (d.is_hidden = 0 OR d.is_hidden IS NULL){bounds_sql}
+              AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
+              AND COALESCE(d.held_for_review, 0) = 0{bounds_sql}
             GROUP BY unified_key
         """
         async with self.db.execute(query, [window, *bounds_params]) as cursor:
@@ -7109,6 +7259,7 @@ class DetectionRepository:
                 {join_sql}
                 WHERE d.detection_time >= datetime('now', ?)
                   AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
+                  AND COALESCE(d.held_for_review, 0) = 0
                   AND {species_condition}{bounds_sql}
             """,
             [window, *params, *bounds_params],
@@ -7138,6 +7289,7 @@ class DetectionRepository:
             FROM detections
             WHERE display_name IN ({placeholders})
               AND (is_hidden = 0 OR is_hidden IS NULL)
+              AND COALESCE(held_for_review, 0) = 0
         """
         async with self.db.execute(query, labels) as cursor:
             row = await cursor.fetchone()
@@ -7180,6 +7332,7 @@ class DetectionRepository:
                 {join_sql}
                 WHERE {species_condition}{bounds_sql}
                   AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
+                  AND COALESCE(d.held_for_review, 0) = 0
             """,
             [*live_params, *params, *bounds_params],
         ) as cursor:
@@ -7210,7 +7363,7 @@ class DetectionRepository:
                        AVG(d.score), MAX(d.score), MIN(d.score)
                 FROM detections d
                 {join_sql}
-                WHERE ({species_condition}) AND (d.is_hidden = 0 OR d.is_hidden IS NULL){bounds_sql}""",
+                WHERE ({species_condition}) AND (d.is_hidden = 0 OR d.is_hidden IS NULL) AND COALESCE(d.held_for_review, 0) = 0{bounds_sql}""",
             [*params, *bounds_params],
         ) as cursor:
             row = await cursor.fetchone()
@@ -7281,6 +7434,7 @@ class DetectionRepository:
                 FROM detections d CROSS JOIN bounds
                 {join_sql}
                 WHERE (d.is_hidden = 0 OR d.is_hidden IS NULL)
+                  AND COALESCE(d.held_for_review, 0) = 0
                   AND {span_sql}
                   AND {species_condition}
             """,
@@ -7337,7 +7491,7 @@ class DetectionRepository:
             f"""SELECT d.camera_name, COUNT(*) as count
                 FROM detections d
                 {join_sql}
-                WHERE ({species_condition}) AND (d.is_hidden = 0 OR d.is_hidden IS NULL){bounds_sql}
+                WHERE ({species_condition}) AND (d.is_hidden = 0 OR d.is_hidden IS NULL) AND COALESCE(d.held_for_review, 0) = 0{bounds_sql}
                 GROUP BY d.camera_name ORDER BY count DESC""",
             [*params, *bounds_params],
         ) as cursor:
@@ -7358,7 +7512,7 @@ class DetectionRepository:
             f"""SELECT strftime('%H', d.detection_time) as hour, COUNT(*)
                 FROM detections d
                 {join_sql}
-                WHERE {species_condition}
+                WHERE ({species_condition}) AND COALESCE(d.held_for_review, 0) = 0
                 GROUP BY hour""",
             params,
         ) as cursor:
@@ -7379,7 +7533,7 @@ class DetectionRepository:
             f"""SELECT strftime('%w', d.detection_time) as dow, COUNT(*)
                 FROM detections d
                 {join_sql}
-                WHERE {species_condition}
+                WHERE ({species_condition}) AND COALESCE(d.held_for_review, 0) = 0
                 GROUP BY dow""",
             params,
         ) as cursor:
@@ -7400,7 +7554,7 @@ class DetectionRepository:
             f"""SELECT strftime('%m', d.detection_time) as month, COUNT(*)
                 FROM detections d
                 {join_sql}
-                WHERE {species_condition}
+                WHERE ({species_condition}) AND COALESCE(d.held_for_review, 0) = 0
                 GROUP BY month""",
             params,
         ) as cursor:
@@ -7420,6 +7574,7 @@ class DetectionRepository:
                FROM detections 
                WHERE {window_sql}
                AND (is_hidden = 0 OR is_hidden IS NULL)
+               AND COALESCE(held_for_review, 0) = 0
                GROUP BY hour""",
             window_params,
         ) as cursor:
@@ -7445,7 +7600,7 @@ class DetectionRepository:
                 SELECT strftime('%Y-%m-%d %H:00:00', {stamp}) as bucket_start, COUNT(*)
                 FROM detections d
                 {join_sql}
-                WHERE ({species_condition}) AND (d.is_hidden = 0 OR d.is_hidden IS NULL){bounds_sql}
+                WHERE ({species_condition}) AND (d.is_hidden = 0 OR d.is_hidden IS NULL) AND COALESCE(d.held_for_review, 0) = 0{bounds_sql}
                 GROUP BY bucket_start
                 ORDER BY bucket_start ASC
             """,
@@ -7469,6 +7624,7 @@ class DetectionRepository:
             f"""SELECT camera_name, MAX(detection_time) FROM detections
                WHERE {window_sql}
                  AND (is_hidden = 0 OR is_hidden IS NULL)
+                 AND COALESCE(held_for_review, 0) = 0
                GROUP BY camera_name""",
             window_params,
         ) as cursor:
@@ -7551,6 +7707,7 @@ class DetectionRepository:
                     WHERE detection_time >= ?
                       AND detection_time <= ?
                       AND (is_hidden = 0 OR is_hidden IS NULL)
+                      AND COALESCE(held_for_review, 0) = 0
                       AND (manual_tagged = 0 OR manual_tagged IS NULL)
                       AND video_classification_status = 'completed'
                       AND video_classification_label IS NOT NULL
@@ -7582,6 +7739,7 @@ class DetectionRepository:
                WHERE {window_sql}
                AND d.audio_confirmed = 1
                AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
+               AND COALESCE(d.held_for_review, 0) = 0
                AND {evidence_sql}""",
             [*window_params, *evidence_params],
         ) as cursor:
@@ -7616,7 +7774,7 @@ class DetectionRepository:
                    FROM detections d
                    LEFT JOIN detection_favorites f ON f.detection_id = d.id
                    {join_sql}
-                   WHERE {species_condition}{bounds_sql} AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
+                   WHERE {species_condition}{bounds_sql} AND (d.is_hidden = 0 OR d.is_hidden IS NULL) AND COALESCE(d.held_for_review, 0) = 0
                    ORDER BY d.detection_time DESC LIMIT ?"""
             params = [*params, *bounds_params, limit]
 

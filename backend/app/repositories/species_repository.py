@@ -20,7 +20,7 @@ def fold_species_search_text(value: str | None) -> str:
 # statistics can otherwise send the ranking back to the hidden-flag index (#1188).
 MOST_DETECTED_LABELS_SQL = """
     SELECT display_name FROM detections INDEXED BY idx_detections_visible_species_time
-    WHERE is_hidden = 0 AND TRIM(COALESCE(display_name, '')) != ''
+    WHERE is_hidden = 0 AND held_for_review = 0 AND TRIM(COALESCE(display_name, '')) != ''
     GROUP BY display_name
     ORDER BY COUNT(*) DESC, MAX(detection_time) DESC
 """
@@ -382,7 +382,7 @@ class SpeciesRepository:
         async with self.db.execute(
             """SELECT DISTINCT display_name, category_name, scientific_name, common_name
                FROM detections
-               WHERE is_hidden = 0"""
+               WHERE is_hidden = 0 AND COALESCE(held_for_review, 0) = 0"""
         ) as cursor:
             for row in await cursor.fetchall():
                 if _row_matches(row):

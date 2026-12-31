@@ -4,6 +4,8 @@
     "detection_body": "{species} обнаружена на камере {camera} с уверенностью {confidence}%",
     "audio_confirmed": "🎤 Аудио подтверждено через BirdNET-Go",
     "view_detection": "Открыть обнаружение",
+    "held_title": "Требует вашего решения: {species}?",
+    "held_body": "На этом снимке с камеры {camera}, возможно, {species} (уверенность {confidence}%). Он не появится в истории, пока вы не решите.",
     "garden_title": "Животное в саду: {name}",
     "garden_body": "Замечено: {camera} · {timestamp}\n{source}",
     "garden_automatic": "Определено автоматически",
@@ -59,6 +61,7 @@
       "undo_unavailable": "Это решение больше нельзя отменить. Исправьте снимок, приняв решение заново."
     },
     "species": {
+      "hold_needs_species": "«Неизвестная птица» не является видом, поэтому её нельзя задержать для проверки.",
       "unknown_bird": "Неизвестная птица",
       "species_not_found": "Вид не найден"
     },

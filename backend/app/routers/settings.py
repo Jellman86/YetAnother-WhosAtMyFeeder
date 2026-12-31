@@ -1066,6 +1066,21 @@ class SettingsUpdate(BaseModel):
             "replaces the list"
         ),
     )
+    held_species: List[BlockedSpeciesEntry] = Field(
+        default_factory=list,
+        description="Structured species entries held in Needs your call for manual review before entering history or stats",
+    )
+    held_species_base: Optional[List[BlockedSpeciesEntry]] = Field(
+        None,
+        description=(
+            "The held_species this save was edited from. When sent, only the species added or removed since "
+            "are applied, so a toggle made elsewhere meanwhile is kept; when left out, held_species replaces the list"
+        ),
+    )
+    notify_on_held_species: bool = Field(
+        False,
+        description="Allow normal detection notifications for species held for manual review",
+    )
     trust_frigate_sublabel: bool = Field(True, description="Trust Frigate sublabels when available")
     write_frigate_sublabel: bool = Field(True, description="Write YA-WAMF labels back to Frigate sublabels")
     display_common_names: bool = Field(True, description="Display common names instead of scientific")
@@ -1522,7 +1537,7 @@ class SettingsUpdate(BaseModel):
 
 
 # Fields that say what a save was edited from; they change nothing themselves.
-EDIT_BASE_FIELDS = frozenset({"blocked_labels_base", "blocked_species_base"})
+EDIT_BASE_FIELDS = frozenset({"blocked_labels_base", "blocked_species_base", "held_species_base"})
 # Write-only request fields excluded from GET /api/settings responses.
 WRITE_ONLY_FIELDS = frozenset({"auth_password", "auth_sso_oidc_clear_client_secret"})
 
@@ -2047,6 +2062,8 @@ async def get_settings(auth: AuthContext = Depends(require_owner)):
         "instance_timezone": str(instance_timezone()),
         "blocked_labels": settings.classification.blocked_labels,
         "blocked_species": settings.classification.blocked_species,
+        "held_species": settings.classification.held_species,
+        "notify_on_held_species": settings.classification.notify_on_held_species,
         "trust_frigate_sublabel": settings.classification.trust_frigate_sublabel,
         "write_frigate_sublabel": settings.classification.write_frigate_sublabel,
         "display_common_names": settings.classification.display_common_names,

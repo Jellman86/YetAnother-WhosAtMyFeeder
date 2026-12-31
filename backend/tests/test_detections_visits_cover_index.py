@@ -7,6 +7,9 @@ import subprocess
 import sys
 
 REVISION = "d9e1c4a7b2f6"
+#: The revision that made the lists leave out captures held for review, and the one before it.
+HELD_REVISION = "a9b4c7d2e5f1"
+BEFORE_HELD = "f4a9c2e8b1d0"
 PARENT = "e4b7c9d2a1f3"
 INDEX = "idx_detections_visits_cover"
 COLUMNS = (
@@ -136,8 +139,27 @@ def test_visible_detection_lists_use_the_covering_index(tmp_path):
     assert windowed[0] == f"SEARCH detections USING COVERING INDEX {INDEX} (is_hidden=? AND detection_time>?)", windowed
 
 
+def test_lists_that_leave_out_held_captures_still_read_only_the_index(tmp_path):
+    path = tmp_path / "held-plan.db"
+    _alembic(path, "upgrade", HELD_REVISION)
+    lists = [
+        sql.replace("is_hidden = ?", "is_hidden = ? AND held_for_review = 0") for sql in (VISIBLE_LIST, WINDOWED_LIST)
+    ]
+    with sqlite3.connect(path) as db:
+        assert _index_columns(db) == [*COLUMNS, "held_for_review"]
+        _seed(db)
+        db.execute("ANALYZE")
+        plans = _plan(db, lists[0], (0,)), _plan(db, lists[1], (0, "2026-06-10 00:00:00"))
+    assert plans[0][0] == f"SEARCH detections USING COVERING INDEX {INDEX} (is_hidden=?)"
+    assert plans[1][0] == f"SEARCH detections USING COVERING INDEX {INDEX} (is_hidden=? AND detection_time>?)"
+
+    _alembic(path, "downgrade", BEFORE_HELD)
+    with sqlite3.connect(path) as db:
+        assert _index_columns(db) == list(COLUMNS)
+
+
 def test_the_schema_metadata_declares_the_same_covering_index():
     from app.db_schema import detections
 
     index = next(item for item in detections.indexes if item.name == INDEX)
-    assert [column.name for column in index.columns] == list(COLUMNS)
+    assert [column.name for column in index.columns] == [*COLUMNS, "held_for_review"]

@@ -4,8 +4,9 @@ import structlog
 
 from app.config import settings
 from app.database import get_db
-from app.repositories.detection_repository import DetectionRepository
+from app.repositories.detection_repository import Detection, DetectionRepository
 from app.services.frigate_client import frigate_client
+from app.services.held_species import names_a_waiting_capture
 from app.services.media_cache import media_cache
 from app.services.notification_service import notification_service
 from app.services.taxonomy.taxonomy_service import taxonomy_service
@@ -73,6 +74,7 @@ class NotificationOrchestrator:
         audio_species: Optional[str],
         snapshot_data: Optional[bytes],
         channels: Optional[list[str]] = None,
+        needs_review: bool = False,
     ) -> bool:
         snapshot_url = f"{settings.frigate.frigate_url}/api/events/{event.frigate_event}/snapshot.jpg"
 
@@ -112,6 +114,7 @@ class NotificationOrchestrator:
             audio_species=audio_species,
             snapshot_data=snapshot_data,
             weather=getattr(event, "weather_condition", None),
+            needs_review=needs_review,
         )
 
     async def _send_and_mark_notified(
@@ -120,6 +123,7 @@ class NotificationOrchestrator:
         classification: Dict[str, Any],
         snapshot_data: Optional[bytes],
         channels: Optional[list[str]] = None,
+        needs_review: bool = False,
     ) -> None:
         sent = await self._send_notification(
             event,
@@ -129,6 +133,7 @@ class NotificationOrchestrator:
             audio_species=classification["audio_species"],
             snapshot_data=snapshot_data,
             channels=channels,
+            needs_review=needs_review,
         )
         if sent:
             await self._mark_notified(event.frigate_event)
@@ -149,6 +154,40 @@ class NotificationOrchestrator:
                 },
             )
 
+    async def _record_held_back(self, event: Any, label: str) -> None:
+        log.info("Notification skipped: capture waits for the owner", event_id=event.frigate_event, label=label)
+        from app.services.capture_diagnostics_service import capture_diagnostics_service
+
+        await capture_diagnostics_service.record_step(
+            "bird",
+            event.frigate_event,
+            stage="notification",
+            status="skipped",
+            title="Notification skipped",
+            summary="The capture is held for review and alerts for held captures are off",
+            data={"label": label, "held_for_review": True},
+        )
+
+    async def _alert_reading(
+        self, detection: Detection | None, classification: Dict[str, Any]
+    ) -> tuple[Dict[str, Any], bool] | None:
+        """What an alert may say about this capture, and whether it asks the owner; None to send nothing.
+
+        An alert about a held capture tells of the stored bird, not of the frame that prompted it. A
+        frame naming a held species never gets an alert while the capture is stored as another bird.
+        """
+        if not await names_a_waiting_capture(detection, classification["label"]):
+            return classification, False
+        if detection is None or not detection.held_for_review or not settings.classification.notify_on_held_species:
+            return None
+        return {
+            **classification,
+            "label": detection.category_name,
+            "score": detection.score,
+            "audio_confirmed": detection.audio_confirmed,
+            "audio_species": detection.audio_species,
+        }, True
+
     async def _notify_after_video(
         self, event: Any, classification: Dict[str, Any], audio_confirmed: bool, audio_species: Optional[str]
     ):
@@ -157,14 +196,19 @@ class NotificationOrchestrator:
             classification["score"] >= settings.classification.threshold or classification["audio_confirmed"]
         )
         if timeout <= 0:
+            reading = await self._alert_reading(await self._get_detection(event.frigate_event), classification)
+            if reading is None:
+                await self._record_held_back(event, classification["label"])
+                return
             if snapshot_confirmed:
                 sent = await self._send_notification(
                     event,
-                    label=classification["label"],
-                    score=classification["score"],
+                    label=reading[0]["label"],
+                    score=reading[0]["score"],
                     audio_confirmed=audio_confirmed,
                     audio_species=audio_species,
                     snapshot_data=None,
+                    needs_review=reading[1],
                 )
                 if sent:
                     await self._mark_notified(event.frigate_event)
@@ -189,6 +233,9 @@ class NotificationOrchestrator:
             det = await self._get_detection(event.frigate_event)
 
         if det is None or getattr(det, "is_hidden", False):
+            return
+        if det.held_for_review and not settings.classification.notify_on_held_species:
+            await self._record_held_back(event, det.category_name)
             return
         label = str(
             getattr(det, "category_name", None) or getattr(det, "scientific_name", None) or classification["label"]
@@ -216,6 +263,7 @@ class NotificationOrchestrator:
                 audio_confirmed=audio_confirmed,
                 audio_species=audio_species,
                 snapshot_data=None,
+                needs_review=bool(det.held_for_review),
             )
             if sent:
                 await self._mark_notified(event.frigate_event)
@@ -257,9 +305,6 @@ class NotificationOrchestrator:
         )
 
         if should_notify:
-            snapshot_confirmed = (
-                classification["score"] >= settings.classification.threshold or classification["audio_confirmed"]
-            )
             delay_until_video = settings.notifications.delay_until_video
             if notify_mode == "final":
                 delay_until_video = settings.classification.auto_video_classification
@@ -285,9 +330,15 @@ class NotificationOrchestrator:
                     ),
                     name=f"notify_after_video:{event.frigate_event}",
                 )
+            elif (reading := await self._alert_reading(detection, classification)) is None:
+                await self._record_held_back(event, classification["label"])
             else:
+                classification, needs_review = reading
+                snapshot_confirmed = (
+                    classification["score"] >= settings.classification.threshold or classification["audio_confirmed"]
+                )
                 if snapshot_confirmed:
-                    await self._send_and_mark_notified(event, classification, snapshot_data)
+                    await self._send_and_mark_notified(event, classification, snapshot_data, needs_review=needs_review)
                 else:
                     log.info(
                         "Notification skipped: snapshot not confirmed",
@@ -312,11 +363,18 @@ class NotificationOrchestrator:
                         },
                     )
         elif email_only_on_end:
+            reading = await self._alert_reading(detection, classification)
+            if reading is None:
+                await self._record_held_back(event, classification["label"])
+                return
+            classification, needs_review = reading
             snapshot_confirmed = (
                 classification["score"] >= settings.classification.threshold or classification["audio_confirmed"]
             )
             if snapshot_confirmed:
-                await self._send_and_mark_notified(event, classification, snapshot_data, channels=["email"])
+                await self._send_and_mark_notified(
+                    event, classification, snapshot_data, channels=["email"], needs_review=needs_review
+                )
             else:
                 log.info(
                     "Email notification skipped: snapshot not confirmed",

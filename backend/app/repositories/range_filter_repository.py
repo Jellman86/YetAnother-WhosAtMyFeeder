@@ -214,7 +214,7 @@ class RangeFilterRepository:
         async with self.db.execute(
             """SELECT species_id, COUNT(*) AS detections, MAX(detection_time) AS last_seen
                FROM detections
-               WHERE detection_time >= ? AND COALESCE(is_hidden, 0) = 0 AND species_id IS NOT NULL
+               WHERE detection_time >= ? AND COALESCE(is_hidden, 0) = 0 AND COALESCE(held_for_review, 0) = 0 AND species_id IS NOT NULL
                GROUP BY species_id ORDER BY detections DESC LIMIT ?""",
             (serialize_storage_datetime(since), limit),
         ) as cursor:

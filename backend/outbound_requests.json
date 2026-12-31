@@ -798,6 +798,10 @@
       "app/services/garden_notifications.py": [
         "app/services/garden_notification_transport.py"
       ],
+      "app/services/held_captures.py": [
+        "app/services/birdweather_service.py",
+        "app/services/frigate_client.py"
+      ],
       "app/services/high_quality_snapshot_service.py": [
         "app/routers/proxy.py",
         "app/services/frigate_client.py",

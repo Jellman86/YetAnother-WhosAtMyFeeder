@@ -448,6 +448,14 @@ class ClassificationSettings(BaseModel):
         default_factory=list,
         description="Structured blocked species entries keyed by taxonomy identity",
     )
+    held_species: list["BlockedSpeciesEntry"] = Field(
+        default_factory=list,
+        description="Structured species entries held in Needs your call for manual review before entering history or stats",
+    )
+    notify_on_held_species: bool = Field(
+        default=False,
+        description="Allow normal detection notifications for species held for manual review",
+    )
     unknown_bird_labels: list[str] = Field(
         default=["background", "Background"],
         description="Labels to relabel as 'Unknown Bird' (unidentifiable detections)",

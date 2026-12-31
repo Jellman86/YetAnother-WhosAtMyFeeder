@@ -13,6 +13,7 @@ from alembic.script import ScriptDirectory
 
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
+REVISION = "f4a9c2e8b1d0"
 
 
 def _run_alembic(args: list[str], db_path: Path) -> None:
@@ -62,7 +63,7 @@ def test_password_reset_tokens_migration_is_single_head_reversible_and_idempoten
         assert raised is True
 
     # Downgrade removes table and index cleanly, then re-upgrading restores them.
-    _run_alembic(["downgrade", "-1"], db_path)
+    _run_alembic(["downgrade", script.get_revision(REVISION).down_revision], db_path)
     with sqlite3.connect(db_path) as conn:
         tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
         assert "password_reset_tokens" not in tables

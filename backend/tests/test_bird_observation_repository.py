@@ -12,7 +12,7 @@ async def test_bird_observations_replace_atomically_and_count_visible_birds():
     async with aiosqlite.connect(":memory:") as db:
         await db.execute("PRAGMA foreign_keys=ON")
         await db.execute(
-            "CREATE TABLE detections (frigate_event TEXT PRIMARY KEY, detection_time TEXT NOT NULL, is_hidden BOOLEAN DEFAULT 0)"
+            "CREATE TABLE detections (frigate_event TEXT PRIMARY KEY, detection_time TEXT NOT NULL, is_hidden BOOLEAN DEFAULT 0, held_for_review BOOLEAN NOT NULL DEFAULT 0)"
         )
         await db.execute(
             """CREATE TABLE bird_observations (

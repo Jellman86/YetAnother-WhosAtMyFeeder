@@ -220,6 +220,8 @@ class GardenDomesticService:
             raise HTTPException(409, "This bird record is hidden. Show it again before moving it.")
         if automatic and detection.manual_tagged:
             raise HTTPException(409, "You confirmed this identification, so it only moves when you choose")
+        if automatic and detection.held_for_review:
+            raise HTTPException(409, "This record is waiting for your decision, so it only moves when you choose")
         species_ids = await asyncio.to_thread(species_ids_by_bird)
         kept = domestic_bird_for_bird_label(
             species_id=detection.species_id,

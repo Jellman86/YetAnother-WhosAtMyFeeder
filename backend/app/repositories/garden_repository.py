@@ -907,11 +907,12 @@ class GardenRepository:
     ) -> tuple[list[str], int]:
         """Visible bird records that may be this bird, oldest first, and how many there are.
 
-        Candidates only: each is matched again by exact identity before it moves.
+        Candidates only: each is matched again by exact identity before it moves. A capture held
+        for review is not in history yet, so it waits for its own decision instead.
         """
         names = sorted({" ".join(name.split()).casefold() for name in scientific_names})
         ids = sorted(species_ids)
-        where = f"""COALESCE(is_hidden,0)=0 AND (
+        where = f"""COALESCE(is_hidden,0)=0 AND COALESCE(held_for_review,0)=0 AND (
             species_id IN ({",".join("?" * len(ids)) or "NULL"})
             OR lower(scientific_name) IN ({",".join("?" * len(names)) or "NULL"})
             OR lower(display_name) IN ({",".join("?" * len(names)) or "NULL"}))"""

@@ -3600,6 +3600,11 @@
             "title": "Has Snapshot",
             "type": "boolean"
           },
+          "held_for_review": {
+            "default": false,
+            "title": "Held For Review",
+            "type": "boolean"
+          },
           "id": {
             "anyOf": [
               {
@@ -8312,6 +8317,11 @@
             "title": "Frigate Status",
             "type": "string"
           },
+          "held_for_review": {
+            "default": false,
+            "title": "Held For Review",
+            "type": "boolean"
+          },
           "id": {
             "anyOf": [
               {
@@ -8886,6 +8896,11 @@
             "title": "Has Snapshot",
             "type": "boolean"
           },
+          "held_for_review": {
+            "default": false,
+            "title": "Held For Review",
+            "type": "boolean"
+          },
           "id": {
             "anyOf": [
               {
@@ -9192,6 +9207,11 @@
           "has_snapshot": {
             "default": true,
             "title": "Has Snapshot",
+            "type": "boolean"
+          },
+          "held_for_review": {
+            "default": false,
+            "title": "Held For Review",
             "type": "boolean"
           },
           "id": {
@@ -11269,6 +11289,12 @@
               }
             ],
             "title": "Display Name"
+          },
+          "held_for_review": {
+            "default": false,
+            "description": "A capture waiting for the owner's decision; only the owner is ever shown one",
+            "title": "Held For Review",
+            "type": "boolean"
           },
           "hidden": {
             "default": false,
@@ -20637,7 +20663,8 @@
             "enum": [
               "unknown_species",
               "low_score",
-              "new_species"
+              "new_species",
+              "always_review"
             ],
             "title": "Reason",
             "type": "string"
@@ -20681,7 +20708,7 @@
             "type": "integer"
           },
           "unresolved_count": {
-            "description": "Undecided captures without a reliable name in the selected window",
+            "description": "Undecided captures without a reliable name in the selected window, and every capture held for review, whatever its age",
             "title": "Unresolved Count",
             "type": "integer"
           },
@@ -22048,6 +22075,13 @@
             ],
             "title": "Ha Weather Wind Speed Entity"
           },
+          "held_species": {
+            "items": {
+              "$ref": "#/components/schemas/BlockedSpeciesEntry"
+            },
+            "title": "Held Species",
+            "type": "array"
+          },
           "image_execution_mode": {
             "anyOf": [
               {
@@ -23049,6 +23083,11 @@
             "default": 45,
             "title": "Notifications Video Fallback Timeout"
           },
+          "notify_on_held_species": {
+            "default": false,
+            "title": "Notify On Held Species",
+            "type": "boolean"
+          },
           "personalized_rerank_enabled": {
             "anyOf": [
               {
@@ -23536,6 +23575,7 @@
           "cameras",
           "blocked_labels",
           "blocked_species",
+          "held_species",
           "crop_model_overrides",
           "crop_source_overrides",
           "enrichment_links_sources",
@@ -24807,6 +24847,29 @@
             "description": "Sensor overriding wind speed",
             "title": "Ha Weather Wind Speed Entity"
           },
+          "held_species": {
+            "description": "Structured species entries held in Needs your call for manual review before entering history or stats",
+            "items": {
+              "$ref": "#/components/schemas/BlockedSpeciesEntry"
+            },
+            "title": "Held Species",
+            "type": "array"
+          },
+          "held_species_base": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/BlockedSpeciesEntry"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The held_species this save was edited from. When sent, only the species added or removed since are applied, so a toggle made elsewhere meanwhile is kept; when left out, held_species replaces the list",
+            "title": "Held Species Base"
+          },
           "image_execution_mode": {
             "anyOf": [
               {
@@ -25844,6 +25907,12 @@
             ],
             "default": 45,
             "title": "Notifications Video Fallback Timeout"
+          },
+          "notify_on_held_species": {
+            "default": false,
+            "description": "Allow normal detection notifications for species held for manual review",
+            "title": "Notify On Held Species",
+            "type": "boolean"
           },
           "personalized_rerank_enabled": {
             "anyOf": [
@@ -27503,6 +27572,21 @@
           "names"
         ],
         "title": "SpeciesEntryNamesResponse",
+        "type": "object"
+      },
+      "SpeciesHoldState": {
+        "description": "Whether new captures named as this species wait for the owner (#1389).",
+        "properties": {
+          "held_for_review": {
+            "description": "New captures named as this species wait in Needs your call and stay out of every published view until the owner decides. Captures already stored keep the state they have.",
+            "title": "Held For Review",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "held_for_review"
+        ],
+        "title": "SpeciesHoldState",
         "type": "object"
       },
       "SpeciesInfo": {
@@ -36948,7 +37032,7 @@
     },
     "/api/events/review-queue": {
       "get": {
-        "description": "Everything waiting on a person: the source of Needs your call (#917).\n\nCounted here rather than from a recent page of detections, so a visit stays\nqueued however many others arrive after it. Owner only. The window bounds the captures that\nwait for a species, so the queue agrees with the day summary's ``unresolved_count`` for the same\nwindow; a new species waits whenever it was first seen in the last ``window_days``.",
+        "description": "Everything waiting on a person: the source of Needs your call (#917).\n\nCounted here rather than from a recent page of detections, so a visit stays\nqueued however many others arrive after it. Owner only. The window bounds the captures that\nwait for a species, so the queue agrees with the day summary's ``unresolved_count`` for the same\nwindow; a new species waits whenever it was first seen in the last ``window_days``. A capture of\na species the owner always holds waits until it is decided, whatever its age (``always_review``).",
         "operationId": "get_review_queue_api_events_review_queue_get",
         "parameters": [
           {
@@ -45084,6 +45168,116 @@
           }
         ],
         "summary": "Clear Species Cache"
+      }
+    },
+    "/api/species/{species_name}/hold-for-review": {
+      "get": {
+        "description": "Whether a species is always held for review. Any name or synonym of the species finds it. Owner only.",
+        "operationId": "get_species_hold_api_species__species_name__hold_for_review_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "species_name",
+            "required": true,
+            "schema": {
+              "title": "Species Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpeciesHoldState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "APIKeyQuery": []
+          }
+        ],
+        "summary": "Get Species Hold"
+      },
+      "put": {
+        "description": "Always hold a species for review, or stop. Owner only.\n\nOnly new captures follow the change. Captures in history stay there, and captures already held\nstay in Needs your call for a decision.",
+        "operationId": "set_species_hold_api_species__species_name__hold_for_review_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "species_name",
+            "required": true,
+            "schema": {
+              "title": "Species Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpeciesHoldState"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpeciesHoldState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "APIKeyQuery": []
+          }
+        ],
+        "summary": "Set Species Hold"
       }
     },
     "/api/species/{species_name}/info": {

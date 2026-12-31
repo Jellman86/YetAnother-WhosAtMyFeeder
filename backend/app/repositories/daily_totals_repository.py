@@ -374,7 +374,8 @@ class DailyTotalsRepository(DetectionRepository):
                         COALESCE(MAX(d.scientific_name), MAX(tc.scientific_name)),
                         COALESCE(MAX(d.common_name), MAX(tc.common_name)), MAX(d.display_name), ?
                     FROM detections d {self._taxonomy_join_sql()}
-                    WHERE d.frigate_event = ? AND (d.is_hidden = 0 OR d.is_hidden IS NULL){keep_favourite}
+                    WHERE d.frigate_event = ? AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
+                      AND COALESCE(d.held_for_review, 0) = 0{keep_favourite}
                     GROUP BY d.frigate_event""",
                     (_stamp(now), frigate_event),
                 )
@@ -439,6 +440,7 @@ class DailyTotalsRepository(DetectionRepository):
                 FROM detections d {join_sql}
                 WHERE {" AND ".join(capture_bounds)}
                     AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
+                    AND COALESCE(d.held_for_review, 0) = 0
                 GROUP BY species_key""",
             capture_params,
         ) as cursor:
@@ -507,7 +509,7 @@ class DailyTotalsRepository(DetectionRepository):
         """Canonical keys of visible stored captures in ``[start, end)`` outside the sealed ranges."""
         conditions, params = utc_window_conditions("d.detection_time", start, end, end_inclusive=False)
         live_sql, live_params = utc_outside_ranges_sql("d.detection_time", exclude)
-        conditions.extend(["(d.is_hidden = 0 OR d.is_hidden IS NULL)", live_sql])
+        conditions.extend(["(d.is_hidden = 0 OR d.is_hidden IS NULL)", "COALESCE(d.held_for_review, 0) = 0", live_sql])
         params.extend(live_params)
         async with self.db.execute(
             f"""SELECT DISTINCT {self._canonical_key_sql()} FROM detections d {self._taxonomy_join_sql()}

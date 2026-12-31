@@ -92,9 +92,10 @@ async def test_notify_after_video_uses_completed_video_result(monkeypatch):
         "audio_species": None,
     }
 
-    pending = SimpleNamespace(video_classification_status="pending")
+    pending = SimpleNamespace(video_classification_status="pending", held_for_review=False)
     completed = SimpleNamespace(
         video_classification_status="completed",
+        held_for_review=False,
         video_classification_label="Blue Jay",
         video_classification_score=0.93,
         category_name="Blue Jay",
@@ -136,9 +137,10 @@ async def test_notify_after_video_skips_unconfirmed_snapshot_and_failed_video(mo
         "audio_species": None,
     }
 
-    pending = SimpleNamespace(video_classification_status="pending")
+    pending = SimpleNamespace(video_classification_status="pending", held_for_review=False)
     failed = SimpleNamespace(
         video_classification_status="failed",
+        held_for_review=False,
         video_classification_label=None,
         video_classification_score=None,
     )
@@ -176,6 +178,7 @@ async def test_notify_after_video_does_not_wait_when_db_is_already_final(monkeyp
 
     completed = SimpleNamespace(
         video_classification_status="completed",
+        held_for_review=False,
         video_classification_label="Northern Cardinal",
         video_classification_score=0.91,
         category_name="Northern Cardinal",
@@ -207,6 +210,7 @@ async def test_video_notification_uses_retained_primary_and_current_audio_when_r
     event = _event("evt-rejected-video-notification")
     completed = SimpleNamespace(
         video_classification_status="completed",
+        held_for_review=False,
         video_classification_label="Northern Cardinal",
         video_classification_score=0.99,
         category_name="Baeolophus bicolor",
@@ -237,6 +241,7 @@ async def test_video_notification_waits_for_photo_even_after_species_result_is_s
     event = _event("evt-video-photo-still-working")
     completed = SimpleNamespace(
         video_classification_status="completed",
+        held_for_review=False,
         category_name="Tufted Titmouse",
         score=0.95,
         video_classification_label="Tufted Titmouse",
@@ -268,6 +273,7 @@ async def test_video_notification_cannot_bypass_final_visit_visibility_or_specie
     event = _event("evt-final-filter-" + condition)
     final = SimpleNamespace(
         video_classification_status="completed",
+        held_for_review=False,
         category_name="Unknown Bird" if condition == "unknown" else "Tufted Titmouse",
         score=0.99,
         video_classification_label="Northern Cardinal",
@@ -302,7 +308,7 @@ async def test_handle_notifications_sends_email_on_end_even_if_already_notified(
         "audio_species": None,
     }
 
-    detection = SimpleNamespace(notified_at=datetime.now(timezone.utc))
+    detection = SimpleNamespace(notified_at=datetime.now(timezone.utc), held_for_review=False, manual_tagged=False)
     orchestrator._get_detection = AsyncMock(return_value=detection)  # type: ignore[method-assign]
     orchestrator._send_notification = AsyncMock(return_value=True)  # type: ignore[method-assign]
     orchestrator._mark_notified = AsyncMock()  # type: ignore[method-assign]
@@ -338,7 +344,7 @@ async def test_handle_notifications_does_not_send_email_on_end_in_silent_mode(mo
         "audio_species": None,
     }
 
-    detection = SimpleNamespace(notified_at=datetime.now(timezone.utc))
+    detection = SimpleNamespace(notified_at=datetime.now(timezone.utc), held_for_review=False, manual_tagged=False)
     orchestrator._get_detection = AsyncMock(return_value=detection)  # type: ignore[method-assign]
     orchestrator._send_notification = AsyncMock(return_value=True)  # type: ignore[method-assign]
     orchestrator._mark_notified = AsyncMock()  # type: ignore[method-assign]

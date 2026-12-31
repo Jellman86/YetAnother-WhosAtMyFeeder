@@ -57,3 +57,20 @@ def test_malformed_update_data_falls_back_to_a_plain_change(data):
 )
 def test_messages_that_are_not_detection_history_have_no_history_signal(message):
     assert guest_history_signal(message) is None
+
+
+@pytest.mark.parametrize("event_type", ["detection", "detection_updated"])
+def test_a_capture_held_for_review_tells_a_guest_nothing(event_type):
+    message = {"type": event_type, "data": {"frigate_event": "e1", "held_for_review": True, "is_hidden": False}}
+    assert guest_history_signal(message) is None
+
+
+@pytest.mark.parametrize("event_type", ["detection", "detection_updated"])
+def test_a_capture_that_leaves_history_to_wait_for_the_owner_narrows_it(event_type):
+    message = {"type": event_type, "data": {"held_for_review": True, "left_history": True}}
+    assert guest_history_signal(message) == PUBLIC_HISTORY_NARROWED
+
+
+def test_a_released_capture_changes_guest_history():
+    message = {"type": "detection_updated", "data": {"held_for_review": False, "left_history": False}}
+    assert guest_history_signal(message) == PUBLIC_HISTORY_CHANGED

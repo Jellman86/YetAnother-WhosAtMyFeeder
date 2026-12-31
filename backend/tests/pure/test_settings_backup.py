@@ -75,7 +75,7 @@ SHAREABLE_PATHS = {
     "frigate": "ingest_labels classification_image_source garden_labels garden_notification_channels "
     "garden_domestic_birds",
     "classification": "model secondary_model_id bird_crop_detector_tier bird_crop_accurate_detector "
-    "bird_crop_inference_provider bird_crop_source_priority blocked_labels blocked_species unknown_bird_labels "
+    "bird_crop_inference_provider bird_crop_source_priority blocked_labels blocked_species held_species unknown_bird_labels "
     "range_filter_region_level inference_provider image_execution_mode live_worker_count background_worker_count "
     "ai_pricing_json bird_model_region_override crop_model_overrides crop_source_overrides wildlife_model "
     "wildlife_labels",

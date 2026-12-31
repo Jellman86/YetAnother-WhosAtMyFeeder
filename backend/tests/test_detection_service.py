@@ -12,6 +12,8 @@ def mock_deps():
     with (
         patch("app.services.detection_service.get_db") as mock_get_db,
         patch("app.services.detection_service.DetectionRepository") as MockRepo,
+        patch("app.services.held_species.get_db", mock_get_db),
+        patch("app.services.held_species.DetectionRepository", MockRepo),
         patch("app.services.detection_service.taxonomy_service") as mock_taxonomy,
         patch("app.services.detection_service.broadcaster") as mock_broadcaster,
         patch("app.services.detection_service.birdweather_service") as mock_birdweather,
@@ -1569,8 +1571,11 @@ async def test_a_live_sighting_is_reported_to_birdweather_once(mock_deps):
     await _save_live(service, 0.7)
 
     # A later frame of the same visit scoring higher updates the row; it is still one sighting.
-    mock_deps["repo"].get_by_frigate_event = AsyncMock(return_value=MagicMock(scientific_name="Prunella modularis"))
+    mock_deps["repo"].get_by_frigate_event = AsyncMock(
+        return_value=MagicMock(scientific_name="Prunella modularis", held_for_review=False)
+    )
     mock_deps["repo"].upsert_if_higher_score = AsyncMock(return_value=(False, True))
+    mock_deps["repo"].claim_birdweather_report = AsyncMock(return_value=False)
     await _save_live(service, 0.9)
 
     mock_deps["birdweather"].report_detection.assert_called_once()
@@ -1583,7 +1588,9 @@ async def test_a_visit_first_saved_as_unknown_is_reported_when_a_better_frame_na
     mock_deps["taxonomy"].get_names = AsyncMock(
         return_value={"scientific_name": "Prunella modularis", "common_name": "Dunnock", "taxa_id": 3}
     )
-    mock_deps["repo"].get_by_frigate_event = AsyncMock(return_value=MagicMock(scientific_name=None))
+    mock_deps["repo"].get_by_frigate_event = AsyncMock(
+        return_value=MagicMock(scientific_name=None, held_for_review=False)
+    )
     mock_deps["repo"].upsert_if_higher_score = AsyncMock(return_value=(False, True))
 
     await _save_live(service, 0.9)

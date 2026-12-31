@@ -76,6 +76,7 @@ class Detection(APIModel):
     observation_source: str = "frigate"
     camera_name: str
     is_hidden: bool = False
+    held_for_review: bool = False
     is_favorite: bool = False
     # The favourite's archive, derived from per-asset states (#178); None when not a favourite.
     archive_state: str | None = None
@@ -199,6 +200,7 @@ class DetectionListItemResponse(APIModel):
     frigate_event: str
     observation_source: str = "frigate"
     is_hidden: bool = False
+    held_for_review: bool = False
     is_favorite: bool = False
     # The favourite's archive, derived from per-asset states (#178); None when not a favourite.
     archive_state: str | None = None

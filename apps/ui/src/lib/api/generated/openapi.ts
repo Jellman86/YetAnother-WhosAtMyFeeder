@@ -518,6 +518,7 @@ export interface components {
     has_clip?: boolean;
     has_frigate_event?: boolean;
     has_snapshot?: boolean;
+    held_for_review?: boolean;
     id?: number | null;
     illuminance_lux?: number | null;
     initial_classification_input?: components['schemas']['ClassificationEvidence'] | null;
@@ -1162,6 +1163,7 @@ export interface components {
     frigate_missing_since?: string | null;
     frigate_score?: number | null;
     frigate_status?: string;
+    held_for_review?: boolean;
     id?: number | null;
     illuminance_lux?: number | null;
     initial_classification_input?: components['schemas']['ClassificationEvidence'] | null;
@@ -1226,6 +1228,7 @@ export interface components {
     has_clip?: boolean;
     has_frigate_event?: boolean;
     has_snapshot?: boolean;
+    held_for_review?: boolean;
     id?: number | null;
     is_favorite?: boolean;
     is_hidden?: boolean;
@@ -1263,6 +1266,7 @@ export interface components {
     has_clip?: boolean;
     has_frigate_event?: boolean;
     has_snapshot?: boolean;
+    held_for_review?: boolean;
     id?: number | null;
     illuminance_lux?: number | null;
     initial_classification_input?: components['schemas']['ClassificationEvidence'] | null;
@@ -1559,6 +1563,7 @@ export interface components {
     camera?: string | null;
     common_name?: string | null;
     display_name?: string | null;
+    held_for_review?: boolean;
     hidden?: boolean;
     id: string;
     kind: "detection" | "garden";
@@ -2845,7 +2850,7 @@ export interface components {
 };
     ReviewQueueItem: {
     event: components['schemas']['DetectionResponse'];
-    reason: "unknown_species" | "low_score" | "new_species";
+    reason: "unknown_species" | "low_score" | "new_species" | "always_review";
     species_sightings?: number | null;
 };
     ReviewQueueResponse: {
@@ -3007,6 +3012,7 @@ export interface components {
     ha_weather_temperature_entity?: string | null;
     ha_weather_wind_direction_entity?: string | null;
     ha_weather_wind_speed_entity?: string | null;
+    held_species: Array<components['schemas']['BlockedSpeciesEntry']>;
     image_execution_mode?: string | null;
     inaturalist_client_id?: string | null;
     inaturalist_client_secret?: string | null;
@@ -3104,6 +3110,7 @@ export interface components {
     notifications_telegram_enabled?: boolean | null;
     notifications_telegram_include_snapshot?: boolean | null;
     notifications_video_fallback_timeout?: number | null;
+    notify_on_held_species?: boolean;
     personalized_rerank_enabled?: boolean | null;
     public_access_allow_clip_downloads?: boolean | null;
     public_access_enabled?: boolean | null;
@@ -3263,6 +3270,8 @@ export interface components {
     ha_weather_temperature_entity?: string | null;
     ha_weather_wind_direction_entity?: string | null;
     ha_weather_wind_speed_entity?: string | null;
+    held_species?: Array<components['schemas']['BlockedSpeciesEntry']>;
+    held_species_base?: Array<components['schemas']['BlockedSpeciesEntry']> | null;
     image_execution_mode?: string | null;
     inaturalist_client_id?: string | null;
     inaturalist_client_secret?: string | null;
@@ -3356,6 +3365,7 @@ export interface components {
     notifications_telegram_enabled?: boolean | null;
     notifications_telegram_include_snapshot?: boolean | null;
     notifications_video_fallback_timeout?: number | null;
+    notify_on_held_species?: boolean;
     personalized_rerank_enabled?: boolean | null;
     public_access_allow_clip_downloads?: boolean | null;
     public_access_enabled?: boolean | null;
@@ -3569,6 +3579,9 @@ export interface components {
 };
     SpeciesEntryNamesResponse: {
     names: Array<string | null>;
+};
+    SpeciesHoldState: {
+    held_for_review: boolean;
 };
     SpeciesInfo: {
     cached_at?: string | null;
@@ -6664,6 +6677,26 @@ export interface paths {
       query: never;
       requestBody: unknown;
       response: components['schemas']['SpeciesCacheClearResponse'];
+    };
+  };
+  "/api/species/{species_name}/hold-for-review": {
+    get: {
+      operationId: "get_species_hold_api_species__species_name__hold_for_review_get";
+      path: {
+    species_name: string;
+};
+      query: never;
+      requestBody: unknown;
+      response: components['schemas']['SpeciesHoldState'];
+    };
+    put: {
+      operationId: "set_species_hold_api_species__species_name__hold_for_review_put";
+      path: {
+    species_name: string;
+};
+      query: never;
+      requestBody: components['schemas']['SpeciesHoldState'];
+      response: components['schemas']['SpeciesHoldState'];
     };
   };
   "/api/species/{species_name}/info": {

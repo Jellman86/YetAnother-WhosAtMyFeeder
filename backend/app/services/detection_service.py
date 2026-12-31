@@ -38,6 +38,8 @@ from app.utils.canonical_species import (
     unknown_species_labels,
     user_facing_species_fields,
 )
+from app.services.held_captures import follow_hold_change
+from app.services.held_species import SpeciesNames, is_held_species, with_cached_names
 from app.utils.blocked_species import is_blocked_species
 from app.utils.frigate import normalize_sub_label
 from app.utils.api_datetime import serialize_api_datetime, utc_naive_from_timestamp
@@ -709,34 +711,15 @@ class DetectionService:
         enrichment — fill the gaps from the taxonomy cache (a local read that never hangs
         on the network) before deciding. Abstention / unknown labels are never enriched.
         """
-        extra = list(extra_labels or [])
-        needs_bridge = taxa_id is None or not scientific_name or not common_name
-        if needs_bridge and not should_hide_species_label(label):
-            key = (scientific_name or label or "").strip()
-            if key:
-                cached: dict = {}
-                try:
-                    if repo is not None:
-                        cached = await repo.get_taxonomy_names(key)
-                    else:
-                        async with get_db() as db:
-                            cached = await DetectionRepository(db).get_taxonomy_names(key)
-                except Exception as exc:
-                    log.debug("Blocked-species taxonomy cache lookup failed", label=label, error=str(exc))
-                    cached = {}
-                if isinstance(cached, dict):
-                    scientific_name = scientific_name or cached.get("scientific_name")
-                    common_name = common_name or cached.get("common_name")
-                    if taxa_id is None:
-                        taxa_id = cached.get("taxa_id")
+        species = await with_cached_names(SpeciesNames(label, scientific_name, common_name, taxa_id), repo)
         return is_blocked_species(
             blocked_labels=settings.classification.blocked_labels,
             blocked_species=getattr(settings.classification, "blocked_species", []),
             label=label,
-            scientific_name=scientific_name,
-            common_name=common_name,
-            taxa_id=taxa_id,
-            extra_labels=extra,
+            scientific_name=species.scientific_name,
+            common_name=species.common_name,
+            taxa_id=species.taxa_id,
+            extra_labels=list(extra_labels or []),
         )
 
     async def save_detection(
@@ -852,6 +835,16 @@ class DetectionService:
 
         shadow = await _catalog_shadow_resolution(classification, scientific_name, frigate_event)
         classification_model_id = _resolved_classification_model_id(classification, shadow)
+        held_for_review = await is_held_species(
+            SpeciesNames(
+                label,
+                scientific_name,
+                common_name,
+                taxa_id,
+                species_id=shadow.species_id,
+                other_names=(display_name, classification["label"]),
+            )
+        )
 
         async with get_db() as db:
             repo = DetectionRepository(db)
@@ -872,6 +865,7 @@ class DetectionService:
                 category_name=category_name,
                 frigate_event=frigate_event,
                 camera_name=camera,
+                held_for_review=held_for_review,
                 frigate_score=frigate_score,
                 sub_label=sub_label,
                 audio_confirmed=audio_confirmed,
@@ -892,7 +886,7 @@ class DetectionService:
                 taxa_id=taxa_id,
             )
 
-            previous = await repo.get_by_frigate_event(frigate_event) if report_to_birdweather else None
+            previous = await repo.get_by_frigate_event(frigate_event)
             # Atomic upsert: insert or update only if score is higher
             was_inserted, was_updated = await repo.upsert_if_higher_score(
                 detection,
@@ -929,6 +923,11 @@ class DetectionService:
 
                 invalidate_review_queue_cache()
                 persisted = await repo.get_by_frigate_event(frigate_event) or detection
+                left_history = bool(
+                    persisted.held_for_review and previous and not previous.held_for_review and not previous.is_hidden
+                )
+                if previous and bool(previous.held_for_review) != bool(persisted.held_for_review):
+                    await repo.refresh_daily_rollup(persisted.detection_time.date())
                 log.info(
                     "Saved detection",
                     event_id=frigate_event,
@@ -973,6 +972,9 @@ class DetectionService:
                             "score": score,
                             "timestamp": serialize_api_datetime(timestamp),
                             "camera": camera,
+                            "is_hidden": persisted.is_hidden,
+                            "held_for_review": persisted.held_for_review,
+                            "left_history": left_history,
                             "is_favorite": persisted.is_favorite,
                             "frigate_score": frigate_score,
                             "sub_label": sub_label,
@@ -1001,12 +1003,13 @@ class DetectionService:
 
                 # 3. Report to BirdWeather (if enabled), once per visit: the first save that names a
                 # species. A better frame of the same visit updates the row, and BirdWeather would
-                # count a second submission as a second sighting.
-                if (
-                    report_to_birdweather
-                    and _reportable_species(scientific_name)
-                    and not (previous and _reportable_species(previous.scientific_name))
-                ):
+                # count a second submission as a second sighting. A held capture is reported when it is
+                # released, whether by the owner or by a later save that names another species.
+                first_named = not (previous and _reportable_species(previous.scientific_name))
+                due = report_to_birdweather and _reportable_species(scientific_name)
+                if due and first_named and persisted.held_for_review:
+                    await repo.note_birdweather_report_due(frigate_event)
+                elif due and (first_named or await repo.claim_birdweather_report(frigate_event)):
                     # Run in background to not block the main loop
                     create_background_task(
                         birdweather_service.report_detection(
@@ -1066,9 +1069,12 @@ class DetectionService:
         return None
 
     async def _broadcast_identification_update(
-        self, frigate_event: str, updated: Detection, *, moved_to_garden: bool = False
+        self, frigate_event: str, updated: Detection, *, moved_to_garden: bool = False, left_history: bool = False
     ) -> None:
-        """Tell open pages what a visit's identification reads now, and whether it just left for Garden."""
+        """Tell open pages what a visit's identification reads now, and whether it just left for Garden.
+
+        ``left_history`` says a capture that was in history now waits for the owner.
+        """
         # NOTE: same SSE raw-name limitation as the detection broadcast above.
         public_species = user_facing_species_fields(
             display_name=updated.display_name,
@@ -1093,6 +1099,8 @@ class DetectionService:
                     "timestamp": serialize_api_datetime(updated.detection_time),
                     "camera": updated.camera_name,
                     "is_hidden": updated.is_hidden,
+                    "held_for_review": updated.held_for_review,
+                    "left_history": left_history,
                     "is_favorite": updated.is_favorite,
                     "manual_tagged": updated.manual_tagged,
                     **{
@@ -1469,7 +1477,7 @@ class DetectionService:
                     return False
 
                 evidence = input_evidence or classification_evidence({"input_source": video_input_source})
-                confirmation_stands = existing.manual_tagged is True and is_same_bird(
+                same_bird = is_same_bird(
                     BirdIdentity(
                         species_id=existing.species_id,
                         taxa_id=existing.taxa_id,
@@ -1485,12 +1493,32 @@ class DetectionService:
                         common_name=common_name,
                     ),
                 )
+                confirmation_stands = existing.manual_tagged is True and same_bird
                 if (
                     confirmation_stands
                     and existing.classification_input is not None
                     and existing.classification_input.source == "owner_species_choice"
                 ):
                     evidence = existing.classification_input
+
+                # A capture the owner decided is never held again, and the same bird read again keeps
+                # the state it had: marking or unmarking a species only affects new captures.
+                if existing.manual_tagged:
+                    new_held_for_review = False
+                elif same_bird:
+                    new_held_for_review = None
+                else:
+                    new_held_for_review = await is_held_species(
+                        SpeciesNames(
+                            video_label,
+                            scientific_name,
+                            common_name,
+                            taxa_id,
+                            species_id=shadow.species_id,
+                            other_names=(new_species, display_name),
+                        ),
+                        repo,
+                    )
 
                 primary_updated = await repo.update_primary_classification(
                     frigate_event=frigate_event,
@@ -1506,6 +1534,7 @@ class DetectionService:
                     audio_score=audio_score,
                     manual_override=manual_tagged,
                     confirmation_stands=confirmation_stands,
+                    held_for_review=new_held_for_review,
                     classification_input=evidence,
                     species_id=shadow.species_id,
                     model_artifact_id=shadow.model_artifact_id,
@@ -1571,7 +1600,14 @@ class DetectionService:
                 # Broadcast the update
                 updated = await repo.get_by_frigate_event(frigate_event)
                 if updated:
-                    await self._broadcast_identification_update(frigate_event, updated)
+                    was_held = bool(existing.held_for_review)
+                    if was_held != bool(updated.held_for_review):
+                        await follow_hold_change(repo, updated, was_held=was_held)
+                    await self._broadcast_identification_update(
+                        frigate_event,
+                        updated,
+                        left_history=bool(updated.held_for_review and not was_held and not existing.is_hidden),
+                    )
             else:
                 log.debug(
                     "Video analysis completed but did not override primary ID",

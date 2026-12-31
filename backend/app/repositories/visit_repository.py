@@ -59,7 +59,9 @@ class VisitRepository(DetectionRepository):
         hidden_only: bool = False,
     ) -> tuple[str, list]:
         """The visit rule up to ``visit_previous``: each capture beside the latest finish before it."""
-        conditions = ["d.is_hidden = 1" if hidden_only else "COALESCE(d.is_hidden, 0) = 0"]
+        conditions = [
+            "d.is_hidden = 1" if hidden_only else "COALESCE(d.is_hidden, 0) = 0 AND COALESCE(d.held_for_review, 0) = 0"
+        ]
         window_conditions, params = utc_window_conditions("d.detection_time", start, end, end_inclusive=True)
         conditions += window_conditions
         camera_condition = "WHERE s.camera_name = ?" if camera else ""
