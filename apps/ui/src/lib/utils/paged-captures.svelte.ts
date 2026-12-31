@@ -51,6 +51,8 @@ export class PagedCaptures<T> {
     #refreshing = false;
     /** Something changed while a read was running, so what it brings is read once more. */
     #stale = false;
+    /** What was taken off the list since the running read was asked for: its answer may still hold it. */
+    #goneMeanwhile: ((capture: T) => boolean)[] = [];
 
     constructor(source: PagedCapturesSource<T>) {
         this.#source = source;
@@ -87,11 +89,12 @@ export class PagedCaptures<T> {
         this.#controller = current;
         this.#pendingKey = key;
         this.#failedKey = '';
+        this.#goneMeanwhile = [];
         const previous = !reset && this.#result?.key === key ? this.#result.captures : [];
         try {
             const page = await this.#source.readPage({ offset: previous.length, limit: PAGE_SIZE, signal: current.signal });
             if (current.signal.aborted || key !== this.key) return;
-            this.#result = { key, captures: [...previous, ...page.items], total: page.total };
+            this.#hold(key, [...previous, ...page.items], page.total);
         } catch (failure) {
             const aborted = current.signal.aborted || (failure instanceof Error && failure.name === 'AbortError');
             if (!aborted && key === this.key) this.#failedKey = key;
@@ -116,6 +119,7 @@ export class PagedCaptures<T> {
             return;
         }
         this.#refreshing = true;
+        this.#goneMeanwhile = [];
         const current = new AbortController();
         this.#controller = current;
         try {
@@ -126,13 +130,24 @@ export class PagedCaptures<T> {
                 if (current.signal.aborted || key !== this.key) return;
                 captures.push(...page.items);
             } while (page.items.length > 0 && captures.length < Math.min(held.captures.length, page.total));
-            this.#result = { key, captures, total: page.total };
+            this.#hold(key, captures, page.total);
         } catch {
-            // What is shown stays: it was read, and the next change or opening reads it again.
+            // What an owner sees stays: it was read, and the next change or opening reads it again. A
+            // visitor may no longer be shared part of it, so it is withdrawn until they ask again.
+            if (!current.signal.aborted && key === this.key && !authStore.hasOwnerAccess) {
+                this.#result = null;
+                this.#failedKey = key;
+            }
         } finally {
             this.#refreshing = false;
             if (!this.#pendingKey) this.#refreshIfStale();
         }
+    }
+
+    /** Shows what a read brought, without what has left since it was asked for. */
+    #hold(key: string, read: T[], total: number): void {
+        const captures = read.filter((capture) => !this.#goneMeanwhile.some((gone) => gone(capture)));
+        this.#result = { key, captures, total: total - (read.length - captures.length) };
     }
 
     #refreshIfStale(): void {
@@ -141,8 +156,9 @@ export class PagedCaptures<T> {
         void this.refresh();
     }
 
-    /** Takes captures that no longer exist off the list at once. */
+    /** Takes captures that no longer exist off the list at once, and out of the read under way. */
     protected drop(gone: (capture: T) => boolean): void {
+        if (this.#pendingKey || this.#refreshing) this.#goneMeanwhile.push(gone);
         const held = this.#result;
         if (held?.key !== this.key) return;
         const captures = held.captures.filter((capture) => !gone(capture));

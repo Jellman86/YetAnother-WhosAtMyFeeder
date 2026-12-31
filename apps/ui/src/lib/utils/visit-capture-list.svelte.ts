@@ -36,12 +36,14 @@ export class VisitCaptureList extends PagedCaptures<Detection> {
 
     /**
      * Called while a component is set up, keeps the captures it shows true to changes made elsewhere:
-     * those the live stream names, and a visitor's scheduled refresh, which names none.
+     * those the live stream names, and those it cannot name, which a visitor's scheduled refresh and
+     * an owner's return after a dropped connection stand for.
      */
     keepCurrent(): void {
         $effect(() => untrack(() => this.follow()));
         $effect(() => {
             void detectionsStore.publicHistoryVersion;
+            void detectionsStore.missedChanges;
             untrack(() => void this.refresh());
         });
     }
@@ -49,9 +51,10 @@ export class VisitCaptureList extends PagedCaptures<Detection> {
     /** Hears the changes to captures shown here; returns the call that stops it. */
     follow(): () => void {
         return detectionsStore.onRecordChange((change) => {
-            if (!this.captures.some((capture) => capture.frigate_event === change.id)) return;
+            const shown = this.captures.some((capture) => capture.frigate_event === change.id);
+            // A page still being read may bring it, so its leaving is told whether or not it is shown yet.
             if (change.kind === 'left') this.drop((capture) => capture.frigate_event === change.id);
-            void this.refresh();
+            if (shown) void this.refresh();
         });
     }
 }

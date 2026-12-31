@@ -888,10 +888,19 @@ in `utils/explorer-live.ts`:
   record. If the change may alter the order or the filter's answer, the notice offers "Refresh list".
 - A capture hidden or deleted elsewhere leaves its place and its focus to `DepartedRecord`, and
   leaves the selection, so nothing gone can be read, opened or acted on and no card shifts.
-- A background read (`utils/background-refresh.ts`) waits for the reader's own read and is cancelled
-  by it, never the other way round. Counts still being read are cancelled when the page turns.
+- A background read (`utils/background-refresh.ts`) waits for the reader's own read, the Garden
+  captures of the page they turned to included, and is cancelled by it, never the other way round.
+  Another background read never cancels it: it finishes, then runs once more, so a slow server still
+  answers during a burst. Counts still being read are cancelled when the page turns.
 - A visitor's stream names no captures, so at each scheduled refresh their page is read again where
   it is, without dimming. A narrowing still withdraws everything at once, before anything is read.
+- A row leaves the screen only when the answer covers its place without it
+  (`utils/rows-in-place.ts`). A visitor's birds are read in the list as it stood when the page was
+  read, so new captures cannot push them out of the answer; otherwise the neighbouring rows are read
+  too, three reads at most. If that settles nothing, a visitor's page is withdrawn and read in full,
+  and an owner keeps the rows and is offered "Refresh list".
+- A gap in the live stream may have hidden any change. An owner is offered "Refresh list" once it is
+  back, and a visitor's page is withdrawn and read again at the next scheduled refresh.
 
 Pure logic lives in `apps/ui/src/lib/utils/`: `visit-grouping.ts` (summary adapters, fixture grouping, the desk window and
 threshold-aware review decisions), `review-queue.ts` (queue selection in the server's order), `review-session.ts` (the walkthrough, where a skip moves past the capture and leaves it deferred on the server for next time),

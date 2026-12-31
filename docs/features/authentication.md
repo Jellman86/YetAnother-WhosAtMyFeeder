@@ -346,9 +346,10 @@ and dropped: it does not open and is not read again. The record search drops its
 the guest's text: the guest presses Enter or types to search again, so a narrowing spends none of
 their request limit on it. A new capture discards nothing when it arrives: at the next scheduled
 refresh the Explorer checks its page while the guest keeps reading, takes out anything no longer
-shared, and offers new captures with **Show new captures**. If the guest's live connection dropped
-since the last refresh, a removal may have been missed, so that refresh clears the page before it
-reads. Other guest pages, such as the Dashboard, catch up at that refresh. A
+shared, and offers new captures with **Show new captures**. If the guest's live connection
+dropped, a removal may have been missed, so a refresh is scheduled when it is back, and that refresh
+clears the page before it reads. A refresh that cannot tell whether every capture on the page is
+still shared clears and reads the page in the same way. Other guest pages, such as the Dashboard, catch up at that refresh. A
 failed refresh clears stale guest rows; very low request limits or several visitors sharing an
 address may require a later manual refresh.
 Signing out clears owner detail caches. Already downloaded data cannot be recalled from a browser.

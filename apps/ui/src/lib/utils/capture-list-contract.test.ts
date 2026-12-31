@@ -317,6 +317,69 @@ describe('an open bird visit while captures arrive (#1390)', () => {
         stop();
     });
 
+    it('does not bring a deleted capture back from a read that was already running', async () => {
+        const { list, stop, shown } = await open(3, 3);
+        const running = deferred<unknown>();
+        fetchVisitCaptures.mockReturnValueOnce(running.promise).mockRejectedValueOnce(new Error('offline'));
+        detectionsStore.updateDetection({ ...bird('p1-0'), score: 0.99 }, { fromSse: true });
+        detectionsStore.removeDetection('p1-1');
+        expect(shown()).toEqual(['p1-0', 'p1-2']);
+        // Asked for before the delete, so it still holds the record; and the read after it fails.
+        running.resolve({ captures: ids(3, 'p1').map((id) => ({ ...bird(id), score: 0.99 })), total: 3 });
+        await vi.waitFor(() => expect(fetchVisitCaptures).toHaveBeenCalledTimes(3));
+        expect(shown()).toEqual(['p1-0', 'p1-2']);
+        expect([list.captures[0].score, list.total]).toEqual([0.99, 2]);
+        stop();
+    });
+
+    it('does not bring one back from the page the reader asked for either', async () => {
+        const { list, stop, shown } = await open();
+        const next = deferred<unknown>();
+        fetchVisitCaptures.mockReturnValueOnce(next.promise).mockRejectedValueOnce(new Error('offline'));
+        const reading = list.load();
+        detectionsStore.removeDetection('p1-1');
+        next.resolve({ captures: ids(5, 'p2').map(bird), total: 25 });
+        await reading;
+        expect(shown()).toEqual([...ids(20, 'p1').filter((id) => id !== 'p1-1'), ...ids(5, 'p2')]);
+        expect(list.total).toBe(24);
+        stop();
+    });
+
+    it('does not show one that was deleted before the page holding it arrived', async () => {
+        const first = deferred<unknown>();
+        fetchVisitCaptures.mockReturnValueOnce(first.promise);
+        const { list } = birdAdapter.create();
+        const stop = (list as InstanceType<typeof VisitCaptureList>).follow();
+        const reading = list.load(true);
+        detectionsStore.removeDetection('p1-1');
+        first.resolve({ captures: ids(3, 'p1').map(bird), total: 3 });
+        await reading;
+        expect([list.captures.map((capture) => capture.frigate_event), list.total]).toEqual([['p1-0', 'p1-2'], 2]);
+        // Neither shown nor being read: nothing is asked for.
+        detectionsStore.removeDetection('p1-1');
+        expect(fetchVisitCaptures).toHaveBeenCalledTimes(1);
+        stop();
+    });
+
+    it('keeps an owner’s captures when a background read fails, and withdraws a visitor’s', async () => {
+        const owner = await open(3, 3);
+        fetchVisitCaptures.mockRejectedValueOnce(new Error('offline'));
+        await owner.list.refresh();
+        expect([owner.list.failed, owner.list.captures.length]).toEqual([false, 3]);
+        owner.stop();
+
+        authStore.isAuthenticated = false;
+        const visitor = await open(3, 3);
+        fetchVisitCaptures.mockRejectedValueOnce(new Error('offline'));
+        await visitor.list.refresh();
+        // One of them may no longer be shared, so none is shown until the visitor tries again.
+        expect([visitor.list.failed, visitor.list.loaded, visitor.list.captures.length]).toEqual([true, false, 0]);
+        fetchVisitCaptures.mockResolvedValueOnce({ captures: ids(2, 'p1').map(bird), total: 2 });
+        await visitor.list.load();
+        expect([visitor.list.failed, visitor.shown()]).toEqual([false, ids(2, 'p1')]);
+        visitor.stop();
+    });
+
     it('lets the reader’s own page come first and refreshes after it', async () => {
         const { list, stop } = await open();
         const refresh = deferred<unknown>();

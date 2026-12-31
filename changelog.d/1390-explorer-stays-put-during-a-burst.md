@@ -8,6 +8,9 @@
 - Turning the page in Explorer during a burst is much faster on a long history. The page used to keep
   a slow read running nearly all the time, and the next page waited behind it. Reads you no longer
   need are now stopped in the browser and on the server, so your own page change goes first.
-- Visitors to a shared feeder keep their page in view while it is checked for new captures. When you
-  hide or delete a capture or change what is shared, it still leaves their page at once.
+- If your connection to YA-WAMF drops for a while, Explorer offers **Refresh list** when it is back,
+  because a change may have been missed.
+- Visitors to a shared feeder keep their page in view while it is checked for new captures, however
+  many arrive. When you hide or delete a capture or change what is shared, it still leaves their page
+  at once, and a visitor whose connection dropped has their page checked again once it is back.
 - YA-WAMF no longer risks hanging while it shuts down when a page was still being read.

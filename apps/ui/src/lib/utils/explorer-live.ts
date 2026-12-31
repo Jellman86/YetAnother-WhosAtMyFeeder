@@ -4,6 +4,7 @@ import type { RecordChange } from '../stores/detections.svelte';
 import { isUnknownBirdLabel } from '../naming';
 import { withLiveFields } from './detection-sync';
 import type { ExplorerDatePreset, ExplorerWindow } from './explorer-query';
+import { capturePlace, comparePlaces, visitPlace, type ListSort } from './rows-in-place';
 import { namesAnotherSpecies } from './species-identity';
 
 /**
@@ -94,6 +95,8 @@ export interface ShownList {
     /** The visits those captures stand for; empty when the list shows every capture on its own. */
     visits: readonly DetectionVisit[];
     readAt: number;
+    /** How the list is ordered, whether this is its first page, and whether its rows fill the page. */
+    page: { sort: ListSort; first: boolean; full: boolean };
 }
 
 /** What has happened since the list was read. Each entry is numbered, so a read clears only what came before it. */
@@ -127,6 +130,20 @@ function touchesShownVisit(visits: readonly DetectionVisit[], at: string | null 
         && (!camera || visit.representative.camera_name === camera));
 }
 
+/** Whether a capture belongs among the rows on screen, rather than on a page before or after them. */
+function belongsOnPage(capture: Partial<Detection>, { captures, visits, page }: ShownList): boolean {
+    const place = capturePlace({ detection_time: capture.detection_time ?? '', score: capture.score ?? 0 }, page.sort);
+    const rows = visits.length ? visits.map((visit) => visitPlace(visit, page.sort)) : captures.map((row) => capturePlace(row, page.sort));
+    const [first, last] = [rows.at(0), rows.at(-1)];
+    return (page.first || !first || comparePlaces(place, first) >= 0) && (!page.full || !last || comparePlaces(place, last) <= 0);
+}
+
+/** Whether a visit on screen was read with this capture in it. */
+function heldByShownVisit(capture: Partial<Detection>, visits: readonly DetectionVisit[]): boolean {
+    return visits.some((visit) =>
+        touchesShownVisit([visit], capture.detection_time, capture.camera_name) && !namesAnotherSpecies(visit.representative, capture));
+}
+
 /** The news after one record changed; the very same object when the change does not concern this list. */
 export function noteRecordChange(live: LiveChanges, change: RecordChange, view: LiveView, shown: ShownList): LiveChanges {
     const sequence = live.sequence + 1;
@@ -149,13 +166,20 @@ export function noteRecordChange(live: LiveChanges, change: RecordChange, view: 
         return leaves || regroups ? { ...live, sequence, changed: sequence } : live;
     }
     // Hiding a record brings it into the hidden list, the one case `left` reaches here.
-    if (change.kind !== 'updated' || live.arrivals.has(change.id)) {
-        return fit === 'no' && !live.arrivals.has(change.id) ? live : withArrival(live, change.id, fit, sequence);
+    const waiting = live.arrivals.get(change.id);
+    if (change.kind !== 'updated' || waiting) {
+        // One that was only possibly missing stays that way: another change to it does not make it new.
+        const known = change.kind === 'updated' && waiting?.certain === false && fit === 'yes' ? 'maybe' : fit;
+        return fit === 'no' && !waiting ? live : withArrival(live, change.id, known, sequence);
     }
     // A capture that is neither on screen nor waiting: news only if this change brought it into the list.
     const before = change.previous ? liveFit(change.previous, view) : null;
-    const isNew = before === null ? Date.parse(change.capture.detection_time ?? '') > shown.readAt : before === 'no';
-    if (fit !== 'no' && isNew) return withArrival(live, change.id, fit, sequence);
+    if (fit !== 'no') {
+        if (before === null ? Date.parse(change.capture.detection_time ?? '') > shown.readAt : before === 'no') return withArrival(live, change.id, fit, sequence);
+        // It was there before the list was read, and this browser never knew it. Had it matched then, it
+        // would be on the page it belongs to; missing from this one, it has only now been named into it.
+        if (before === null && belongsOnPage(change.capture, shown) && !heldByShownVisit(change.capture, shown.visits)) return withArrival(live, change.id, 'maybe', sequence);
+    }
     const leftVisit = inShownVisit && change.previous !== null && (fit === 'no' ? before !== 'no' : namesAnotherSpecies(change.previous, change.capture));
     return leftVisit ? { ...live, sequence, changed: sequence } : live;
 }
@@ -201,18 +225,4 @@ export type LiveNotice = 'none' | 'new' | 'changed';
 export function liveNotice(live: LiveChanges): LiveNotice {
     if ([...live.arrivals.values()].some((arrival) => arrival.certain)) return 'new';
     return live.arrivals.size > 0 || live.changed !== null ? 'changed' : 'none';
-}
-
-/**
- * Rows read again under the reader: each stays where it is with its fresh content, one the answer
- * no longer holds goes, and new ones are `added`, for the reader to bring in. On a full page only
- * those listed before the last row still shown are new: what follows it are older rows, read to
- * find the ones that new rows had pushed down.
- */
-export function keepPlaces<T>(shown: readonly T[], fresh: readonly T[], id: (item: T) => string, fullPage: boolean): { kept: T[]; added: T[] } {
-    const answers = new Map(fresh.map((item) => [id(item), item]));
-    const kept = shown.flatMap((item) => answers.get(id(item)) ?? []);
-    const places = new Set(shown.map(id));
-    const lastShown = fresh.findLastIndex((item) => places.has(id(item)));
-    return { kept, added: (fullPage ? fresh.slice(0, lastShown + 1) : fresh).filter((item) => !places.has(id(item))) };
 }

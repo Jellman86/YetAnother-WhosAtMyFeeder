@@ -118,6 +118,11 @@ export class DetectionsStore {
      * before an access change cannot match a later count.
      */
     publicNarrowingEpoch = $state(0);
+    /**
+     * Advanced when an owner's live stream comes back after a gap. Records may have been added, changed
+     * or removed meanwhile, and nothing will say which, so lists on screen offer to be read again.
+     */
+    missedChanges = $state(0);
     /** The live stream, which alone tells a visitor of a narrowing, dropped since their history was last read. */
     private mayHaveMissedNarrowing = false;
     patchMap = $state<Map<string, Partial<Detection>>>(new Map());
@@ -258,6 +263,11 @@ export class DetectionsStore {
     /** Records left a visitor's history; synchronous, so it lands before any answer still in flight. */
     markPublicHistoryNarrowed(): void {
         this.publicNarrowingEpoch += 1;
+    }
+
+    /** The owner's live stream was away: what it would have told is lost. */
+    markChangesMissed(): void {
+        this.missedChanges += 1;
     }
 
     private clearHistory(): void {

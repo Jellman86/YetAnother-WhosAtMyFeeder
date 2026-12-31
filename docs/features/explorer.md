@@ -207,8 +207,9 @@ by itself, and an open record, your selection and your place are kept.
 - **Show new captures** appears above the list when captures that may match your filters have
   arrived. Choose it to read the first page again with them on it. It gives no number, because they
   have not been counted yet. Captures your filters leave out are ignored.
-- **Refresh list** appears when a change to a capture on the page may have altered which captures
-  belong there, or their order. It reads the same page again.
+- **Refresh list** appears when a change may have altered which captures belong on the page, or their
+  order: a capture on it changed, an earlier one was named and now belongs there, or your connection
+  to YA-WAMF dropped for a while. It reads the same page again.
 - A capture renamed, confirmed or checked elsewhere changes on the page where it is.
 - A capture hidden or deleted elsewhere is replaced by a note in the same place and leaves your
   selection.

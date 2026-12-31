@@ -35,9 +35,8 @@ describe('the Explorer reads the last 24 hours as one window (#1098)', () => {
     });
 
     it('sends that window to the visits, the captures and their count', () => {
-        // fetchVisits, fetchEvents and fetchEventsCount each spread the same request window, and the
-        // page's own read of what is on screen spreads the window it opens for itself.
-        expect(eventsSource.match(/\.\.\.range\.request,/g)).toHaveLength(4);
+        // fetchVisits, fetchEvents and fetchEventsCount each spread the same request window.
+        expect(eventsSource.match(/\.\.\.range\.request,/g)).toHaveLength(3);
         expect(eventsSource).not.toMatch(/startDate: range\.start/);
     });
 

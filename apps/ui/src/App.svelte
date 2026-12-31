@@ -305,7 +305,8 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
 
   let appInitialized = $state(false);
   let activeAccessIdentity: string | null = null;
-  let liveStreamConnectedBefore = false;
+  /** The live stream dropped or failed to open, so nobody was told what changed until it connected. */
+  let liveStreamMissedChanges = false;
   let canAccess = $derived(!authStore.authRequired || authStore.publicAccessEnabled || authStore.isAuthenticated);
   // The first-run wizard replaces the whole app until it is finished.
   let showsFirstRunWizard = $derived(
@@ -409,10 +410,18 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
       },
       onConnected: () => {
           reconnectAttempts = 0;
-          // The first connect follows the pages' own first reads; only a reconnect can have
-          // missed a Garden change, so only a reconnect reads Garden again.
-          if (authStore.hasOwnerAccess && liveStreamConnectedBefore) gardenHistory.invalidate();
-          liveStreamConnectedBefore = true;
+          // A first connect follows the pages' own first reads; only a gap in the stream can have
+          // missed a change. Garden is read again, the owner's lists offer it, and what a visitor may
+          // see is checked at the usual scheduled refresh.
+          if (liveStreamMissedChanges) {
+              liveStreamMissedChanges = false;
+              if (authStore.hasOwnerAccess) {
+                  gardenHistory.invalidate();
+                  detectionsStore.markChangesMissed();
+              } else {
+                  publicHistoryRefresh.notify();
+              }
+          }
           // The stream pushes the status snapshot right after this, and every change after it.
           systemStatusStore.setStreamLive(authStore.showSettings);
       },
@@ -686,7 +695,7 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
       if (canAccess) {
           if (!appInitialized || activeAccessIdentity !== accessIdentity) {
               closeLiveConnection();
-              liveStreamConnectedBefore = false;
+              liveStreamMissedChanges = false;
               untrack(() => detectionsStore.resetForAccessChange());
               untrack(() => serviceConnectionsStore.clear());
               untrack(() => systemStatusStore.clear());
@@ -739,6 +748,7 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
   }
 
   function scheduleReconnect() {
+      liveStreamMissedChanges = true;
       // Prevent multiple reconnection attempts
       if (isReconnecting || reconnectTimeout) {
           return;

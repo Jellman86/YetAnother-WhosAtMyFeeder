@@ -3,7 +3,7 @@ import type { Detection } from '../api';
 import type { DetectionVisit } from '../api/visits';
 import type { RecordChange } from '../stores/detections.svelte';
 import {
-    afterRead, forgetArrivals, keepPlaces, liveFit, liveNotice, liveView, NO_LIVE_CHANGES, noteNewEntries, noteRecordChange, noteUnknownChange,
+    afterRead, forgetArrivals, liveFit, liveNotice, liveView, NO_LIVE_CHANGES, noteNewEntries, noteRecordChange, noteUnknownChange,
     type LiveChanges, type LiveView, type ShownList
 } from './explorer-live';
 
@@ -30,7 +30,7 @@ function visit(representative: Detection, over: Partial<DetectionVisit> = {}): D
     return { visit_id: representative.frigate_event, start_time: representative.detection_time, end_time: representative.detection_time, capture_count: 1, representative, latest: representative, peak_capture: null, ...over } as DetectionVisit;
 }
 function shownOf(captures: Detection[], visits = captures.map((row) => visit(row))): ShownList {
-    return { captures, visits, readAt: READ_AT };
+    return { captures, visits, readAt: READ_AT, page: { sort: 'newest', first: true, full: true } };
 }
 function change(kind: RecordChange['kind'], id: string, over: Partial<RecordChange> = {}): RecordChange {
     return { kind, id, capture: null, previous: null, at: null, hidden: false, own: false, ...over };
@@ -143,6 +143,56 @@ describe('what the page tells its reader', () => {
     });
 });
 
+describe('a capture that was there before the list was read, and is named into it afterwards', () => {
+    const HOUR = 3_600_000;
+    const at = (hoursBefore: number) => new Date(READ_AT - hoursBefore * HOUR).toISOString();
+    // A full page of finches, one an hour, from one hour before the read to three.
+    const rows = [1, 2, 3].map((hours) => capture(`f${hours}`, { detection_time: at(hours) }));
+    const page = (over: Partial<ShownList['page']> = {}, grouped = true): ShownList => ({ ...shownOf(rows, grouped ? undefined : []), page: { sort: 'newest', first: true, full: true, ...over } });
+    const named = (hours: number, over: Partial<Detection> = {}) => change('updated', 'late', { capture: capture('late', { detection_time: at(hours), ...over }) });
+    const says = (over: RecordChange, shown: ShownList) => liveNotice(noteRecordChange(NO_LIVE_CHANGES, over, finches, shown));
+
+    it('is offered as a refresh when it belongs among the rows on screen', () => {
+        expect(says(named(1.5), page())).toBe('changed');
+        expect(says(named(1.5), page({}, false))).toBe('changed');
+        expect(says(named(0.5), page())).toBe('changed');
+    });
+
+    it('stays quiet when it belongs on another page', () => {
+        expect(says(named(9), page())).toBe('none');
+        expect(says(named(0.5), page({ first: false }))).toBe('none');
+        // The last page has room for it.
+        expect(says(named(9), page({ full: false }))).toBe('changed');
+    });
+
+    it('stays quiet when a visit on screen already holds it', () => {
+        const visits = [visit(rows[0], { start_time: at(1.2), end_time: at(1) }), visit(rows[1]), visit(rows[2])];
+        expect(says(named(1.1), { ...page(), visits })).toBe('none');
+        // Another camera's visit, or another bird's, does not hold it.
+        expect(says(named(1.1, { camera_name: 'south' }), { ...page(), visits })).toBe('changed');
+        const others = [visit(capture('c', { ...chickadee, detection_time: at(1) }), { start_time: at(1.2), end_time: at(1) }), ...visits.slice(1)];
+        expect(liveNotice(noteRecordChange(NO_LIVE_CHANGES, named(1.1), view(), { ...page(), visits: others }))).toBe('changed');
+    });
+
+    it('is judged by the order of the list', () => {
+        const oldest = { ...shownOf([...rows].reverse()), page: { sort: 'oldest' as const, first: true, full: true } };
+        expect(says(named(9), oldest)).toBe('changed');
+        expect(says(named(0.5), oldest)).toBe('none');
+        const scored = [0.95, 0.9, 0.8].map((score, index) => capture(`s${index}`, { score, detection_time: at(5) }));
+        const confidence = { ...shownOf(scored, scored.map((row) => visit(row, { best_score: row.score }))), page: { sort: 'confidence' as const, first: true, full: true } };
+        expect(says(named(9, { score: 0.85 }), confidence)).toBe('changed');
+        expect(says(named(9, { score: 0.5 }), confidence)).toBe('none');
+    });
+
+    it('is taken back when the check changes its mind, and is never called new', () => {
+        let live = noteRecordChange(NO_LIVE_CHANGES, named(1.5), finches, page());
+        live = noteRecordChange(live, named(1.5, { score: 0.99 }), finches, page());
+        expect(liveNotice(live)).toBe('changed');
+        live = noteRecordChange(live, change('updated', 'late', { capture: capture('late', { ...chickadee, detection_time: at(1.5) }) }), finches, page());
+        expect(liveNotice(live)).toBe('none');
+    });
+});
+
 describe('what is still news once the reader has read the list again', () => {
     const shown = shownOf([]);
     const waiting = noteRecordChange(NO_LIVE_CHANGES, arrival(capture('before')), finches, shown);
@@ -172,22 +222,5 @@ describe('what is still news once the reader has read the list again', () => {
 
     it('forgets what matched the filters before they were changed', () => {
         expect(liveNotice(forgetArrivals(waiting))).toBe('none');
-    });
-});
-
-describe('refreshing rows where they are', () => {
-    const row = (id: string, text = id) => ({ id, text });
-    const place = (shown: { id: string; text: string }[], fresh: { id: string; text: string }[], fullPage = true) => keepPlaces(shown, fresh, (item) => item.id, fullPage);
-
-    it('updates each row in its place, drops one that is gone and holds back new ones', () => {
-        const { kept, added } = place([row('a'), row('b'), row('c')], [row('new'), row('c', 'c2'), row('a', 'a2')]);
-        expect(kept).toEqual([row('a', 'a2'), row('c', 'c2')]);
-        expect(added).toEqual([row('new')]);
-    });
-
-    it('does not call an older row, read only as slack, new', () => {
-        expect(place([row('a'), row('b')], [row('a'), row('b'), row('older')]).added).toEqual([]);
-        // A page with room to spare already held everything, so anything else is new wherever it lands.
-        expect(place([row('a'), row('b')], [row('a'), row('b'), row('late')], false).added).toEqual([row('late')]);
     });
 });
