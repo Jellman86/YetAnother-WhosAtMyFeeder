@@ -84,3 +84,63 @@ def test_a_long_scan_yields_briefly(cache_dirs, monkeypatch):
     assert slept
     assert all(pause == storage_module.META_CACHE_YIELD_SECONDS for pause in slept)
     assert META_CACHE_YIELD_EVERY == 5000
+
+
+def test_single_pass_scan_caches_manual_selection_and_fails_closed_on_corrupt_sidecar(cache_dirs):
+    snapshots, _, _ = cache_dirs
+    (snapshots / "chosen.jpg").write_bytes(b"photo-bytes")
+    chosen_meta = snapshots / "chosen.jpg.meta.json"
+    chosen_meta.write_text('{"event_id": "chosen", "manual_selection": true}', encoding="utf-8")
+
+    (snapshots / "ordinary.jpg").write_bytes(b"photo-bytes")
+    (snapshots / "ordinary.jpg.meta.json").write_text(
+        '{"event_id": "ordinary", "manual_selection": false}', encoding="utf-8"
+    )
+
+    (snapshots / "corrupt.jpg").write_bytes(b"photo-bytes")
+    corrupt_meta = snapshots / "corrupt.jpg.meta.json"
+    corrupt_meta.write_text("{not-json", encoding="utf-8")
+
+    (snapshots / "empty.jpg").write_bytes(b"")
+    (snapshots / "empty.jpg.meta.json").write_text('{"event_id": "empty", "manual_selection": true}', encoding="utf-8")
+
+    MediaStorageService._manual_selection_cache.clear()
+    first = MediaStorageService._scan_inventory()
+    assert first.manual_selected == {"chosen", "corrupt"}
+    assert first.photo_sizes["chosen"] == len(b"photo-bytes") + chosen_meta.stat().st_size
+    assert "empty" not in first.manual_selected
+
+    # Clearing manual_selection via atomic replacement invalidates the cached flag even if size matches.
+    tmp = snapshots / "chosen.jpg.meta.json.tmp"
+    tmp.write_text('{"event_id": "chosen", "manual_selection": false}', encoding="utf-8")
+    tmp.replace(chosen_meta)
+    second = MediaStorageService._scan_inventory()
+    assert second.manual_selected == {"corrupt"}
+
+    # Repairing the corrupt sidecar clears fail-closed protection on the next scan.
+    corrupt_meta.write_text('{"event_id": "corrupt", "manual_selection": false}', encoding="utf-8")
+    third = MediaStorageService._scan_inventory()
+    assert third.manual_selected == set()
+
+    # Removing sidecars prunes the manual-selection cache completely.
+    for meta in snapshots.glob("*.meta.json"):
+        meta.unlink()
+    MediaStorageService._scan_inventory()
+    assert MediaStorageService._manual_selection_cache == {}
+
+
+def test_env_sweep_interval_helper_parses_clamps_and_falls_back(monkeypatch):
+    monkeypatch.delenv("MEDIA_STORAGE_LIMIT_SWEEP_INTERVAL_SECONDS", raising=False)
+    assert storage_module._configured_limit_sweep_interval_seconds() == 300.0
+
+    monkeypatch.setenv("MEDIA_STORAGE_LIMIT_SWEEP_INTERVAL_SECONDS", "1800")
+    assert storage_module._configured_limit_sweep_interval_seconds() == 1800.0
+
+    monkeypatch.setenv("MEDIA_STORAGE_LIMIT_SWEEP_INTERVAL_SECONDS", "5")
+    assert storage_module._configured_limit_sweep_interval_seconds() == 30.0
+
+    monkeypatch.setenv("MEDIA_STORAGE_LIMIT_SWEEP_INTERVAL_SECONDS", "999999")
+    assert storage_module._configured_limit_sweep_interval_seconds() == 86400.0
+
+    monkeypatch.setenv("MEDIA_STORAGE_LIMIT_SWEEP_INTERVAL_SECONDS", "not-a-number")
+    assert storage_module._configured_limit_sweep_interval_seconds() == 300.0

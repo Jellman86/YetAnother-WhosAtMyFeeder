@@ -1,7 +1,125 @@
-"""Choose cache evictions without deleting observations, archived favourites, or kept owner photos."""
+"""Choose cache evictions and pace sweeps without deleting observations, favourites, or kept owner photos."""
 
-from dataclasses import dataclass
 from collections import Counter
+from dataclasses import dataclass
+
+DEFAULT_LIMIT_SWEEP_INTERVAL_SECONDS = 300.0
+DEFAULT_ORPHAN_RECOVERY_INTERVAL_SECONDS = 3600.0
+DEFAULT_MAX_ADAPTIVE_SWEEP_INTERVAL_SECONDS = 3600.0
+DEFAULT_SLOW_SWEEP_THRESHOLD_SECONDS = 5.0
+# Keep background limit sweeps below ~0.83% wall-time duty cycle once a sweep
+# crosses the slow threshold (5 s -> 10 min, 15 s -> 30 min, 30 s+ -> 60 min).
+DEFAULT_SWEEP_BACKOFF_MULTIPLIER = 120.0
+# Cap duty cycle at <= 10% even when byte-budget pressure wakes a slow host early.
+EARLY_WAKE_DURATION_MULTIPLIER = 10.0
+# When protected media already exceeds max_size_mb, require meaningful extra
+# growth before waking early out of adaptive backoff.
+OVER_BUDGET_EARLY_WAKE_FRACTION = 0.10
+OVER_BUDGET_EARLY_WAKE_MIN_BYTES = 1024 * 1024
+
+
+@dataclass(frozen=True)
+class LimitSweepSnapshot:
+    started_monotonic: float
+    finished_monotonic: float
+    duration_seconds: float
+    max_size_mb: int
+    per_species_maximum: int
+    total_bytes_after: int
+    write_generation_at_start: int
+    bytes_written_at_start: int
+    dir_mtimes_after: tuple[int | None, ...]
+    had_active_writes_at_sweep: bool = False
+
+
+@dataclass(frozen=True)
+class LimitSweepDecision:
+    should_run: bool
+    reason: str
+    effective_interval_seconds: float
+
+
+def compute_adaptive_limit_sweep_interval(
+    *,
+    last_duration_seconds: float,
+    base_interval_seconds: float = DEFAULT_LIMIT_SWEEP_INTERVAL_SECONDS,
+    max_interval_seconds: float = DEFAULT_MAX_ADAPTIVE_SWEEP_INTERVAL_SECONDS,
+    slow_threshold_seconds: float = DEFAULT_SLOW_SWEEP_THRESHOLD_SECONDS,
+    backoff_multiplier: float = DEFAULT_SWEEP_BACKOFF_MULTIPLIER,
+) -> float:
+    """Return the pacing interval after a limit sweep of ``last_duration_seconds``."""
+    effective_max = max(base_interval_seconds, max_interval_seconds)
+    if last_duration_seconds >= slow_threshold_seconds:
+        return min(effective_max, max(base_interval_seconds, last_duration_seconds * backoff_multiplier))
+    return base_interval_seconds
+
+
+def decide_limit_sweep(
+    *,
+    now: float,
+    last: LimitSweepSnapshot | None,
+    max_size_mb: int,
+    per_species_maximum: int,
+    current_write_generation: int,
+    current_bytes_written: int,
+    current_dir_mtimes: tuple[int | None, ...],
+    base_interval_seconds: float = DEFAULT_LIMIT_SWEEP_INTERVAL_SECONDS,
+    max_interval_seconds: float = DEFAULT_MAX_ADAPTIVE_SWEEP_INTERVAL_SECONDS,
+    idle_interval_seconds: float = DEFAULT_ORPHAN_RECOVERY_INTERVAL_SECONDS,
+    slow_threshold_seconds: float = DEFAULT_SLOW_SWEEP_THRESHOLD_SECONDS,
+    backoff_multiplier: float = DEFAULT_SWEEP_BACKOFF_MULTIPLIER,
+) -> LimitSweepDecision:
+    """Decide whether a scheduled tick should run a full media limit sweep."""
+    if last is None:
+        return LimitSweepDecision(True, "initial_sweep", base_interval_seconds)
+
+    byte_limit_tightened = max_size_mb > 0 and (last.max_size_mb == 0 or max_size_mb < last.max_size_mb)
+    species_limit_tightened = per_species_maximum > 0 and (
+        last.per_species_maximum == 0 or per_species_maximum < last.per_species_maximum
+    )
+    if byte_limit_tightened or species_limit_tightened:
+        return LimitSweepDecision(True, "limits_tightened", base_interval_seconds)
+
+    adaptive_interval = compute_adaptive_limit_sweep_interval(
+        last_duration_seconds=last.duration_seconds,
+        base_interval_seconds=base_interval_seconds,
+        max_interval_seconds=max_interval_seconds,
+        slow_threshold_seconds=slow_threshold_seconds,
+        backoff_multiplier=backoff_multiplier,
+    )
+    elapsed = max(0.0, now - last.started_monotonic)
+
+    cache_modified = (current_write_generation != last.write_generation_at_start) or (
+        current_dir_mtimes != last.dir_mtimes_after
+    )
+    if not cache_modified and not last.had_active_writes_at_sweep:
+        idle_interval = max(adaptive_interval, idle_interval_seconds)
+        if elapsed >= idle_interval:
+            return LimitSweepDecision(True, "idle_interval_elapsed", idle_interval)
+        return LimitSweepDecision(False, "idle_no_writes", idle_interval)
+
+    if elapsed >= adaptive_interval:
+        return LimitSweepDecision(True, "interval_elapsed", adaptive_interval)
+
+    if max_size_mb > 0:
+        max_bytes = max_size_mb * 1024 * 1024
+        bytes_written_delta = max(0, current_bytes_written - last.bytes_written_at_start)
+        headroom = max_bytes - last.total_bytes_after
+        if headroom > 0:
+            early_wake_bytes = headroom
+        else:
+            early_wake_bytes = max(
+                int(max_bytes * OVER_BUDGET_EARLY_WAKE_FRACTION),
+                OVER_BUDGET_EARLY_WAKE_MIN_BYTES,
+            )
+        early_wake_cooldown = min(
+            adaptive_interval,
+            max(DEFAULT_LIMIT_SWEEP_INTERVAL_SECONDS, last.duration_seconds * EARLY_WAKE_DURATION_MULTIPLIER),
+        )
+        if bytes_written_delta >= early_wake_bytes and elapsed >= early_wake_cooldown:
+            return LimitSweepDecision(True, "byte_budget_pressure", early_wake_cooldown)
+
+    return LimitSweepDecision(False, "adaptive_backoff", adaptive_interval)
 
 
 @dataclass(frozen=True)

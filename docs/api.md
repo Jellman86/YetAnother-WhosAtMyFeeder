@@ -2158,7 +2158,7 @@ return 422. It does not reclassify saved detections or wait indefinitely for an 
 - `GET /api/about/community` (guest-rate-limited). The telemetry service's active install count,
   cached for an hour; `enabled` is false when update checks are off.
 - `POST /api/cache/cleanup` (owner): applies age retention, removes cached media that no longer
-  belongs to a capture (with the same locks as the five-minute sweep) and enforces optional
+  belongs to a capture (with the same locks as the background storage sweep) and enforces optional
   `media_cache_per_species_maximum` and `media_cache_max_size_mb` limits. Garden's kept media
   follows the same age retention and storage limit. Limits preserve detection history and
   favourites' media. Owner-confirmed captures and captures whose photograph the owner chose keep
@@ -2168,8 +2168,12 @@ return 422. It does not reclassify saved detections or wait indefinitely for an 
   include the media removed for no longer belonging to a capture.
   `media_cache_bird_scan_mode` accepts `standard` or `intensive`.
 
-Published ordinary cache files left after a capture deletion are retried every five
-minutes independently of optional limits. Photographs and generated visit media no
+Published ordinary cache files left after a capture deletion are retried on startup
+and hourly when optional limits are off, or during scheduled limit sweeps when limits
+are enabled. Limit sweeps run every five minutes on fast hosts with new writes, skip
+idle ticks up to an hour when nothing has been written, and back off proportionally up
+to an hour after slow sweeps (5 s or longer) while waking on the next five-minute tick
+if limits tighten or new writes reach the remaining byte budget. Photographs and generated visit media no
 longer have an enable/disable cache switch. Active media
 writers and current parent records protect their files; failed local cleanup is retried
 on the next pass. Favourite archives and hidden temporary files are outside this sweep.

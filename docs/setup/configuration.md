@@ -652,14 +652,21 @@ history, are in [Maintenance](#maintenance). Telemetry, what leaves this install
     photograph while their alternate photos and clips are removed; once only that photograph is
     left they no longer count towards the number.
 
-  Limits run at startup and every five minutes, and when **Clear cached files** is used. The budget
-  and species maximum take priority over the minimum kept through age cleanup.
-  Orphaned published files are retried on the same schedule even with both limits at
-  `0`; active writes, referenced files and favourite archives are protected.
+  Limits run at startup, when **Clear cached files** is used, and on a background schedule. When
+  sweeps are fast and new media is written, limit checks run every five minutes (or the interval
+  set by `MEDIA_STORAGE_LIMIT_SWEEP_INTERVAL_SECONDS`). When no new cache files have been written,
+  redundant five-minute walks are skipped and checks fall back to hourly. If a sweep takes 5
+  seconds or longer on a large or slow cache, the next scheduled limit sweep backs off
+  proportionally up to one hour, while still waking on the next five-minute tick when limits are
+  tightened or new writes reach the remaining byte budget. The budget and species maximum take
+  priority over the minimum kept through age cleanup. Orphaned published files are retried on
+  startup and hourly when both limits are `0`; active writes, referenced files and favourite
+  archives are protected.
 
   Environment equivalents are `MEDIA_CACHE__AUTOMATIC_MULTI_BIRD_SCAN=true|false`,
   `MEDIA_CACHE__BIRD_SCAN_MODE=standard|intensive`,
-  `MEDIA_CACHE__PER_SPECIES_MAXIMUM=0..10000`, and `MEDIA_CACHE__MAX_SIZE_MB=0..1048576`.
+  `MEDIA_CACHE__PER_SPECIES_MAXIMUM=0..10000`, `MEDIA_CACHE__MAX_SIZE_MB=0..1048576`, and
+  `MEDIA_STORAGE_LIMIT_SWEEP_INTERVAL_SECONDS` (default `300`, range `30` to `86400`).
   Models, backups, and archived favourites do not count towards the ordinary cache budget.
 
   **Spare copies after an interrupted cleanup.** Age cleanup moves a capture's files aside before it
@@ -669,7 +676,7 @@ history, are in [Maintenance](#maintenance). Telemetry, what leaves this install
   the set-aside file stays in the same folder (`media_cache/snapshots`, `clips` or `previews`) as a
   hidden spare copy named `.<file name>.<random>.kept.tmp`. Spare copies count towards
   **Space used** and Health lists them while any exist. Deleting the capture removes its spare
-  copy with its other files, at the next storage check (every five minutes) or **Clear cached
+  copy with its other files, at the next storage check or **Clear cached
   files**, and **Delete all history** removes them all. The spare copy of a capture that still
   exists is never removed automatically: **Clear cached files** and the storage limit leave it alone. To put one back, stop YA-WAMF, delete or move the file now at the name, and
   rename the spare copy to the name shown between the leading dot and the random part (for example

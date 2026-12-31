@@ -147,6 +147,7 @@ settings and do not follow the `SECTION__FIELD` precedence rules above.
 | `MEDIA_CACHE__PER_SPECIES_MINIMUM` | `0` | Protect the newest N detections of each species and their photographs from age cleanup (`0` disables the floor; `0`–`10000`). Clips are not protected by this floor. |
 | `MEDIA_CACHE__PER_SPECIES_MAXIMUM` | `0` | Maximum cached captures per species, excluding favourites (`0` is unlimited; `0`–`10000`). Removes media, preserving history. |
 | `MEDIA_CACHE__MAX_SIZE_MB` | `0` | Ordinary media budget in MiB (`0` is unlimited; `0`–`1048576`). Removes oldest non-favourite media; archived favourites and models are excluded. |
+| `MEDIA_STORAGE_LIMIT_SWEEP_INTERVAL_SECONDS` | `300` | Base interval in seconds between scheduled media limit sweeps (`30` to `86400`). Slow sweeps (5 s or longer) back off automatically up to one hour unless limits are tightened or new writes reach the remaining byte budget. |
 | `MEDIA_CACHE__AUTOMATIC_MULTI_BIRD_SCAN` | `false` | Scan retained whole frames for additional birds automatically. Off by default, including upgrades; manual **Find more birds** remains available. |
 | `MEDIA_CACHE__BIRD_SCAN_MODE` | `intensive` | `standard` or `intensive` additional-bird search. Controls scan effort, not an upper limit on the bird count. |
 | `MAINTENANCE__RETENTION_DAYS` | `0` | Days to keep detection history (`0` = keep forever). |
@@ -167,7 +168,7 @@ Age cleanup permanently deletes history outside the configured retention window,
 except protected favourites and the per-species floor. Audio history follows
 detection retention. The media budget and maximum can evict non-favourite media
 even when the age floor would protect it. A disabled cleanup schedule does not
-turn off the separate five-minute orphan/size-limit pass. See
+turn off the separate background orphan and size-limit sweep. See
 [Data settings](configuration.md#data) before setting limits.
 
 ## Integrations
