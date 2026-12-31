@@ -344,8 +344,11 @@ limit of 30 requests a minute, and up to about 4 minutes when idle at 1 a minute
 running or a retry can make it longer. A record or Garden link still being read then is cancelled
 and dropped: it does not open and is not read again. The record search drops its answer and keeps
 the guest's text: the guest presses Enter or types to search again, so a narrowing spends none of
-their request limit on it. A new capture discards nothing when it arrives; as before, the Explorer reads its page again at
-the next scheduled refresh. Other guest pages, such as the Dashboard, catch up at that refresh. A
+their request limit on it. A new capture discards nothing when it arrives: at the next scheduled
+refresh the Explorer checks its page while the guest keeps reading, takes out anything no longer
+shared, and offers new captures with **Show new captures**. If the guest's live connection dropped
+since the last refresh, a removal may have been missed, so that refresh clears the page before it
+reads. Other guest pages, such as the Dashboard, catch up at that refresh. A
 failed refresh clears stale guest rows; very low request limits or several visitors sharing an
 address may require a later manual refresh.
 Signing out clears owner detail caches. Already downloaded data cannot be recalled from a browser.

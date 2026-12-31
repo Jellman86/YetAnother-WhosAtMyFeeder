@@ -47,6 +47,7 @@
     // Legacy and fixture visits carry their frames already; only server visits read captures.
     const initialServer = untrack(() => visit.server);
     const list = initialServer ? captureList(initialServer) : null;
+    list?.keepCurrent();
     const server = $derived(visit.server ?? initialServer);
     const captureCount = $derived(visit.captureCount ?? visit.frames.length);
     const expandable = $derived(list !== null && (server?.capture_count ?? 0) > 1);

@@ -3,8 +3,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from app.auth import AuthContext, get_auth_context_with_legacy
 from app.config import settings
-from app.database import get_db
+from app.database import get_db, interrupt_if_cancelled
 from app.models import DetectionVisitResponse, DetectionVisitsResponse, VisitCapturesResponse
+from app.repositories.detection_repository import Detection
 from app.repositories.visit_repository import VisitRepository
 from app.routers.events import (
     CALENDAR_DAY_HELP,
@@ -23,6 +24,7 @@ from app.services.list_read_cache import (
 )
 from app.utils.api_datetime import ExactInstant, utc_naive_now
 from app.utils.calendar_day import CalendarDay, today_so_far
+from app.utils.client_disconnect import run_while_connected
 from app.utils.language import get_user_language
 from app.utils.timezone import calendar_timezone
 from app.ratelimit import guest_rate_limit
@@ -71,7 +73,7 @@ async def get_visits(
         species_ids = await bird_taxon_members(taxon) if taxon else None
         # Read once, so the gap the response reports is the gap these visits were grouped with.
         gap_seconds = settings.visits.gap_seconds
-        async with get_db() as db:
+        async with get_db() as db, interrupt_if_cancelled(db):
             repo = VisitRepository(db)
             headers, total, capture_total = await repo.list_visits(
                 gap_seconds=gap_seconds,
@@ -139,7 +141,7 @@ async def get_visits(
         return DetectionVisitsResponse(visits=visits, total=total, capture_total=capture_total, gap_seconds=gap_seconds)
 
     if not list_read_cache_enabled():
-        return await _compute()
+        return await run_while_connected(request, _compute())
 
     user_tz = calendar_timezone(request)
     zone_key = getattr(user_tz, "key", None) or str(user_tz)
@@ -170,7 +172,7 @@ async def get_visits(
         sort,
         taxon,
     )
-    return await visits_list_cache.get_or_compute(cache_key, _compute)
+    return await run_while_connected(request, visits_list_cache.get_or_compute(cache_key, _compute))
 
 
 @router.get("/visits/{visit_id}/captures", response_model=VisitCapturesResponse)
@@ -188,15 +190,19 @@ async def get_visit_captures(
     auth: AuthContext = Depends(get_auth_context_with_legacy),
 ) -> VisitCapturesResponse:
     start, end = visible_request_window(request, auth, start_date, end_date, start_time, end_time)
-    async with get_db() as db:
-        captures, total = await VisitRepository(db).visit_captures(
-            visit_id,
-            start=start,
-            end=end,
-            hidden_only=only_hidden and auth.is_owner,
-            limit=limit,
-            offset=offset,
-        )
+
+    async def read_captures() -> tuple[list[Detection], int]:
+        async with get_db() as db, interrupt_if_cancelled(db):
+            return await VisitRepository(db).visit_captures(
+                visit_id,
+                start=start,
+                end=end,
+                hidden_only=only_hidden and auth.is_owner,
+                limit=limit,
+                offset=offset,
+            )
+
+    captures, total = await run_while_connected(request, read_captures())
     if total == 0:
         raise HTTPException(404, "Visit is unavailable in this history window")
     return VisitCapturesResponse(captures=await present_events(captures, request, auth), total=total)

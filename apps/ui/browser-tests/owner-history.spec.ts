@@ -134,7 +134,7 @@ test('Explorer sends the Owner confirmed filter for visits, captures and counts,
     expect(errors).toEqual([]);
 });
 
-test('incoming capture refresh waits for the current visit read and updates membership', async ({ page }) => {
+test('a capture arriving during the visit read is offered afterwards and updates membership when chosen', async ({ page }) => {
     let reads = 0;
     let release: () => void = () => undefined;
     const held = new Promise<void>(resolve => { release = resolve; });
@@ -156,12 +156,17 @@ test('incoming capture refresh waits for the current visit read and updates memb
     await page.goto('/browser-tests/owner-history.html?surface=explorer');
     await expect.poll(() => reads).toBe(1);
     await page.getByRole('button', { name: 'Notify new capture' }).click();
-    // Allow the scheduled refresh to run while the first response is still held.
+    // Long enough for a background read to start, had there been one, while the first response is held.
     await expect(page.locator('[data-visit-captures]')).toHaveCount(0);
     await page.waitForTimeout(900);
     expect(reads).toBe(1);
     release();
-    await expect(page.locator('[data-visit-captures="first"] [data-visit-captures-toggle]')).toContainText('14 captures');
+    const captures = page.locator('[data-visit-captures="first"] [data-visit-captures-toggle]');
+    await expect(captures).toContainText('13 captures');
+    // The response may or may not hold the capture, so reading again is offered, not claimed as news (#1390).
+    expect(reads).toBe(1);
+    await page.getByRole('button', { name: 'Refresh list' }).click();
+    await expect(captures).toContainText('14 captures');
     expect(reads).toBe(2);
 });
 

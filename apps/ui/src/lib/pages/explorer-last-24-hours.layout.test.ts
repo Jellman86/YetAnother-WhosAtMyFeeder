@@ -35,8 +35,9 @@ describe('the Explorer reads the last 24 hours as one window (#1098)', () => {
     });
 
     it('sends that window to the visits, the captures and their count', () => {
-        // fetchVisits, fetchEvents and fetchEventsCount each spread the same request window.
-        expect(eventsSource.match(/\.\.\.range\.request,/g)).toHaveLength(3);
+        // fetchVisits, fetchEvents and fetchEventsCount each spread the same request window, and the
+        // page's own read of what is on screen spreads the window it opens for itself.
+        expect(eventsSource.match(/\.\.\.range\.request,/g)).toHaveLength(4);
         expect(eventsSource).not.toMatch(/startDate: range\.start/);
     });
 
@@ -83,7 +84,7 @@ describe('an open Garden record pages in the window it was opened in (#1098)', (
     });
 
     it('moves the group id and its scope together when a Garden refresh rebinds the open record', () => {
-        const rebind = 'openedGardenGroup = { ...openedGardenGroup, id: refreshed.id, captureCount: refreshed.capture_count };\n                        openedGardenScope = gardenCaptureScope();';
+        const rebind = 'openedGardenGroup = { ...openedGardenGroup, id: refreshed.id, captureCount: refreshed.capture_count };\n            openedGardenScope = gardenCaptureScope();';
         expect(eventsSource).toContain(rebind);
         expect(eventsSource).toContain('openedGardenScope = current ? gardenCaptureScope() : null;');
         // Closing or dismissing the record lets go of its scope.

@@ -48,6 +48,9 @@ export class PagedCaptures<T> {
     #raw = $state.raw<HeldPage<T> | null>(null);
     #pendingKey = $state('');
     #failedKey = $state('');
+    #refreshing = false;
+    /** Something changed while a read was running, so what it brings is read once more. */
+    #stale = false;
 
     constructor(source: PagedCapturesSource<T>) {
         this.#source = source;
@@ -78,6 +81,7 @@ export class PagedCaptures<T> {
     async load(reset = false): Promise<void> {
         const key = this.key;
         if (this.#pendingKey === key) return;
+        if (this.#refreshing) this.#stale = true;
         this.#controller?.abort();
         const current = new AbortController();
         this.#controller = current;
@@ -92,11 +96,61 @@ export class PagedCaptures<T> {
             const aborted = current.signal.aborted || (failure instanceof Error && failure.name === 'AbortError');
             if (!aborted && key === this.key) this.#failedKey = key;
         } finally {
-            if (this.#controller === current) this.#pendingKey = '';
+            if (this.#controller === current) {
+                this.#pendingKey = '';
+                this.#refreshIfStale();
+            }
         }
     }
 
+    /**
+     * Reads what is held again and swaps it in when it lands, so a change to one capture never
+     * blanks an open list. The reader's own read comes first: this one waits for it, or gives way.
+     */
+    async refresh(): Promise<void> {
+        const held = this.#result;
+        const key = this.key;
+        if (held?.key !== key) return;
+        if (this.#pendingKey || this.#refreshing) {
+            this.#stale = true;
+            return;
+        }
+        this.#refreshing = true;
+        const current = new AbortController();
+        this.#controller = current;
+        try {
+            const captures: T[] = [];
+            let page: CapturePage<T>;
+            do {
+                page = await this.#source.readPage({ offset: captures.length, limit: PAGE_SIZE, signal: current.signal });
+                if (current.signal.aborted || key !== this.key) return;
+                captures.push(...page.items);
+            } while (page.items.length > 0 && captures.length < Math.min(held.captures.length, page.total));
+            this.#result = { key, captures, total: page.total };
+        } catch {
+            // What is shown stays: it was read, and the next change or opening reads it again.
+        } finally {
+            this.#refreshing = false;
+            if (!this.#pendingKey) this.#refreshIfStale();
+        }
+    }
+
+    #refreshIfStale(): void {
+        if (!this.#stale) return;
+        this.#stale = false;
+        void this.refresh();
+    }
+
+    /** Takes captures that no longer exist off the list at once. */
+    protected drop(gone: (capture: T) => boolean): void {
+        const held = this.#result;
+        if (held?.key !== this.key) return;
+        const captures = held.captures.filter((capture) => !gone(capture));
+        this.#result = { ...held, captures, total: held.total - (held.captures.length - captures.length) };
+    }
+
     dispose(): void {
+        this.#stale = false;
         this.#controller?.abort();
     }
 }

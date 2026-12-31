@@ -4,7 +4,8 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 // live stream says only that something left the shared history. The Explorer drops what it holds
 // at once and reads again only at the scheduled history refresh, which at the default 30 requests
 // a minute comes about 8 seconds later. The record search drops its answer and searches again only
-// when the guest asks. A new capture discards nothing.
+// when the guest asks. A new capture discards nothing: the scheduled refresh checks the page while it
+// stays in view (#1390), unless the stream dropped and may have missed a removal.
 
 const environment = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
 // Where the review screenshots go; unset in CI, which then runs no screenshot step.
@@ -242,6 +243,55 @@ test('new captures arriving while the list is read discard nothing, and the page
     await guest.held[0].fulfill({ json: visitsOf(dunnock, robin) });
     await expect(results(page)).toHaveAttribute('data-explorer-results', 'results', { timeout: 2_000 });
     await expect(results(page).getByText('Dunnock').first()).toBeVisible();
+});
+
+test('a scheduled refresh checks the guest page in place, takes out what is gone and offers what is new (#1390)', async ({ page }) => {
+    const guest = await openGuestExplorer(page);
+    await expect(results(page).getByText('European Robin').first()).toBeVisible();
+    await streamOpen(page);
+    await emit(page, 'connected');
+    await page.evaluate(() => {
+        const seen = { blank: 0, dimmed: 0 };
+        (window as unknown as { __seen: typeof seen }).__seen = seen;
+        new MutationObserver(() => {
+            const pane = document.querySelector('[data-explorer-results]');
+            if (pane?.getAttribute('data-explorer-results') !== 'results') seen.blank += 1;
+            if (pane?.getAttribute('data-explorer-stale') === 'true') seen.dimmed += 1;
+        }).observe(document.body, { subtree: true, childList: true, attributes: true });
+    });
+    const readsBefore = guest.visitReads;
+    guest.visits = visitsOf(visitOf('1793624290.10000-wren01', 'Troglodytes troglodytes', 'Eurasian Wren'), robin);
+    for (let i = 0; i < 10; i += 1) await emit(page, 'public_history_changed');
+
+    // The Dunnock is no longer in the answer, although nothing said so; the Wren waits to be asked for.
+    await expect(results(page).getByText('Dunnock')).toHaveCount(0, { timeout: 15_000 });
+    await expect(results(page).getByText('European Robin').first()).toBeVisible();
+    await expect(results(page).getByText('Eurasian Wren')).toHaveCount(0);
+    expect(await page.evaluate(() => (window as unknown as { __seen: unknown }).__seen)).toEqual({ blank: 0, dimmed: 0 });
+    expect(guest.visitReads).toBe(readsBefore + 1);
+    await page.locator('[data-explorer-live-updates="new"]').click();
+    await expect(results(page).getByText('Eurasian Wren').first()).toBeVisible();
+});
+
+test('after the live stream dropped, the next refresh withdraws the guest page before it reads (#1390)', async ({ page }) => {
+    const guest = await openGuestExplorer(page);
+    await expect(results(page).getByText('Dunnock').first()).toBeVisible();
+    await streamOpen(page);
+    await emit(page, 'connected');
+    await page.evaluate(async () => {
+        const path = '/src/lib/stores/detections.svelte.ts';
+        const mod: { detectionsStore: { setConnected: (value: boolean) => void } } = await import(/* @vite-ignore */ path);
+        mod.detectionsStore.setConnected(false);
+    });
+    await emit(page, 'connected');
+    // The read is held: what may have been removed while nobody could say so is not on the page meanwhile.
+    guest.visits = null;
+    await emit(page, 'public_history_changed');
+    await expect.poll(() => guest.held.length, { timeout: 15_000 }).toBe(1);
+    await expect(results(page)).toHaveAttribute('data-explorer-results', 'first-load');
+    await expect(results(page).getByText('Dunnock')).toHaveCount(0);
+    await guest.held[0].fulfill({ json: visitsOf(robin) });
+    await expect(results(page).getByText('European Robin').first()).toBeVisible();
 });
 
 const searchCleared = 'These results were cleared because the shared history changed. Press Enter to search again.';

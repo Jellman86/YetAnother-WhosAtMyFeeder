@@ -199,6 +199,22 @@ shown, and the page. Reloading the page, or opening a copied link, shows the sam
 - **Clear all** removes the filters from the address. How results are shown (visits or captures)
   stays, as it does on screen.
 
+## While new captures arrive
+
+The page you are reading stays as it is while your feeder is busy: nothing fades, moves or reloads
+by itself, and an open record, your selection and your place are kept.
+
+- **Show new captures** appears above the list when captures that may match your filters have
+  arrived. Choose it to read the first page again with them on it. It gives no number, because they
+  have not been counted yet. Captures your filters leave out are ignored.
+- **Refresh list** appears when a change to a capture on the page may have altered which captures
+  belong there, or their order. It reads the same page again.
+- A capture renamed, confirmed or checked elsewhere changes on the page where it is.
+- A capture hidden or deleted elsewhere is replaced by a note in the same place and leaves your
+  selection.
+
+If the first page is empty, a matching capture appears on it without being asked for.
+
 ## Loading, failures and empty pages
 
 The Explorer never reports an empty history or a count it has not measured:

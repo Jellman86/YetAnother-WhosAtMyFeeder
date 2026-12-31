@@ -108,6 +108,7 @@ export interface FetchEventFiltersOptions {
     multipleSpeciesOnly?: boolean;
     ownerConfirmedOnly?: boolean;
     onlyHidden?: boolean;
+    signal?: AbortSignal;
 }
 
 export async function fetchEventFilters(options: FetchEventFiltersOptions = {}): Promise<EventFilters> {
@@ -127,7 +128,7 @@ export async function fetchEventFilters(options: FetchEventFiltersOptions = {}):
     if (options.ownerConfirmedOnly) params.set('owner_confirmed_only', 'true');
     if (options.onlyHidden) params.set('only_hidden', 'true');
     const query = params.toString();
-    const response = await apiFetch(`${API_BASE}/events/filters${query ? `?${query}` : ''}`);
+    const response = await apiFetch(`${API_BASE}/events/filters${query ? `?${query}` : ''}`, { signal: options.signal });
     return handleResponse<EventFilters>(response);
 }
 

@@ -115,10 +115,12 @@ and review counts still count birds only. Garden rows are shown only to the owne
 
 ## Garden animals in the Explorer
 
-The open Explorer updates when a Frigate event or motion scan saves a new capture,
-even while automatic identification is waiting. It also updates when an automatic
-check saves a name, dismissal or retry result, or a later Frigate message revokes
-a capture. An open record updates with it; a removed capture closes. Duplicate
+The open Explorer notices when a Frigate event or motion scan saves a new capture,
+even while automatic identification is waiting, and offers it with **Show new
+captures** above the list, which stays as it is until you choose that. Captures
+already on the page update where they are when an automatic check saves a name,
+dismissal or retry result, and leave it when a later Frigate message revokes
+them. An open record updates with it; a removed capture closes. Duplicate
 event deliveries do not trigger repeated refreshes. Reconnecting the
 live stream refreshes the current Garden view after a missed update. This private
 update signal carries no capture details and is never delivered to guests.

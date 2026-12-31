@@ -18,16 +18,22 @@ class _Flight:
     def __init__(self, generation: int) -> None:
         self.generation = generation
         self.waiters = 0
+        #: Its turn has come: it holds the gate and is computing.
+        self.computing = False
         self.task: asyncio.Task[Any] | None = None
 
 
 class ReviewQueueCache:
     """Bounded short-TTL cache with single-flight coalescing and generation-safe invalidation.
 
-    At most one computation runs at a time. A computation superseded by an
-    invalidation is cancelled once nobody is waiting for it, so a burst of
-    edits cannot leave several database reads running after their callers
-    have gone.
+    At most one computation runs at a time: two long history reads side by side
+    take about twice as long as the same two in turn, so running them together
+    helps neither caller. A computation nobody is waiting for is cancelled when
+    an invalidation has superseded it, so a burst of edits cannot leave several
+    database reads running after their callers have gone, or when another read
+    is waiting for its turn, so a page somebody asked for never queues behind
+    one the browser gave up on (#1390). Otherwise it is finished and kept: a
+    browser that timed out finds the answer when it asks again.
     """
 
     def __init__(
@@ -40,6 +46,8 @@ class ReviewQueueCache:
         self._max_entries = max(1, int(max_entries))
         self._entries: dict[tuple[Any, ...], tuple[float, Any]] = {}
         self._in_flight: dict[tuple[int, tuple[Any, ...]], _Flight] = {}
+        #: Every computation not finished yet, superseded ones included.
+        self._unfinished: set[_Flight] = set()
         self._generation = 0
         self._compute_gate = asyncio.Semaphore(1)
         self._active_computes = 0
@@ -67,9 +75,17 @@ class ReviewQueueCache:
         task = flight.task
         if flight.waiters > 0 or task is None or task.done():
             return
-        if flight.generation == self._generation:
+        if flight.generation == self._generation and not self._turn_wanted():
             return
+        # Out of reach first: a new caller must not join a computation that is stopping.
+        for flight_key, joinable in list(self._in_flight.items()):
+            if joinable is flight:
+                del self._in_flight[flight_key]
         task.cancel()
+
+    def _turn_wanted(self) -> bool:
+        """Whether somebody is waiting for a computation that has not had its turn."""
+        return any(flight.waiters > 0 and not flight.computing for flight in self._unfinished)
 
     async def get_or_compute(
         self,
@@ -87,12 +103,14 @@ class ReviewQueueCache:
         if flight is None or flight.task is None or flight.task.done():
             flight = _Flight(generation)
             self._in_flight[flight_key] = flight
+            self._unfinished.add(flight)
 
             async def _run_single_flight() -> T:
                 try:
                     # One computation per cache holds the gate, and the database
                     # connection is taken only inside ``compute``.
                     async with self._compute_gate:
+                        flight.computing = True
                         self._active_computes += 1
                         self.max_active_computes = max(self.max_active_computes, self._active_computes)
                         try:
@@ -109,13 +127,16 @@ class ReviewQueueCache:
             task: asyncio.Task[T] = asyncio.create_task(_run_single_flight())
             flight.task = task
 
-            def _consume_exception(done_task: asyncio.Task[T]) -> None:
+            def _finished(done_task: asyncio.Task[T], finished: _Flight = flight) -> None:
+                self._unfinished.discard(finished)
                 if not done_task.cancelled():
                     done_task.exception()
 
-            task.add_done_callback(_consume_exception)
+            task.add_done_callback(_finished)
 
         flight.waiters += 1
+        for other in list(self._unfinished):
+            self._cancel_if_abandoned(other)
         try:
             # Shield so a disconnected leader does not cancel the shared compute for coalesced waiters.
             return await asyncio.shield(flight.task)

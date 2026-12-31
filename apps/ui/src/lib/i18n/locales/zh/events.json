@@ -148,5 +148,14 @@
   "selection_count": "{count, plural, =0 {未选择拍摄} other {已选择 # 次拍摄}}",
   "selection_done": "完成",
   "settings_unavailable": "无法加载您的设置，因此“探索”无法确定要显示哪些访客。未做任何更改。请稍后重试。",
-  "bulk_tag_applied": "已将 {count, plural, other {# 条记录}}设为{species}"
+  "bulk_tag_applied": "已将 {count, plural, other {# 条记录}}设为{species}",
+  "live": {
+    "show_new": "显示新的拍摄",
+    "refresh": "刷新列表",
+    "new_ready": "有新的拍摄可以显示。",
+    "changed": "列表可能已有变化。",
+    "hint": "在您选择此项之前，列表保持不变。",
+    "hint_first_page": "新的拍摄在第一页。在您选择此项之前，本页保持不变。",
+    "record_left": "此拍摄已被隐藏或删除。"
+  }
 }

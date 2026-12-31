@@ -148,5 +148,14 @@
   "selection_count": "{count, plural, =0 {Nenhuma captura selecionada} one {# captura selecionada} other {# capturas selecionadas}}",
   "selection_done": "Concluir",
   "settings_unavailable": "Não foi possível carregar suas configurações, então Explorar não sabe quais visitantes mostrar. Nada foi alterado. Tente novamente em instantes.",
-  "bulk_tag_applied": "{species} atribuída a {count, plural, one {# registo} other {# registos}}"
+  "bulk_tag_applied": "{species} atribuída a {count, plural, one {# registo} other {# registos}}",
+  "live": {
+    "show_new": "Mostrar novas capturas",
+    "refresh": "Atualizar lista",
+    "new_ready": "Há novas capturas prontas para mostrar.",
+    "changed": "A lista pode ter mudado.",
+    "hint": "A lista fica como está até você escolher esta opção.",
+    "hint_first_page": "As novas capturas estão na primeira página. Esta página fica como está até você escolher esta opção.",
+    "record_left": "Esta captura foi ocultada ou excluída."
+  }
 }

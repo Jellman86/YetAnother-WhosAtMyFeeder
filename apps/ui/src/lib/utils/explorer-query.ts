@@ -176,7 +176,8 @@ export function writeExplorerQuery(current: string | URLSearchParams, query: Exp
 }
 
 /**
- * Whether a change to one record (a new species, a favourite, hiding it) must re-read the page.
+ * Whether the owner's own change to a record (a new species, a favourite, hiding it) must re-read the
+ * page; a change heard over the live stream never does (`explorer-live.ts`).
  * Grouped visits can join or split; a filtered capture list can gain or lose the record, and its
  * count with it. An unfiltered capture list is patched in place, and a selection is left alone.
  */

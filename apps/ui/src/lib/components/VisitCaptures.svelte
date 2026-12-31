@@ -58,6 +58,7 @@
         untrack(() => list.ensure());
     });
     onDestroy(() => list.dispose());
+    list.keepCurrent();
 
     function placePanel(): void {
         if (!trigger) return;
