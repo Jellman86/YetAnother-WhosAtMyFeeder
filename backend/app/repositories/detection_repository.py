@@ -43,6 +43,7 @@ from app.utils.api_datetime import (
 from app.utils.birdnet_payload import normalize_mapping_key, parse_mapping_filter_values
 
 if TYPE_CHECKING:
+    from app.repositories.sealed_day_repository import SealedDayCapture
     from app.services.window_visits import WindowVisits
 
 log = structlog.get_logger()
@@ -1442,6 +1443,21 @@ class DetectionRepository:
         await cursor.close()
         return int(row[0]) if row and row[0] is not None else 0
 
+    async def _sealed_day_before(self, capture: int | str) -> "SealedDayCapture | None":
+        """Call before any write that can publish, hold back or delete a capture (#1389).
+
+        Such a capture may be on a day whose totals are sealed; ``_sealed_day_after`` keeps them right.
+        """
+        from app.repositories.sealed_day_repository import SealedDayRepository
+
+        return await SealedDayRepository(self.db).before_write(capture)
+
+    async def _sealed_day_after(self, earlier: "SealedDayCapture | None") -> None:
+        """Call after that write, before it is committed."""
+        from app.repositories.sealed_day_repository import SealedDayRepository
+
+        await SealedDayRepository(self.db).after_write(earlier)
+
     async def _table_exists(self, table_name: str) -> bool:
         cached = self._table_exists_cache.get(table_name)
         if cached is not None:
@@ -1748,6 +1764,7 @@ class DetectionRepository:
             and taxa_id is None
             and not should_hide_species_label(category_name)
         )
+        sealed_day = await self._sealed_day_before(frigate_event)
         async with self.db.execute(
             "SELECT category_name FROM detections WHERE frigate_event = ?",
             (frigate_event,),
@@ -1819,6 +1836,7 @@ class DetectionRepository:
             },
         )
         changed = await self._last_statement_changes() > 0
+        await self._sealed_day_after(sealed_day)
         if changed and (withdraw_video_feedback or prior_category != new_category):
             from app.services.personalization_service import FEEDBACK_SOURCE_VIDEO_CONSENSUS
 
@@ -2334,8 +2352,10 @@ class DetectionRepository:
         query = "UPDATE detections SET is_hidden = 1 WHERE frigate_event = ? AND (is_hidden = 0 OR is_hidden IS NULL)"
         if skip_manually_tagged:
             query += " AND (manual_tagged = 0 OR manual_tagged IS NULL)"
+        sealed_day = await self._sealed_day_before(frigate_event)
         await self.db.execute(query, (frigate_event,))
         changed = await self._last_statement_changes()
+        await self._sealed_day_after(sealed_day)
         if changed > 0:
             from app.services.personalization_service import FEEDBACK_SOURCE_VIDEO_CONSENSUS
 
@@ -2362,9 +2382,11 @@ class DetectionRepository:
 
         new_status = (not detection.is_hidden) if hidden is None else hidden
         if new_status != bool(detection.is_hidden):
+            sealed_day = await self._sealed_day_before(frigate_event)
             await self.db.execute(
                 "UPDATE detections SET is_hidden = ? WHERE frigate_event = ?", (1 if new_status else 0, frigate_event)
             )
+            await self._sealed_day_after(sealed_day)
             if new_status:
                 from app.services.personalization_service import FEEDBACK_SOURCE_VIDEO_CONSENSUS
 
@@ -3612,14 +3634,6 @@ class DetectionRepository:
         ) as cursor:
             return {int(row_id): _stored_deferral(value) for row_id, value in await cursor.fetchall()}
 
-    async def note_birdweather_report_due(self, frigate_event: str) -> None:
-        """Remember that a held capture has yet to be reported to BirdWeather."""
-        await self.db.execute(
-            "UPDATE detections SET birdweather_report_due = 1 WHERE frigate_event = ? AND held_for_review = 1",
-            (frigate_event,),
-        )
-        await self.db.commit()
-
     async def claim_birdweather_report(self, frigate_event: str) -> bool:
         """Take the report a released capture still owes. True once per capture, however it is decided again."""
         await self.db.execute(
@@ -3682,8 +3696,10 @@ class DetectionRepository:
             query += """ AND NOT EXISTS (
                 SELECT 1 FROM detection_favorites f WHERE f.detection_id = detections.id
             )"""
+        sealed_day = await self._sealed_day_before(frigate_event)
         await self.db.execute(query, (frigate_event,))
         changed = await self._last_statement_changes()
+        await self._sealed_day_after(sealed_day)
         if changed > 0:
             from app.repositories.capture_diagnostics_repository import CaptureDiagnosticsRepository
             from app.services.personalization_service import FEEDBACK_SOURCE_VIDEO_CONSENSUS
@@ -3875,13 +3891,23 @@ class DetectionRepository:
         )
         await self.db.commit()
 
+    async def set_sub_label(self, frigate_event: str, sub_label: str | None) -> None:
+        await self.db.execute("UPDATE detections SET sub_label = ? WHERE frigate_event = ?", (sub_label, frigate_event))
+        await self.db.commit()
+
     async def upsert_if_higher_score(
-        self, detection: Detection, *, initial_label_source: str | None = None
+        self,
+        detection: Detection,
+        *,
+        initial_label_source: str | None = None,
+        birdweather_report_due: bool = False,
     ) -> tuple[bool, bool]:
         """Insert if missing, otherwise update only when score/audio is better.
 
         ``initial_label_source`` is recorded with the first classification, in the
-        same transaction as the insert, and never on an update.
+        same transaction as the insert, and never on an update. With ``birdweather_report_due``, a
+        capture this write leaves held for review remembers in the same transaction that it has yet
+        to be reported to BirdWeather.
 
         Returns:
             Tuple of (was_inserted, was_updated)
@@ -3940,10 +3966,13 @@ class DetectionRepository:
         if inserted:
             if initial_label_source:
                 await self._record_initial_label_source(detection.frigate_event, initial_label_source)
+            if birdweather_report_due:
+                await self._note_birdweather_report_due(detection.frigate_event)
             await self.db.commit()
             return (True, False)
 
         # Existing row: update only when it improves quality.
+        sealed_day = await self._sealed_day_before(detection.frigate_event)
         await self.db.execute(
             """
             UPDATE detections
@@ -4073,6 +4102,9 @@ class DetectionRepository:
             },
         )
         updated = await self._last_statement_changes() > 0
+        await self._sealed_day_after(sealed_day)
+        if updated and birdweather_report_due:
+            await self._note_birdweather_report_due(detection.frigate_event)
         if updated and await self._table_exists("classification_feedback"):
             from app.services.personalization_service import FEEDBACK_SOURCE_VIDEO_CONSENSUS
 
@@ -4091,6 +4123,12 @@ class DetectionRepository:
             )
         await self.db.commit()
         return (False, updated)
+
+    async def _note_birdweather_report_due(self, frigate_event: str) -> None:
+        await self.db.execute(
+            "UPDATE detections SET birdweather_report_due = 1 WHERE frigate_event = ? AND held_for_review = 1",
+            (frigate_event,),
+        )
 
     async def distinct_scientific_names_without_identity(self) -> list[str]:
         """Every distinct scientific name on rows that have no canonical identity yet."""
@@ -4888,6 +4926,7 @@ class DetectionRepository:
             """,
             (serialize_storage_datetime(utc_naive_now()), detection_id),
         )
+        sealed_day = await self._sealed_day_before(detection_id)
         await self.db.execute(
             """
             UPDATE detections
@@ -4908,6 +4947,7 @@ class DetectionRepository:
                 detection_id,
             ),
         )
+        await self._sealed_day_after(sealed_day)
         if await self._table_exists("classification_feedback"):
             from app.services.personalization_service import FEEDBACK_SOURCE_VIDEO_CONSENSUS
 
@@ -4985,9 +5025,11 @@ class DetectionRepository:
             raise ValueError(f"Not a decision column: {sorted(unknown)}")
         if columns:
             assignments = ", ".join(f"{column} = ?" for column in columns)
+            sealed_day = await self._sealed_day_before(detection_id)
             await self.db.execute(
                 f"UPDATE detections SET {assignments} WHERE id = ?", (*columns.values(), detection_id)
             )
+            await self._sealed_day_after(sealed_day)
         if await self._table_exists("detection_species_choices"):
             await self.db.execute("DELETE FROM detection_species_choices WHERE detection_id = ?", (detection_id,))
             if species_choice is not None:
@@ -5066,6 +5108,7 @@ class DetectionRepository:
         Returns whether the row was written.
         """
         normalized_model_id = str(classification_model_id or "").strip() or None
+        sealed_day = await self._sealed_day_before(frigate_event)
         async with self.db.execute(
             """
             UPDATE detections
@@ -5126,6 +5169,7 @@ class DetectionRepository:
             ),
         ) as cursor:
             written = (cursor.rowcount or 0) > 0
+        await self._sealed_day_after(sealed_day)
         if written:
             from app.services.personalization_service import FEEDBACK_SOURCE_VIDEO_CONSENSUS
 
@@ -5149,6 +5193,7 @@ class DetectionRepository:
         the owner was shown (see `apply_manual_species_tag`). Returns whether the row was written.
         """
         normalized_model_id = str(classification_model_id or "").strip() or None
+        sealed_day = await self._sealed_day_before(frigate_event)
         async with self.db.execute(
             """UPDATE detections SET manual_tagged = 1,
                classification_input_json = '{"source":"owner_species_choice"}',
@@ -5168,6 +5213,7 @@ class DetectionRepository:
             ),
         ) as cursor:
             written = (cursor.rowcount or 0) > 0
+        await self._sealed_day_after(sealed_day)
         if written:
             from app.services.personalization_service import FEEDBACK_SOURCE_VIDEO_CONSENSUS
 
@@ -5207,6 +5253,11 @@ class DetectionRepository:
         ) as cursor:
             rows = await cursor.fetchall()
         return {row[0] for row in rows}
+
+    async def get_held_frigate_event_ids(self) -> set[str]:
+        """Captures held for review. Their photos stay until the owner has decided by them (#1389)."""
+        async with self.db.execute("SELECT frigate_event FROM detections WHERE held_for_review = 1") as cursor:
+            return {row[0] for row in await cursor.fetchall()}
 
     async def get_favorite_frigate_event_ids(self) -> set[str]:
         """Get Frigate event IDs that are marked as favorites."""
@@ -5630,7 +5681,8 @@ class DetectionRepository:
 
     def _retention_eligible_sql(self, preserve_favorites: bool, species_floor: int) -> str:
         """The rows an age cleanup removes: older than the cutoff (the one bound parameter),
-        hidden or not, less favourites when kept and the per-species floor.
+        hidden or not, less favourites when kept, the per-species floor and captures held for
+        review, which wait for the owner however old they are (#1389).
 
         The delete and its read-only preview share this, so the count a user is shown before
         saving a shorter retention is the count the cleanup deletes.
@@ -5639,7 +5691,7 @@ class DetectionRepository:
             SELECT d.id
             FROM detections d
             LEFT JOIN detection_favorites f ON f.detection_id = d.id
-            WHERE d.detection_time < ?
+            WHERE d.detection_time < ? AND COALESCE(d.held_for_review, 0) = 0
         """
         if preserve_favorites:
             query += " AND f.detection_id IS NULL"

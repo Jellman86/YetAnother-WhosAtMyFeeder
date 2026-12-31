@@ -52,7 +52,8 @@ def matching_entries(
     """The entries that name this bird.
 
     Where the catalogue knows both birds, its identity decides: two species can share a common name,
-    and one species can have had several scientific names. Otherwise any shared id or name counts.
+    and one species can have had several scientific names. Next, two known taxon ids decide. Only a
+    bird known by neither is matched by any name it shares with the entry.
     """
     if not entries:
         return []
@@ -64,6 +65,8 @@ def matching_entries(
         entry_id = identity_of(entry.scientific_name) if species_id is not None else None
         if entry_id is not None:
             return entry_id == species_id
+        if entry.taxa_id is not None and species.taxa_id is not None:
+            return False
         return matches_species_filter(
             labels=(),
             species_entries=[entry],
@@ -146,18 +149,24 @@ async def set_species_held(species: SpeciesNames, held: bool) -> bool:
     Captures already stored are left as they are, those in history and those waiting alike.
     """
     known = await with_cached_names(species)
-    present = await asyncio.to_thread(matching_entries, settings.classification.held_species, known)
-    if held == bool(present):
+    # Off the event loop, because the first match loads the catalogue.
+    if held == bool(await asyncio.to_thread(matching_entries, settings.classification.held_species, known)):
         return False
+    changed = False
 
     def change(candidate: Settings) -> None:
+        nonlocal changed
         listed = candidate.classification.held_species
-        candidate.classification.held_species = (
-            [*listed, _entry_for(known)] if held else [entry for entry in listed if entry not in present]
-        )
+        # Matched again under the settings lock: another page may have changed the list meanwhile.
+        present = matching_entries(listed, known)
+        changed = held != bool(present)
+        if changed:
+            candidate.classification.held_species = (
+                [*listed, _entry_for(known)] if held else [entry for entry in listed if entry not in present]
+            )
 
     await commit_settings_change(change)
-    return True
+    return changed
 
 
 def _entry_for(species: SpeciesNames) -> BlockedSpeciesEntry:

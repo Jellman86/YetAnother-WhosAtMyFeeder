@@ -71,6 +71,24 @@ def test_a_capture_that_leaves_history_to_wait_for_the_owner_narrows_it(event_ty
     assert guest_history_signal(message) == PUBLIC_HISTORY_NARROWED
 
 
+@pytest.mark.parametrize(
+    "message",
+    [
+        {"type": "detection_deleted", "data": {"frigate_event": "e1", "was_held": True}},
+        {"type": "detection_updated", "data": {"held_for_review": False, "is_hidden": True, "was_held": True}},
+    ],
+)
+def test_hiding_or_deleting_a_capture_that_was_waiting_tells_a_guest_nothing(message):
+    assert guest_history_signal(message) is None
+
+
+@pytest.mark.parametrize("was_held", [False, None, "true", 1])
+def test_only_a_capture_known_to_have_waited_is_left_out_of_the_narrowing(was_held):
+    deleted = {"type": "detection_deleted", "data": {"was_held": was_held}}
+    hidden = {"type": "detection_updated", "data": {"is_hidden": True, "was_held": was_held}}
+    assert guest_history_signal(deleted) == guest_history_signal(hidden) == PUBLIC_HISTORY_NARROWED
+
+
 def test_a_released_capture_changes_guest_history():
-    message = {"type": "detection_updated", "data": {"held_for_review": False, "left_history": False}}
+    message = {"type": "detection_updated", "data": {"held_for_review": False, "left_history": False, "was_held": True}}
     assert guest_history_signal(message) == PUBLIC_HISTORY_CHANGED

@@ -13,9 +13,12 @@ confirms, renames or hides it. Existing captures get 0, so nothing already in hi
   whichever statement does it.
 - ``birdweather_report_due`` remembers that a held capture has not been reported to BirdWeather.
   BirdWeather counts every submission, so the report is claimed once, when the capture is released.
+- ``sealed_day_captures`` records how a sealed day's totals count a capture decided after that day
+  was sealed, so the decision counts it once and undoing the decision takes it out again.
 
-Downgrade restores the previous indexes and drops both columns. A capture still waiting then reads
-as an ordinary one, as it would have without this feature; no row is deleted.
+Downgrade restores the previous indexes and drops both columns and the table. A capture still waiting
+then reads as an ordinary one, as it would have without this feature; no capture and no daily total
+is deleted.
 
 Revision ID: a9b4c7d2e5f1
 Revises: f4a9c2e8b1d0
@@ -58,6 +61,9 @@ RANKING_SQL = (
 )
 
 
+SEALED_DAY_CAPTURES = "sealed_day_captures"
+
+
 def _has_column(name: str) -> bool:
     return name in {row[1] for row in op.get_bind().execute(sa.text("PRAGMA table_info(detections)"))}
 
@@ -73,11 +79,11 @@ def _index_reads_held(name: str) -> bool | None:
 
 
 def _replace_index(name: str, sql: str, *, reads_held: bool) -> None:
-    if _index_reads_held(name) is reads_held:
-        return
-    op.execute(f"DROP INDEX IF EXISTS {name}")
-    op.execute(sql)
+    if _index_reads_held(name) is not reads_held:
+        op.execute(f"DROP INDEX IF EXISTS {name}")
+        op.execute(sql)
     # Dropping an index drops its statistics; without them the planner can go back to a slower one.
+    # Also for an index already there: an upgrade stopped before this line left it without any.
     op.execute(f"ANALYZE {name}")
 
 
@@ -92,6 +98,15 @@ def upgrade() -> None:
     _replace_index(RANKING_INDEX, RANKING_SQL, reads_held=True)
     op.execute(
         f"""
+        CREATE TABLE IF NOT EXISTS {SEALED_DAY_CAPTURES} (
+            detection_id INTEGER NOT NULL PRIMARY KEY REFERENCES detections(id) ON DELETE CASCADE,
+            day DATE NOT NULL REFERENCES daily_totals_days(day) ON DELETE CASCADE,
+            species_key VARCHAR
+        )
+        """
+    )
+    op.execute(
+        f"""
         CREATE TRIGGER IF NOT EXISTS {TRIGGER}
         AFTER UPDATE OF manual_tagged, is_hidden ON detections
         WHEN NEW.{HELD} = 1 AND (COALESCE(NEW.manual_tagged, 0) = 1 OR COALESCE(NEW.is_hidden, 0) = 1)
@@ -103,6 +118,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute(f"DROP TABLE IF EXISTS {SEALED_DAY_CAPTURES}")
     op.execute(f"DROP TRIGGER IF EXISTS {TRIGGER}")
     op.execute(f"DROP INDEX IF EXISTS {HELD_INDEX}")
     _replace_index(COVER_INDEX, PREVIOUS_COVER_SQL, reads_held=False)

@@ -508,6 +508,16 @@ lost_captures = Table(
 
 Index("idx_lost_captures_time", lost_captures.c.detection_time)
 
+# How a sealed day counts a capture the owner decided after the day was sealed (#1389). A species_key
+# of NULL means that the day's totals leave it out.
+sealed_day_captures = Table(
+    "sealed_day_captures",
+    metadata,
+    Column("detection_id", Integer, ForeignKey("detections.id", ondelete="CASCADE"), primary_key=True),
+    Column("day", Date, ForeignKey("daily_totals_days.day", ondelete="CASCADE"), nullable=False),
+    Column("species_key", String),
+)
+
 
 detection_favorites = Table(
     "detection_favorites",

@@ -4,9 +4,9 @@ A guest page must drop what it holds at once when records leave the shared histo
 not drop anything when a capture arrives, or a busy feeder would keep the page from ever loading.
 So a narrowing travels as its own signal. Narrowing is an allowlist: a delete, an update whose
 record is now hidden, or a record that left the history to wait for the owner. Any other message
-about a capture held for review gives no signal, because a guest never had that capture. Other
-recognised history messages are ordinary changes. Neither signal carries an identifier or any other
-field from the producer.
+about a capture held for review gives no signal, because a guest never had that capture; nor does
+hiding or deleting one that was still waiting (``was_held``). Other recognised history messages are
+ordinary changes. Neither signal carries an identifier or any other field from the producer.
 """
 
 from collections.abc import Mapping
@@ -25,12 +25,10 @@ def guest_history_signal(message: Mapping[str, object]) -> str | None:
     event_type = message.get("type")
     if not isinstance(event_type, str) or event_type not in _HISTORY_MESSAGE_TYPES:
         return None
-    if event_type == "detection_deleted":
-        return PUBLIC_HISTORY_NARROWED
     payload = message.get("data")
     data = payload if isinstance(payload, Mapping) else {}
     if data.get("held_for_review") is True:
         return PUBLIC_HISTORY_NARROWED if data.get("left_history") is True else None
-    if event_type != "detection" and data.get("is_hidden") is True:
-        return PUBLIC_HISTORY_NARROWED
+    if event_type == "detection_deleted" or (event_type != "detection" and data.get("is_hidden") is True):
+        return None if data.get("was_held") is True else PUBLIC_HISTORY_NARROWED
     return PUBLIC_HISTORY_CHANGED

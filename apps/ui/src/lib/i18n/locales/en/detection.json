@@ -166,7 +166,8 @@
     "place": "Place",
     "notes": "Notes",
     "submit": "Submit to iNaturalist",
-    "submitting": "Submitting…"
+    "submitting": "Submitting…",
+    "decide_first": "To submit this capture to iNaturalist, confirm it or pick another species first."
   },
   "review_in_explorer": "Review in Explorer",
   "review_in_explorer_hint": "Open Explorer to go through Unknown bird visits and name them.",

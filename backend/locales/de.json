@@ -118,6 +118,7 @@
       "oauth_failed": "iNaturalist OAuth fehlgeschlagen: {error}",
       "not_connected": "iNaturalist-Konto nicht verbunden",
       "event_missing": "Erkennung für die Übermittlung nicht gefunden",
+      "held_for_review": "Diese Aufnahme wartet auf Ihre Entscheidung. Bestätigen Sie sie oder wählen Sie eine andere Art, und senden Sie sie dann.",
       "submit_failed": "Übermittlung an iNaturalist fehlgeschlagen: {error}"
     }
   }

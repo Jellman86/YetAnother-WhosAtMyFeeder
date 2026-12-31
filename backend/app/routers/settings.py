@@ -3264,15 +3264,17 @@ async def run_cache_cleanup(auth: AuthContext = Depends(require_owner)):
     async with get_db() as db:
         repo = DetectionRepository(db)
         protected_ids = await repo.get_favorite_frigate_event_ids()
-        # The per-species floor keeps photographs only (#178); favourites keep everything.
-        floor_ids = await repo.get_species_floor_frigate_event_ids(settings.media_cache.per_species_minimum)
+        # The per-species floor and captures held for review keep photographs only (#178, #1389);
+        # favourites keep everything.
+        kept_photo_ids = await repo.get_species_floor_frigate_event_ids(settings.media_cache.per_species_minimum)
+        kept_photo_ids |= await repo.get_held_frigate_event_ids()
         owner_confirmed_ids = await repo.get_owner_confirmed_frigate_event_ids()
 
     # Even if retention is 0, we still run cleanup to remove empty files
     stats = await media_cache.cleanup_old_media(
         retention,
         protected_event_ids=protected_ids,
-        protected_snapshot_event_ids=floor_ids,
+        protected_snapshot_event_ids=kept_photo_ids,
         protected_canonical_photo_event_ids=owner_confirmed_ids,
     )
 

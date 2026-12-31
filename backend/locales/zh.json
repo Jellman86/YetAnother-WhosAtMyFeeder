@@ -118,6 +118,7 @@
       "oauth_failed": "iNaturalist OAuth 失败：{error}",
       "not_connected": "iNaturalist 账号未连接",
       "event_missing": "未找到可提交的检测",
+      "held_for_review": "这次拍摄正在等待你的决定。请先确认它或选择其他物种，然后再提交。",
       "submit_failed": "提交到 iNaturalist 失败：{error}"
     }
   }

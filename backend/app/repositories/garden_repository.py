@@ -15,6 +15,7 @@ import uuid
 import aiosqlite
 
 from app.repositories.catalogue_identity import species_ids_condition
+from app.repositories.sealed_day_repository import SealedDayRepository
 
 from app.utils.api_datetime import utc_naive_now
 from app.models.garden import (
@@ -957,6 +958,8 @@ class GardenRepository:
             return None
         await self._insert_domestic_route(capture_id, route)
         unconfirmed = " AND COALESCE(manual_tagged,0)=0" if require_unconfirmed else ""
+        sealed_days = SealedDayRepository(self.db)
+        sealed_day = await sealed_days.before_write(detection_id)
         hidden = await self.db.execute(
             "UPDATE detections SET is_hidden=1 WHERE id=? AND frigate_event=? AND COALESCE(is_hidden,0)=0"
             + unconfirmed,
@@ -965,6 +968,7 @@ class GardenRepository:
         if not hidden.rowcount:
             await self.db.rollback()
             return None
+        await sealed_days.after_write(sealed_day)
         await self.db.commit()
         return capture_id
 

@@ -17,12 +17,18 @@ from app.utils.tasks import create_background_task
 
 
 async def follow_hold_change(
-    repo: DetectionRepository, capture: Detection | None, *, was_held: bool, renamed_by_owner: bool = False
+    repo: DetectionRepository,
+    capture: Detection | None,
+    *,
+    was_held: bool,
+    renamed_by_owner: bool = False,
+    previous: Detection | None = None,
 ) -> None:
     """Bring the daily totals and the outside services in line with a capture's new held state.
 
     Call it after the write is committed and before open pages are told, so a page that reads again
-    finds the new totals. The outside services are told in the background.
+    finds the new totals. The outside services are told in the background. ``previous`` is the capture
+    before a later reading renamed it, whose name Frigate may still show.
     """
     if capture is None:
         return
@@ -31,7 +37,8 @@ async def follow_hold_change(
     if capture.held_for_review:
         if not was_held and _writes_sublabel(capture):
             # Put back the sub-label Frigate had; an empty one clears it.
-            _in_background(frigate_client.set_sublabel(capture.frigate_event, capture.sub_label or ""), capture)
+            own_label = await _frigates_own_label(repo, capture, previous)
+            _in_background(frigate_client.set_sublabel(capture.frigate_event, own_label or ""), capture)
         return
     if capture.is_hidden:
         return
@@ -67,6 +74,22 @@ def _is_trusted(capture: Detection) -> bool:
     if should_hide_species_label(capture.category_name):
         return False
     return bool(capture.manual_tagged or capture.audio_confirmed or capture.score >= settings.classification.threshold)
+
+
+async def _frigates_own_label(repo: DetectionRepository, capture: Detection, previous: Detection | None) -> str | None:
+    """The sub-label Frigate gave the event itself, before YA-WAMF wrote a name over it.
+
+    Frigate repeats the written name in its next event, so the stored label can be that name. It is
+    taken off the capture too, or undoing a later decision would write it back.
+    """
+    if previous is None or not _is_trusted(previous):
+        return capture.sub_label
+    written = previous.category_name.strip().casefold()
+    labels = (capture.sub_label, previous.sub_label)
+    own_label = next((label for label in labels if label and label.strip().casefold() != written), None)
+    if own_label != capture.sub_label:
+        await repo.set_sub_label(capture.frigate_event, own_label)
+    return own_label
 
 
 async def _write_sublabel(capture: Detection, *, renamed_by_owner: bool) -> bool:

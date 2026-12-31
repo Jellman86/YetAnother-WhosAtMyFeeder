@@ -79,11 +79,20 @@ It is off by default (stored as `0`). The floor is counted per canonical species
 hidden visits neither count towards it nor are held by it. Clips are not held by the floor; they
 follow the age window as before. The same setting is `MEDIA_CACHE__PER_SPECIES_MINIMUM`.
 
+## Captures held for review
+
+A capture waiting because you [always hold its species for review](explorer.md#always-hold-a-species-for-review)
+is not deleted while it waits. Age cleanup leaves it and its photograph alone, and the missing-event
+policy marks it missing instead of deleting it. Its clips still age out, and so can its photograph if
+you set a storage limit or a limit per species. Once you decide, the capture follows your retention
+period like any other, so an old one goes at the next cleanup.
+
 ## Retention boundaries
 
 With **Keep everything** (`maintenance.retention_days: 0`), age cleanup does not purge detections.
 A positive retention period permanently deletes older visual and BirdNET-Go audio history;
-favourites and the per-species floor protect the qualifying visual records described above.
+favourites, the per-species floor and the hold for review protect the qualifying visual records
+described above.
 Purged history cannot be recovered without a backup. Neither hiding a visit nor clearing ordinary
 cached clips is the same as permanently deleting its database record or removing an archive.
 Review the [data settings](../setup/configuration.md) before changing retention.
@@ -101,9 +110,9 @@ from which day their counts come from daily totals.
 
 - A day is local to the instance's timezone (`TZ`), like the rest of the history, including zones
   half an hour or three quarters of an hour off UTC.
-- A sealed day never changes again. Hiding, renaming or deleting a capture is a correction that
-  changes the counts while the day is live. A day is sealed as soon as cleanup starts removing its
-  captures, so corrections to the ones still stored on it (kept favourites, or the later captures
+- A sealed day does not change again, with one exception below. Hiding, renaming or deleting a
+  capture is a correction that changes the counts while the day is live. A day is sealed as soon as
+  cleanup starts removing its captures, so corrections to the ones still stored on it (kept favourites, or the later captures
   on the oldest day kept) no longer change its totals.
 - A capture Frigate no longer has, removed under **Delete records YA-WAMF has no photo for** for
   missing events, is kept as its own record in the same step as the delete. Its day stays live and correctable, and the lost
@@ -123,6 +132,10 @@ from which day their counts come from daily totals.
 - A capture corrected or added after its day was sealed does not change that day's counts: a kept
   favourite re-tagged as another species still counts as the old one on the charts and the
   Leaderboard, and a capture backfilled into a sealed day is not counted.
+- The exception is a capture that was [held for review](#captures-held-for-review). It was in no
+  count when its day was sealed, so your decision adds it to that day's total once, under the name
+  you gave it. Undoing the decision, or hiding or deleting the capture later, takes it out again.
+  If cleanup has already removed the captures around it, it counts as a visit of its own.
 - Downgrading YA-WAMF below the release that added daily totals deletes them, and they cannot be
   rebuilt: for days cleanup has already removed they are the only copy of the counts.
 

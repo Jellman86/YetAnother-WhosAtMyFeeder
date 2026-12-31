@@ -118,6 +118,7 @@
       "oauth_failed": "iNaturalist OAuthに失敗しました: {error}",
       "not_connected": "iNaturalistアカウントが接続されていません",
       "event_missing": "送信する検出が見つかりませんでした",
+      "held_for_review": "この撮影はあなたの判断を待っています。確認するか別の種を選んでから送信してください。",
       "submit_failed": "iNaturalistへの送信に失敗しました: {error}"
     }
   }

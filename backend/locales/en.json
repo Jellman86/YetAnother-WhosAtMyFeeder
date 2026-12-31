@@ -118,6 +118,7 @@
       "oauth_failed": "Failed to complete iNaturalist OAuth: {error}",
       "not_connected": "iNaturalist account not connected",
       "event_missing": "Detection not found for submission",
+      "held_for_review": "This capture is waiting for your decision. Confirm it or pick another species, then submit it.",
       "submit_failed": "Failed to submit to iNaturalist: {error}"
     }
   }

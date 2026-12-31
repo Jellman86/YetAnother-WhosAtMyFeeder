@@ -41525,6 +41525,9 @@
             },
             "description": "Successful Response"
           },
+          "409": {
+            "description": "The capture is held for review and still needs the owner's decision; nothing was sent."
+          },
           "422": {
             "content": {
               "application/json": {
@@ -41844,6 +41847,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "409": {
+            "description": "The capture is held for review and still needs the owner's decision; nothing was sent."
           },
           "422": {
             "content": {

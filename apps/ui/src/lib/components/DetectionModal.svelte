@@ -2615,7 +2615,11 @@
                 <RecordSpeciesReference speciesName={detection.display_name} scientificName={detection.scientific_name} {primaryName} unitSystem={weatherUnitSystem} bind:info={speciesInfo} />
             {/if}
 
-            {#if canShowInat && inatConnectedUser}
+            {#if canShowInat && waitsForOwner(detection)}
+                <p class="border-t border-line-soft pt-4 text-sm text-muted" data-record-inaturalist-waiting>
+                    {$_('detection.inat.decide_first', { default: 'To submit this capture to iNaturalist, confirm it or pick another species first.' })}
+                </p>
+            {:else if canShowInat && inatConnectedUser}
                 {#key detection.frigate_event}
                     <RecordInaturalist eventId={detection.frigate_event} connectedUser={inatConnectedUser} />
                 {/key}

@@ -22,12 +22,12 @@ async def repo(migrated_history_db):
         yield DailyTotalsRepository(db)
 
 
-async def capture(repo, event, at, species="Turdus merula", *, hidden=0, species_id=None, display=None):
+async def capture(repo, event, at, species="Turdus merula", *, hidden=0, species_id=None, display=None, held=0):
     cursor = await repo.db.execute(
         """INSERT INTO detections (detection_time, detection_index, score, display_name, category_name,
-            frigate_event, camera_name, scientific_name, is_hidden, species_id)
-        VALUES (?, 0, 0.9, ?, ?, ?, 'birdcam', ?, ?, ?)""",
-        (at, display or species, display or species, event, species, hidden, species_id),
+            frigate_event, camera_name, scientific_name, is_hidden, species_id, held_for_review)
+        VALUES (?, 0, 0.9, ?, ?, ?, 'birdcam', ?, ?, ?, ?)""",
+        (at, display or species, display or species, event, species, hidden, species_id, held),
     )
     await repo.db.commit()
     return cursor.lastrowid
@@ -251,6 +251,59 @@ async def test_a_favourite_frigate_lost_is_kept_and_records_nothing(repo):
     assert "bb-3" in await stored(repo)
     assert await repo.lost_captures() == []
     assert await repo.sealed_days() == {}
+
+
+@pytest.mark.asyncio
+async def test_age_cleanup_keeps_a_capture_held_for_review_until_it_is_decided(repo, monkeypatch):
+    monkeypatch.setenv("TZ", "UTC")
+    await blackbird_day(repo)
+    await capture(repo, "held", "2036-01-05 08:00:00", held=1)
+    for floor in (0, 1):
+        preview = await repo.count_older_than(CUTOFF, preserve_favorites=True, species_floor=floor)
+        before = await stored(repo)
+        deleted = await repo.seal_and_delete_older_than(CUTOFF, zone=UTC, now=NOW, species_floor=floor)
+        # What Settings shows before the owner saves is what the cleanup removes.
+        assert (preview, deleted) == (len(before - await stored(repo)),) * 2
+        assert "held" in await stored(repo)
+    # It is in no day's total while it waits.
+    assert await repo.totals(date(2036, 1, 5), date(2036, 1, 5)) == []
+
+    assert await repo.confirm_manual_species_tag(frigate_event="held")
+    await repo.db.commit()
+    assert await repo.count_older_than(CUTOFF, preserve_favorites=True) == 1
+    assert await repo.seal_and_delete_older_than(CUTOFF, zone=UTC, now=NOW) == 1
+    assert "held" not in await stored(repo)
+    # Decided and then removed by age, it is still counted, like every other capture cleanup removes.
+    assert by_species(await repo.totals(date(2036, 1, 5), date(2036, 1, 5))) == {"Turdus merula": (1, 1)}
+
+
+@pytest.mark.asyncio
+async def test_a_capture_held_for_review_is_not_deleted_when_frigate_loses_it(repo, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app.config import settings
+    from app.services import frigate_missing_policy
+
+    await capture(repo, "held", "2036-02-10 08:00:00", held=1)
+    monkeypatch.setattr(settings.maintenance, "frigate_missing_behavior", "delete")
+    delete_media = AsyncMock()
+    monkeypatch.setattr(frigate_missing_policy.media_cache, "delete_cached_media", delete_media)
+    monkeypatch.setenv("TZ", "UTC")
+
+    async def policy():
+        return await frigate_missing_policy.apply_missing_policy(
+            repo=repo, frigate_event="held", error="not_found", source="test", media_kind="snapshot", checked_at=NOW
+        )
+
+    assert await policy() == {"deleted_count": 0, "marked_missing_count": 1, "kept_count": 0}
+    delete_media.assert_not_awaited()
+    assert (await repo.get_by_frigate_event("held")).frigate_status == "missing"
+
+    # Once it is decided the policy applies to it again, and its count is kept.
+    assert await repo.confirm_manual_species_tag(frigate_event="held")
+    await repo.db.commit()
+    assert (await policy())["deleted_count"] == 1
+    assert [item.frigate_event for item in await repo.lost_captures()] == ["held"]
 
 
 @pytest.mark.asyncio

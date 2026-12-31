@@ -166,7 +166,8 @@
     "place": "Local",
     "notes": "Notas",
     "submit": "Enviar para iNaturalist",
-    "submitting": "Enviando…"
+    "submitting": "Enviando…",
+    "decide_first": "Para enviar esta captura para iNaturalist, primeiro confirme-a ou escolha outra espécie."
   },
   "review_in_explorer": "Ver no explorador",
   "review_in_explorer_hint": "Abra o explorador para revisar e marcar detecções desconhecidas.",

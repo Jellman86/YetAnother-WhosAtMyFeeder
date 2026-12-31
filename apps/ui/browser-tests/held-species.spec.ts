@@ -27,6 +27,8 @@ interface Server {
     holdWrites: { species: string; held: boolean }[];
     /** Answers the next change on the species view with this instead of making it. */
     refuseNextHold: boolean;
+    /** Extra settings the server answers with. */
+    settings: Json;
     /** A finch arrived and, while the list held it, waits. */
     waiting: boolean;
     confirmed: boolean;
@@ -39,7 +41,7 @@ const asFinch = (capture: Json, held: boolean): Json => ({
 });
 
 async function feeder(page: Page, { theme = 'light', width = 1440, guest = false }: { theme?: Theme; width?: number; guest?: boolean } = {}): Promise<Server> {
-    const server: Server = { held: [], settingsWrites: [], holdWrites: [], refuseNextHold: false, waiting: false, confirmed: false };
+    const server: Server = { held: [], settingsWrites: [], holdWrites: [], refuseNextHold: false, settings: {}, waiting: false, confirmed: false };
     await page.addInitScript(() => {
         const streams: { onmessage: ((event: MessageEvent) => void) | null }[] = [];
         class FakeEventSource extends EventTarget {
@@ -67,7 +69,7 @@ async function feeder(page: Page, { theme = 'light', width = 1440, guest = false
     await replayFeeder(page, theme, {}, (json, url) => {
         const answer = json as Json;
         if (guest && url.pathname === '/api/auth/status') return { ...answer, auth_required: true, public_access_enabled: true };
-        if (url.pathname === '/api/settings') return { ...answer, held_species: server.held, notify_on_held_species: false };
+        if (url.pathname === '/api/settings') return { ...answer, held_species: server.held, notify_on_held_species: false, ...server.settings };
         if (url.pathname === '/api/events/review-queue') {
             const items = answer.items as { event: Json }[];
             const finch = { event: asFinch(items[0].event, true), reason: 'always_review' };
@@ -229,11 +231,30 @@ test('a visitor is offered no way to hold a species', async ({ page }) => {
 test('a waiting capture opened by its link says it is not in the history yet, until it is confirmed there', async ({ page }) => {
     const server = await feeder(page);
     server.waiting = true;
+    server.settings = { inaturalist_enabled: true, inaturalist_connected_user: 'birder' };
     await page.goto(`/events?event=${FINCH_ID}`);
     const record = page.getByRole('dialog');
     await expect(record.locator('[data-record-waiting]')).toContainText('This capture stays out of your history until you confirm it', READY);
+    // An undecided name is not one to publish, so iNaturalist waits for the decision too.
+    await expect(record.locator('[data-record-inaturalist-waiting]')).toHaveText('To submit this capture to iNaturalist, confirm it or pick another species first.');
+    await expect(record.getByRole('button', { name: 'Open iNaturalist submission' })).toHaveCount(0);
     await record.getByRole('button', { name: 'Confirm Purple Finch', exact: true }).click();
     await expect(record.locator('[data-record-waiting]')).toHaveCount(0);
+    await expect(record.locator('[data-record-inaturalist-waiting]')).toHaveCount(0);
+    await expect(record.getByRole('button', { name: 'Open iNaturalist submission' })).toBeVisible();
+});
+
+test('a species saved twice in the list is shown once and leaves with one click', async ({ page }) => {
+    const server = await feeder(page);
+    server.held = [finchNames, finchNames];
+    await page.goto('/settings/identification');
+    await openMoreOptions(page);
+    const chips = heldCard(page).locator('[data-held-species-chip]');
+    await expect(chips).toHaveCount(1, READY);
+    await heldCard(page).getByRole('button', { name: 'Stop holding Purple Finch' }).click();
+    await expect(chips).toHaveCount(0);
+    await saveButton(page).click();
+    await expect.poll(() => server.held).toEqual([]);
 });
 
 test('a capture listed in Explorer leaves the page when the clip check finds a held species', async ({ page }) => {

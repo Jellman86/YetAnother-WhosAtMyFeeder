@@ -118,6 +118,7 @@
       "oauth_failed": "Ошибка OAuth iNaturalist: {error}",
       "not_connected": "Аккаунт iNaturalist не подключен",
       "event_missing": "Детекция для отправки не найдена",
+      "held_for_review": "Этот снимок ждёт вашего решения. Подтвердите его или выберите другой вид, а затем отправьте.",
       "submit_failed": "Не удалось отправить в iNaturalist: {error}"
     }
   }

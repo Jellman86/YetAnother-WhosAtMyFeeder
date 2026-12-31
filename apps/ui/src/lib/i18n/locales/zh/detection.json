@@ -166,7 +166,8 @@
     "place": "地点",
     "notes": "备注",
     "submit": "提交到 iNaturalist",
-    "submitting": "提交中…"
+    "submitting": "提交中…",
+    "decide_first": "要将这次拍摄提交到 iNaturalist，请先确认它或选择其他物种。"
   },
   "review_in_explorer": "在探索中查看",
   "review_in_explorer_hint": "打开探索器以查看并标记未知检测。",

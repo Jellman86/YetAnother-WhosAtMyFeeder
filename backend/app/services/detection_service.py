@@ -887,9 +887,16 @@ class DetectionService:
             )
 
             previous = await repo.get_by_frigate_event(frigate_event)
+            # BirdWeather hears of a visit once: from the first save that names a species.
+            birdweather_due = (
+                report_to_birdweather
+                and _reportable_species(scientific_name)
+                and not (previous and _reportable_species(previous.scientific_name))
+            )
             # Atomic upsert: insert or update only if score is higher
             was_inserted, was_updated = await repo.upsert_if_higher_score(
                 detection,
+                birdweather_report_due=birdweather_due,
                 initial_label_source=(
                     INITIAL_LABEL_SOURCE_FRIGATE_SUBLABEL
                     if classification.get("source") == "frigate_fallback"
@@ -927,7 +934,9 @@ class DetectionService:
                     persisted.held_for_review and previous and not previous.held_for_review and not previous.is_hidden
                 )
                 if previous and bool(previous.held_for_review) != bool(persisted.held_for_review):
-                    await repo.refresh_daily_rollup(persisted.detection_time.date())
+                    await follow_hold_change(
+                        repo, persisted, was_held=bool(previous.held_for_review), previous=previous
+                    )
                 log.info(
                     "Saved detection",
                     event_id=frigate_event,
@@ -1001,15 +1010,11 @@ class DetectionService:
                     }
                 )
 
-                # 3. Report to BirdWeather (if enabled), once per visit: the first save that names a
-                # species. A better frame of the same visit updates the row, and BirdWeather would
-                # count a second submission as a second sighting. A held capture is reported when it is
-                # released, whether by the owner or by a later save that names another species.
-                first_named = not (previous and _reportable_species(previous.scientific_name))
-                due = report_to_birdweather and _reportable_species(scientific_name)
-                if due and first_named and persisted.held_for_review:
-                    await repo.note_birdweather_report_due(frigate_event)
-                elif due and (first_named or await repo.claim_birdweather_report(frigate_event)):
+                # 3. Report to BirdWeather (if enabled). A better frame of the same visit updates the
+                # row, and BirdWeather would count a second submission as a second sighting. A held
+                # capture was saved as still owing its report, which follow_hold_change sends when the
+                # owner or a later reading releases it.
+                if birdweather_due and not persisted.held_for_review:
                     # Run in background to not block the main loop
                     create_background_task(
                         birdweather_service.report_detection(
@@ -1602,7 +1607,7 @@ class DetectionService:
                 if updated:
                     was_held = bool(existing.held_for_review)
                     if was_held != bool(updated.held_for_review):
-                        await follow_hold_change(repo, updated, was_held=was_held)
+                        await follow_hold_change(repo, updated, was_held=was_held, previous=existing)
                     await self._broadcast_identification_update(
                         frigate_event,
                         updated,

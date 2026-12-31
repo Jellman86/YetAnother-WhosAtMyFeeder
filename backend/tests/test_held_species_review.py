@@ -636,12 +636,35 @@ def test_held_for_review_migration_upgrade_downgrade_reupgrade_and_trigger(tmp_p
         )
         upgraded_schema = db.execute("SELECT type, name, sql FROM sqlite_master ORDER BY type, name").fetchall()
 
+        # A sealed day's record of a capture goes with the capture and with the day; the day's total stays.
+        db.commit()
+        db.execute("PRAGMA foreign_keys = ON")
+        day = ("2026-12-01",)
+        db.execute("INSERT INTO daily_totals_days (day, sealed_at, complete) VALUES (?, '2026-12-31 00:00:00', 1)", day)
+        db.execute(
+            """INSERT INTO species_daily_totals (day, species_key, display_name, capture_count, visit_count)
+               VALUES (?, 'label:robin', 'Robin', 1, 1)""",
+            day,
+        )
+        records = "SELECT COUNT(*) FROM sealed_day_captures"
+        record = "INSERT INTO sealed_day_captures SELECT id, ?, 'label:robin' FROM detections"
+        db.execute(record, day)
+        db.execute("SAVEPOINT gone")
+        for gone in ("detections", "daily_totals_days"):
+            db.execute(f"DELETE FROM {gone}")
+            assert db.execute(records).fetchone() == (0,), gone
+            db.execute("ROLLBACK TO gone")
+            assert db.execute(records).fetchone() == (1,)
+        db.commit()
+
     # Re-running upgrade is idempotent; downgrade restores exact prior schema; re-upgrade restores upgraded schema.
     alembic("upgrade", "head")
     alembic("downgrade", "f4a9c2e8b1d0")
     with sqlite3.connect(db_path) as db:
         assert db.execute("SELECT type, name, sql FROM sqlite_master ORDER BY type, name").fetchall() == before_schema
         assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        assert db.execute("SELECT capture_count FROM species_daily_totals").fetchall() == [(1,)]
+        assert db.execute("SELECT frigate_event FROM detections").fetchall() == [("pre-existing",)]
 
     alembic("upgrade", "head")
     with sqlite3.connect(db_path) as db:

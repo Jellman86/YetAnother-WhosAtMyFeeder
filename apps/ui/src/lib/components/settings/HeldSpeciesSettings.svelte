@@ -33,7 +33,9 @@
     let answer = $state.raw<{ term: string; results: SearchResult[]; failed: boolean } | null>(null);
     const term = $derived(input.trim());
     const current = $derived(answer?.term === term ? answer : null);
-    const heldKeys = $derived(new Set(heldSpecies.map(blockedSpeciesKey)));
+    // The saved list can name one species twice; it is shown, and removed, as the one species it is.
+    const listed = $derived(mergeBlockedSpeciesEntries(heldSpecies));
+    const heldKeys = $derived(new Set(listed.map(blockedSpeciesKey)));
     const matches = $derived(
         (current?.results ?? []).map((result) => {
             const entry = entryFor(result);
@@ -144,9 +146,9 @@
                 {/if}
             {/if}
 
-            {#if heldSpecies.length > 0}
+            {#if listed.length > 0}
                 <ul class="flex flex-wrap gap-2" aria-labelledby="setting-held-species">
-                    {#each heldSpecies as entry (blockedSpeciesKey(entry))}
+                    {#each listed as entry (blockedSpeciesKey(entry))}
                         {@const label = formatBlockedSpeciesLabel(entry, names.shownName(entry))}
                         <li
                             class="flex min-h-11 max-w-full items-center rounded-xl border border-line bg-surface-raised pl-3 text-sm font-medium text-strong"

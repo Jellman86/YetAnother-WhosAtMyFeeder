@@ -1345,6 +1345,7 @@ class EventProcessor:
         try:
             async with get_db() as db:
                 repo = DetectionRepository(db)
+                before = await repo.get_by_frigate_event(frigate_event_id)
                 hidden = await repo.hide_detection(frigate_event_id, skip_manually_tagged=True)
                 if hidden:
                     log.info("Hid false positive detection", event_id=frigate_event_id)
@@ -1358,6 +1359,7 @@ class EventProcessor:
                             "data": {
                                 "frigate_event": frigate_event_id,
                                 "timestamp": datetime.now(timezone.utc).isoformat(),
+                                "was_held": before is not None and bool(before.held_for_review),
                             },
                         }
                     )

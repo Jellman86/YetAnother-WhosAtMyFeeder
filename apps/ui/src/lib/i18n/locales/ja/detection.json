@@ -166,7 +166,8 @@
     "place": "場所",
     "notes": "メモ",
     "submit": "iNaturalist に送信",
-    "submitting": "送信中…"
+    "submitting": "送信中…",
+    "decide_first": "この撮影を iNaturalist に送信するには、先に確認するか別の種を選んでください。"
   },
   "review_in_explorer": "エクスプローラーで確認",
   "review_in_explorer_hint": "エクスプローラーで不明な検出を確認しタグ付けしてください。",

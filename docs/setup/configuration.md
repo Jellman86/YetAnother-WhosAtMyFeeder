@@ -572,7 +572,9 @@ history, are in [Maintenance](#maintenance). Telemetry, what leaves this install
   [Daily totals](../features/favourites.md#daily-totals-keep-the-counts)). Favourited
   detections stay. The optional per-species minimum also protects the newest configured
   number of detections per species and their photographs from age cleanup; its default
-  is `0`, so there is no species floor until you set one. It does not protect clips.
+  is `0`, so there is no species floor until you set one. It does not protect clips. Captures
+  [held for review](../features/favourites.md#captures-held-for-review) stay until you decide, and
+  the count under the picker leaves them out.
   **When Frigate loses a visit**, under **More options**, holds what to do when upstream media has
   gone (**When Frigate no longer has the event/media**: **Keep local data unchanged**, **Mark
   missing and keep local data** or **Delete records YA-WAMF has no photo for**) and the periodic
@@ -585,7 +587,8 @@ history, are in [Maintenance](#maintenance). Telemetry, what leaves this install
   this policy. A clip that YA-WAMF cannot load, read or decode, or an unexpected failure inside
   video analysis, leaves the record as it was, and so does a record you added by hand.
   Automatic missing-media deletion checks favourites in its final database decision. A favourite
-  accepted before that decision keeps its detection and cached photos, even if a scan is running.
+  accepted before that decision keeps its detection and cached photos, even if a scan is running. A
+  capture held for review is marked missing instead of deleted.
 - **Photos and video:** photographs, full clips and previews are YA-WAMF's own record and are
   kept until a retention or size limit removes them; Frigate may delete its copies much sooner.
   **Keep copies of Frigate's event clips** is the one choice, because Frigate already holds those.
@@ -595,7 +598,7 @@ history, are in [Maintenance](#maintenance). Telemetry, what leaves this install
   [one-time migration steps](../../MIGRATION.md#retired-media-switches).
   **Clear cached files** asks first, then deletes cached media older than the retention
   period and cached files that no longer belong to a detection. Favourites keep all their cached
-  media; each species' newest captures covered by a configured minimum keep their snapshot files (not clips);
+  media; each species' newest captures covered by a configured minimum, and captures held for review, keep their snapshot files (not clips);
   owner-confirmed captures and captures whose photograph the owner chose keep their main
   photograph, while their clips, previews and alternate frames still age out. Photo variants and
   metadata age together.

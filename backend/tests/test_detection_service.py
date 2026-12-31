@@ -1544,7 +1544,8 @@ async def test_save_records_whether_the_first_label_was_borrowed_from_frigate(
             sub_label="Cardinalis cardinalis",
         )
 
-    assert mock_deps["repo"].upsert_if_higher_score.await_args.kwargs == {"initial_label_source": expected_source}
+    saved = mock_deps["repo"].upsert_if_higher_score.await_args.kwargs
+    assert saved["initial_label_source"] == expected_source
 
 
 async def _save_live(service, score):
@@ -1575,7 +1576,6 @@ async def test_a_live_sighting_is_reported_to_birdweather_once(mock_deps):
         return_value=MagicMock(scientific_name="Prunella modularis", held_for_review=False)
     )
     mock_deps["repo"].upsert_if_higher_score = AsyncMock(return_value=(False, True))
-    mock_deps["repo"].claim_birdweather_report = AsyncMock(return_value=False)
     await _save_live(service, 0.9)
 
     mock_deps["birdweather"].report_detection.assert_called_once()

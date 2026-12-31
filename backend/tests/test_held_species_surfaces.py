@@ -1,8 +1,9 @@
 """Where a capture held for review may and may not appear, and what a decision changes (#1389)."""
 
+import asyncio
 import json
 from contextlib import contextmanager
-from datetime import timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -14,13 +15,23 @@ from app.config import settings
 from app.config_models import BlockedSpeciesEntry
 from app.database import get_db
 from app.main import app
+from app.repositories.bird_observation_repository import BirdObservationRepository
+from app.repositories.daily_totals_repository import DailyTotalsRepository
 from app.repositories.detection_repository import DetectionRepository, clear_species_alias_cache
+from app.repositories.garden_repository import GardenRepository
+from app.repositories.range_filter_repository import RangeFilterRepository
+from app.routers.events import invalidate_event_filters_cache
+from app.routers.species import clear_portraits_cache
 from app.services.detection_service import DetectionService
 from app.services.event_processor import EventProcessor
+from app.services.guest_history_signal import PUBLIC_HISTORY_NARROWED, guest_history_signal
+from app.services.held_species import SpeciesNames, set_species_held
+from app.services.history_retention import delete_aged_captures
 from app.services.notification_orchestrator import NotificationOrchestrator
 from app.services.notification_service import NotificationService
 from app.services.review_queue_cache import invalidate_review_queue_cache
 from app.utils.api_datetime import serialize_storage_datetime, utc_naive_now
+from app.utils.calendar_day import instance_timezone, local_date
 
 SISKIN = BlockedSpeciesEntry(scientific_name="Spinus pinus", common_name="Pine Siskin", taxa_id=145310)
 #: Shaped like a Frigate event, so Explorer reads it as a record's id.
@@ -28,36 +39,66 @@ WAITING = "1767180000.123456-siskin"
 BIRDS = {
     "Pine Siskin": ("Spinus pinus", 145310),
     "House Finch": ("Haemorhous mexicanus", 558425),
+    "House Sparrow": ("Passer domesticus", 13858),
 }
 
+SPANS = ("today", "day", "week", "month", "all")
+#: More than 90 days, so the chart draws months.
+YEAR = "span=custom&start_date={year_ago}&end_date=today"
 #: Every address that shows bird captures, counts or names to a reader.
 PUBLISHED_READS = (
     "/api/events",
     "/api/events?fields=list",
+    "/api/events?sort=oldest",
+    "/api/events?camera=roof",
     "/api/events?species=Pine%20Siskin",
+    "/api/events?species=Pine%20Siskin&sort=oldest",
     "/api/events?q=siskin",
+    "/api/events?multiple_species_only=true",
+    "/api/events?include_hidden=true",
+    "/api/events?species=Pine%20Siskin&include_hidden=true",
     "/api/events/count",
+    "/api/events/count?species=Pine%20Siskin",
+    "/api/events/count?species=Pine%20Siskin&include_hidden=true",
     "/api/events/filters",
     "/api/events/hidden-count",
     "/api/events?only_hidden=true",
     "/api/events/new-species",
     "/api/visits",
+    "/api/visits?species=Pine%20Siskin",
     "/api/species",
+    "/api/species/search?q=sparrow",
     "/api/species/Pine%20Siskin/stats",
-    "/api/leaderboard/species?span=week",
-    "/api/leaderboard/species?span=all",
+    "/api/species/House%20Finch/stats",
+    *(f"/api/leaderboard/species?span={span}" for span in SPANS),
+    f"/api/leaderboard/species?{YEAR}",
     "/api/leaderboard/portraits",
     "/api/stats/daily-summary?window=rolling",
     "/api/stats/daily-summary?window=today",
     "/api/stats/detections/daily?days=7",
-    "/api/stats/detections/timeline?span=week",
-    "/api/stats/detections/activity-heatmap?span=week",
+    *(f"/api/stats/detections/timeline?span={span}&compare_species=Pine%20Siskin" for span in SPANS),
+    f"/api/stats/detections/timeline?{YEAR}&compare_species=Pine%20Siskin",
+    *(f"/api/stats/detections/activity-heatmap?span={span}" for span in SPANS),
+    "/api/stats/detections/activity-heatmap?span=all&species=Pine%20Siskin",
     "/api/explorer/search?q=siskin",
+    "/api/explorer/search?q={waiting}",
+    "/api/audio/history",
     "/api/about/showcase",
     "/api/about/portrait",
     "/api/ebird/export",
 )
-OWNER_ONLY = ("/api/events/new-species", "/api/ebird", "/api/events/hidden-count", "/api/events?only_hidden")
+OWNER_ONLY = (
+    "/api/events/new-species",
+    "/api/ebird",
+    "/api/events/hidden-count",
+    "/api/events?only_hidden",
+    "/api/events?multiple_species_only",
+    "/api/events?include_hidden",
+    "/api/events?species=Pine%20Siskin&include_hidden",
+    "/api/events/count?species=Pine%20Siskin&include_hidden",
+)
+#: The owner finds a waiting capture by its id, so only a guest's answer to that stays the same.
+OWNER_READS = tuple(url for url in PUBLISHED_READS if "{waiting}" not in url)
 GUEST_READS = tuple(url for url in PUBLISHED_READS if not url.startswith(OWNER_ONLY))
 
 
@@ -108,7 +149,15 @@ async def feeder(history_pool, monkeypatch):
 
     async def clear() -> None:
         async with get_db() as db:
-            for table in ("species_daily_rollup", "detections", "taxonomy_cache", "taxonomy_translations"):
+            for table in (
+                "species_daily_rollup",
+                "detections",
+                "lost_captures",
+                "species_daily_totals",
+                "daily_totals_days",
+                "taxonomy_cache",
+                "taxonomy_translations",
+            ):
                 await db.execute(f"DELETE FROM {table}")
             await db.commit()
 
@@ -130,17 +179,29 @@ async def feeder(history_pool, monkeypatch):
     clear_species_alias_cache()
 
 
-async def store(event_id: str, bird: str, *, minutes_ago: float = 10, held=False, confirmed=False, hidden=False):
+async def store(
+    event_id: str,
+    bird: str,
+    *,
+    minutes_ago: float = 10,
+    score: float = 0.8,
+    held=False,
+    confirmed=False,
+    hidden=False,
+    camera="feeder",
+):
     scientific, taxa_id = BIRDS[bird]
     async with get_db() as db:
         await db.execute(
             """INSERT INTO detections (frigate_event, camera_name, detection_time, detection_index, score,
                                        display_name, category_name, scientific_name, common_name, taxa_id,
                                        is_hidden, manual_tagged, held_for_review)
-               VALUES (?, 'feeder', ?, 1, 0.8, ?, ?, ?, ?, ?, ?, ?, ?)""",
+               VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 event_id,
+                camera,
                 serialize_storage_datetime(utc_naive_now() - timedelta(minutes=minutes_ago)),
+                score,
                 bird,
                 bird,
                 scientific,
@@ -166,6 +227,20 @@ async def capture(event_id: str, bird: str, *, score=0.9, minutes_ago: float = 1
     )
 
 
+def days_ago(days: int) -> float:
+    """Minutes from now back to noon that many days ago, so captures minutes apart share a day."""
+    noon = datetime.combine(local_date(utc_naive_now(), zone=instance_timezone()), time(12), instance_timezone())
+    return (datetime.now(timezone.utc) - noon + timedelta(days=days)).total_seconds() / 60
+
+
+async def clean_up_older_than(days: int = 30, *, species_floor: int = 0) -> int:
+    """The scheduled cleanup's delete by age, which seals each day it touches first."""
+    now = utc_naive_now()
+    cutoff = now - timedelta(days=days)
+    async with get_db() as db:
+        return await delete_aged_captures(db, cutoff, now=now, species_floor=species_floor, source="test")
+
+
 async def stored(event_id: str):
     async with get_db() as db:
         return await DetectionRepository(db).get_by_frigate_event(event_id)
@@ -173,8 +248,6 @@ async def stored(event_id: str):
 
 async def settle() -> None:
     """Let the background calls a decision started finish."""
-    import asyncio
-
     for _ in range(5):
         await asyncio.sleep(0)
 
@@ -196,7 +269,7 @@ def as_guest():
         yield
 
 
-VOLATILE = {"generated_at", "as_of", "window_start", "window_end", "start", "end", "unresolved_count", "taxa"}
+VOLATILE = {"generated_at", "as_of", "window_start", "window_end", "start", "end", "unresolved_count"}
 
 
 def _stable(value):
@@ -206,10 +279,14 @@ def _stable(value):
 
 
 async def read_all(urls) -> dict[str, object]:
+    """Every answer worked out afresh: an earlier one kept in memory would hide a leak."""
     found = {}
+    clear_portraits_cache()
+    invalidate_event_filters_cache()
+    year_ago = (datetime.now(timezone.utc) - timedelta(days=364)).date().isoformat()
     async with client() as http:
         for url in urls:
-            response = await http.get(url)
+            response = await http.get(url.format(year_ago=year_ago, waiting=WAITING))
             assert response.status_code in {200, 404}, (url, response.text)
             try:
                 found[url] = _stable(response.json())
@@ -218,28 +295,102 @@ async def read_all(urls) -> dict[str, object]:
     return found
 
 
+async def identify_stored_captures() -> None:
+    """Give each capture what a model adds: a catalogue identity (its taxon id stands in) and a clip reading."""
+    async with get_db() as db:
+        await db.execute(
+            """UPDATE detections SET species_id = taxa_id, video_classification_status = 'completed',
+                                     video_classification_label = scientific_name, video_classification_score = 0.9"""
+        )
+        await db.commit()
+
+
+async def read_repositories() -> dict[str, object]:
+    """Readers no address above shows the difference of: their routes need the species catalogue,
+    ask only about Unknown bird, or filter the answer again."""
+    now = utc_naive_now()
+    since = now - timedelta(days=30)
+    async with get_db() as db:
+        repo, birds = DetectionRepository(db), BirdObservationRepository(db)
+        identities = [taxa_id for _scientific, taxa_id in BIRDS.values()]
+        window = {"window_start": since, "window_end": now, "prev_start": since - timedelta(days=90), "prev_end": since}
+        return {
+            "seen in the family tree": await repo.species_identity_counts(),
+            "photographs in the family tree": await repo.newest_events_by_species(identities, per_species=5),
+            "blocked names still in history": await repo.count_visible_captures_by_identity(),
+            "one name's totals": await repo.get_species_aggregate_for_name("Pine Siskin"),
+            "one name's recent days": await repo.get_window_metrics_for_species_name("Pine Siskin"),
+            "one name's leaderboard row": await repo.get_species_leaderboard_window_for_name(
+                species_name="Pine Siskin", **window
+            ),
+            "counted birds": await birds.count_visible_between(now - timedelta(days=1), now),
+            "captures of several species": await birds.multiple_species_events(),
+            "range filter preview": await RangeFilterRepository(db).recent_species_sightings(since),
+            "birds to move to Garden": await GardenRepository(db).visible_bird_events(frozenset(identities), (), 50),
+        }
+
+
 @pytest.mark.asyncio
-async def test_no_published_read_changes_when_a_held_capture_arrives(feeder, monkeypatch):
+async def test_no_published_read_changes_while_captures_wait(feeder, monkeypatch):
+    """Each waiting capture differs from the published ones in something a reader could show."""
     monkeypatch.setattr(settings.classification, "held_species", [SISKIN])
-    owner_before = await read_all(PUBLISHED_READS)
+    monkeypatch.setattr(settings.frigate, "camera_audio_mapping", {"feeder": "*"})
+    # The species a hold is for is one the feeder knows.
+    await store("known", "Pine Siskin", minutes_ago=26 * 60, confirmed=True)
+    async with get_db() as db:
+        # Search finds this name only on a capture, and the call has a clip to be matched with.
+        await db.execute("DELETE FROM taxonomy_cache WHERE common_name = 'House Sparrow'")
+        await db.execute("DELETE FROM audio_detections")
+        await db.execute(
+            """INSERT INTO audio_detections (timestamp, species, scientific_name, confidence, source_resolved)
+               VALUES (?, 'Pine Siskin', 'Spinus pinus', 0.9, 1)""",
+            (serialize_storage_datetime(utc_naive_now() - timedelta(minutes=10)),),
+        )
+        await db.commit()
+    await identify_stored_captures()
+    owner_before, repositories_before = await read_all(OWNER_READS), await read_repositories()
     with as_guest():
         guest_before = await read_all(GUEST_READS)
 
-    assert await capture(WAITING, "Pine Siskin") == (True, True)
+    heard = {"audio_confirmed": True, "audio_species": "Pine Siskin", "audio_score": 0.9}
+    assert await capture(WAITING, "Pine Siskin", **heard) == (True, True)
     assert (await stored(WAITING)).held_for_review is True
+    await store("held-camera", "Pine Siskin", minutes_ago=20, held=True, camera="roof", score=0.5)
+    # In the same hour as the published finch, whose averages and species it must not join.
+    await store("held-species", "House Sparrow", minutes_ago=50, held=True)
+    await store("held-long-ago", "House Finch", minutes_ago=100 * 24 * 60, held=True)
+    async with get_db() as db:
+        await db.executemany(
+            """INSERT INTO bird_observations (frigate_event, bird_index, candidate_id, clip_variant, frame_index,
+                                              crop_box_json, species, classifier_score)
+               VALUES (?, ?, ?, 'event', 0, ?, ?, 0.9)""",
+            [
+                (WAITING, 0, "left", "[0, 0, 40, 40]", "Pine Siskin"),
+                (WAITING, 1, "right", "[60, 60, 99, 99]", "House Finch"),
+            ],
+        )
+        await db.commit()
+    await identify_stored_captures()
 
-    assert await read_all(PUBLISHED_READS) == owner_before
+    owner_after, repositories_after = await read_all(OWNER_READS), await read_repositories()
+    assert [url for url in OWNER_READS if owner_after[url] != owner_before[url]] == []
+    assert repositories_after == repositories_before
     with as_guest():
-        assert await read_all(GUEST_READS) == guest_before
+        guest_after = await read_all(GUEST_READS)
+    assert [url for url in GUEST_READS if guest_after[url] != guest_before[url]] == []
 
     async with client() as http:
         queue = (await http.get("/api/events/review-queue")).json()
         record = (await http.get("/api/explorer/search?q=" + WAITING)).json()["record"]
-    # The finch is this feeder's first, so it waits as a newcomer; the siskin only as a held species.
-    assert {(item["event"]["frigate_event"], item["reason"]) for item in queue["items"]} == {
+    # The finch is this feeder's first, so it waits as a newcomer; the others only as held species.
+    assert [(item["event"]["frigate_event"], item["reason"]) for item in queue["items"]] == [
+        ("held-long-ago", "always_review"),
         ("finch", "new_species"),
+        ("held-species", "always_review"),
+        ("held-camera", "always_review"),
         (WAITING, "always_review"),
-    }
+    ]
+    assert queue["total"] == queue["unresolved_count"] + 1 == 5
     assert record["held_for_review"] is True
 
 
@@ -247,16 +398,16 @@ async def test_no_published_read_changes_when_a_held_capture_arrives(feeder, mon
 async def test_confirming_publishes_everywhere_at_once_and_undo_takes_it_back(feeder, monkeypatch):
     monkeypatch.setattr(settings.classification, "held_species", [SISKIN])
     await capture("held-siskin", "Pine Siskin")
-    before = await read_all(PUBLISHED_READS)
+    before = await read_all(OWNER_READS)
 
     async with client() as http:
         confirmed = await http.patch(
             "/api/events/held-siskin", json={"display_name": "Pine Siskin", "expected_category_name": "Pine Siskin"}
         )
     assert confirmed.status_code == 200, confirmed.text
-    after = await read_all(PUBLISHED_READS)
+    after = await read_all(OWNER_READS)
 
-    unchanged = {url for url in PUBLISHED_READS if after[url] == before[url]}
+    unchanged = {url for url in OWNER_READS if after[url] == before[url]}
     # Nothing is hidden, so those two stay empty; the species is known, so it is no newcomer to review.
     assert unchanged <= {
         "/api/events/hidden-count",
@@ -265,6 +416,13 @@ async def test_confirming_publishes_everywhere_at_once_and_undo_takes_it_back(fe
         "/api/explorer/search?q=siskin",
         "/api/leaderboard/portraits",
         "/api/about/showcase",
+        # Another camera, another species, one bird, and no call heard.
+        "/api/events?camera=roof",
+        "/api/events/filters",
+        "/api/events?multiple_species_only=true",
+        "/api/species/House%20Finch/stats",
+        "/api/species/search?q=sparrow",
+        "/api/audio/history",
     }
     assert after["/api/events/count"]["count"] == before["/api/events/count"]["count"] + 1
     assert after["/api/stats/detections/daily?days=7"]["total_count"] == 2
@@ -274,7 +432,7 @@ async def test_confirming_publishes_everywhere_at_once_and_undo_takes_it_back(fe
             "/api/events/held-siskin/undo-decision", json={"undo_token": confirmed.json()["undo_token"]}
         )
     assert undone.status_code == 200, undone.text
-    assert await read_all(PUBLISHED_READS) == before
+    assert await read_all(OWNER_READS) == before
 
 
 @pytest.mark.asyncio
@@ -420,6 +578,27 @@ class TestBirdWeather:
         await settle()
         feeder.birdweather.assert_not_called()
 
+    @pytest.mark.asyncio
+    async def test_a_capture_that_waits_again_keeps_its_report_owed(self, feeder, monkeypatch):
+        """The owner can undo a decision before its report has been taken."""
+        monkeypatch.setattr(settings.classification, "held_species", [SISKIN])
+        await capture(WAITING, "Pine Siskin")
+        async with get_db() as db:
+            assert await DetectionRepository(db).claim_birdweather_report(WAITING) is False
+        await decide(WAITING, "Pine Siskin")
+        feeder.birdweather.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_a_report_still_owed_survives_a_crash_right_after_the_save(self, feeder, monkeypatch):
+        monkeypatch.setattr(settings.classification, "held_species", [SISKIN])
+        feeder.page.side_effect = RuntimeError("stopped here")
+        with pytest.raises(RuntimeError):
+            await capture("held", "Pine Siskin")
+        feeder.page.side_effect = None
+
+        await decide("held", "Pine Siskin")
+        feeder.birdweather.assert_called_once()
+
 
 class TestFrigateSubLabel:
     @staticmethod
@@ -449,6 +628,51 @@ class TestFrigateSubLabel:
             await http.post("/api/events/held/undo-decision", json={"undo_token": answer.json()["undo_token"]})
             await settle()
         assert feeder.sublabel.call_args.args == ("held", "bird 7")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("by", ["clip check", "better frame"])
+    @pytest.mark.parametrize(
+        ("before", "echoed", "put_back"),
+        [(None, None, ""), ("bird 7", None, "bird 7"), (None, "House Finch", ""), ("bird 7", "House Finch", "bird 7")],
+        ids=["none", "Frigate's own", "only ours", "ours over Frigate's own"],
+    )
+    async def test_a_reading_that_starts_the_hold_takes_the_old_name_back_from_frigate(
+        self, feeder, monkeypatch, by, before, echoed, put_back
+    ):
+        """Frigate repeats the name YA-WAMF wrote in its next event, so that name is not Frigate's own."""
+        monkeypatch.setattr(settings.classification, "held_species", [SISKIN])
+        await capture("visit", "House Finch", score=0.75, sub_label=before)
+        await self._after_save("visit", "House Finch")
+        await settle()
+        feeder.sublabel.reset_mock()
+
+        if by == "clip check":
+            if echoed:
+                await capture("visit", "House Finch", score=0.8, sub_label=echoed)
+            put_back = "" if echoed else put_back
+            await DetectionService(MagicMock()).apply_video_result("visit", "Pine Siskin", 0.95, 1)
+        else:
+            await capture("visit", "Pine Siskin", score=0.85, sub_label=echoed)
+        await settle()
+
+        assert (await stored("visit")).held_for_review is True
+        assert [call.args for call in feeder.sublabel.call_args_list] == [("visit", put_back)]
+
+        # Undoing a later decision puts back the same label, not the name taken back here.
+        feeder.sublabel.reset_mock()
+        await undo("visit", await decide("visit", "Pine Siskin"))
+        assert feeder.sublabel.call_args_list[-1].args == ("visit", put_back)
+
+    @pytest.mark.asyncio
+    async def test_a_label_frigate_gave_itself_is_kept_when_yawamf_writes_none(self, feeder, monkeypatch):
+        monkeypatch.setattr(settings.classification, "held_species", [SISKIN])
+        monkeypatch.setattr(settings.classification, "write_frigate_sublabel", False)
+        await capture("visit", "House Finch", score=0.75, sub_label="House Finch")
+        await capture("visit", "Pine Siskin", score=0.85)
+        await settle()
+
+        feeder.sublabel.assert_not_called()
+        assert (await stored("visit")).sub_label == "House Finch"
 
     @pytest.mark.asyncio
     async def test_a_frame_naming_a_held_species_is_not_written_over_another_bird(self, feeder, monkeypatch):
@@ -491,6 +715,18 @@ class TestMarkingASpecies:
         assert (await stored("waiting")).held_for_review is True
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("held", [True, False])
+    async def test_two_pages_changing_the_same_mark_at_once_change_it_once(self, feeder, monkeypatch, held):
+        monkeypatch.setattr("app.services.settings_update.settings_update_lock", asyncio.Lock())
+        monkeypatch.setattr(settings.classification, "held_species", [] if held else [SISKIN])
+        siskin = SpeciesNames("Pine Siskin", "Spinus pinus", "Pine Siskin", 145310)
+
+        changed = await asyncio.gather(set_species_held(siskin, held), set_species_held(siskin, held))
+
+        assert settings.classification.held_species == ([SISKIN] if held else [])
+        assert sorted(changed) == [False, True]
+
+    @pytest.mark.asyncio
     async def test_unknown_bird_cannot_be_held(self, feeder):
         async with client() as http:
             answer = await http.put("/api/species/Unknown Bird/hold-for-review", json={"held_for_review": True})
@@ -505,6 +741,83 @@ class TestMarkingASpecies:
                 assert (await http.get(url)).status_code in {401, 403}
                 assert (await http.put(url, json={"held_for_review": True})).status_code in {401, 403}
         assert settings.classification.held_species == []
+
+
+class TestGuestPages:
+    @staticmethod
+    async def _remove(event_id: str, how: str) -> None:
+        if how == "false positive":
+            await EventProcessor.__new__(EventProcessor)._handle_false_positive(event_id)
+            return
+        async with client() as http:
+            answer = await {
+                "hide": lambda: http.post(f"/api/events/{event_id}/hide", json={"hidden": True}),
+                "delete": lambda: http.delete(f"/api/events/{event_id}"),
+                "bulk delete": lambda: http.post("/api/events/bulk/delete", json={"event_ids": [event_id]}),
+                "move to Garden": lambda: http.post(f"/api/events/{event_id}/move-to-garden"),
+            }[how]()
+        assert answer.status_code == 200, answer.text
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("how", ["hide", "delete", "bulk delete", "false positive", "move to Garden"])
+    async def test_a_guest_page_reloads_only_when_something_it_could_show_is_removed(self, feeder, monkeypatch, how):
+        async def move_detection(event_id, **_options):
+            async with get_db() as db:
+                await DetectionRepository(db).hide_detection(event_id)
+            return "garden-capture"
+
+        monkeypatch.setattr(
+            "app.services.garden_domestic_service.garden_domestic_service.move_detection", move_detection
+        )
+        await store("waiting", "Pine Siskin", held=True)
+        await store("published", "Pine Siskin")
+        signals = {}
+        for event_id in ("waiting", "published"):
+            feeder.page.reset_mock()
+            await self._remove(event_id, how)
+            signals[event_id] = [guest_history_signal(call.args[0]) for call in feeder.page.await_args_list]
+
+        assert signals == {"waiting": [None], "published": [PUBLIC_HISTORY_NARROWED]}
+
+    @pytest.mark.asyncio
+    async def test_undoing_a_decision_narrows_a_guest_page_only_when_the_capture_was_public(self, feeder):
+        await store("waiting", "Pine Siskin", held=True)
+        tokens = {"hidden": await hide("waiting", True)}
+        signals = {}
+        for decision in ("hidden", "confirmed"):
+            if decision == "confirmed":
+                tokens[decision] = await decide("waiting", "Pine Siskin")
+            feeder.page.reset_mock()
+            await undo("waiting", tokens[decision])
+            assert (await stored("waiting")).held_for_review is True
+            signals[decision] = [guest_history_signal(call.args[0]) for call in feeder.page.await_args_list]
+        assert signals == {"hidden": [None], "confirmed": [PUBLIC_HISTORY_NARROWED]}
+
+
+class TestInaturalist:
+    @pytest.mark.asyncio
+    async def test_a_waiting_capture_cannot_be_drafted_or_submitted(self, feeder, monkeypatch):
+        service = "app.routers.inaturalist.inaturalist_service"
+        monkeypatch.setattr(settings.inaturalist, "enabled", True)
+        monkeypatch.setattr(f"{service}.get_valid_token", AsyncMock(return_value={"access_token": "t"}))
+        created = AsyncMock(return_value={"results": [{"id": 7}]})
+        monkeypatch.setattr(f"{service}.create_observation", created)
+        monkeypatch.setattr(f"{service}.get_snapshot_bytes", AsyncMock(return_value=None))
+        await store("held", "Pine Siskin", held=True)
+
+        async with client() as http:
+            for path in ("draft", "submit"):
+                refused = await http.post(f"/api/inaturalist/{path}", json={"event_id": "held"})
+                assert refused.status_code == 409, refused.text
+                assert refused.json()["detail"] == (
+                    "This capture is waiting for your decision. Confirm it or pick another species, then submit it."
+                )
+            created.assert_not_awaited()
+
+            await decide("held", "Pine Siskin")
+            assert (await http.post("/api/inaturalist/draft", json={"event_id": "held"})).status_code == 200
+            assert (await http.post("/api/inaturalist/submit", json={"event_id": "held"})).status_code == 200
+        created.assert_awaited_once()
 
 
 class TestAlerts:
@@ -561,3 +874,238 @@ class TestAlerts:
         assert message.body == (
             "This capture from feeder may be Pine Siskin (90% sure). It stays out of your history until you decide."
         )
+
+
+async def decide(event_id: str, bird: str, *, shown: str = "Pine Siskin") -> str:
+    """Confirm the capture as ``bird``, or rename it, and return the token that undoes it."""
+    async with client() as http:
+        answer = await http.patch(
+            f"/api/events/{event_id}", json={"display_name": bird, "expected_category_name": shown}
+        )
+    assert answer.status_code == 200, answer.text
+    await settle()
+    return answer.json()["undo_token"]
+
+
+async def hide(event_id: str, hidden: bool) -> str:
+    async with client() as http:
+        answer = await http.post(f"/api/events/{event_id}/hide", json={"hidden": hidden})
+    assert answer.status_code == 200, answer.text
+    return answer.json()["undo_token"]
+
+
+async def undo(event_id: str, token: str) -> None:
+    async with client() as http:
+        answer = await http.post(f"/api/events/{event_id}/undo-decision", json={"undo_token": token})
+    assert answer.status_code == 200, answer.text
+    await settle()
+
+
+async def all_time(bird: str) -> tuple[int, int, int, int]:
+    """One species' all-time captures on the Leaderboard, the species list and its own page, and its visits."""
+    async with client() as http:
+        ranked = (await http.get("/api/leaderboard/species?span=all")).json()["species"]
+        listed = (await http.get("/api/species")).json()
+        page = await http.get(f"/api/species/{bird}/stats")
+    assert page.status_code in {200, 404}, page.text
+    row = next((item for item in ranked if item["species"] == bird), {})
+    return (
+        row.get("window_count", 0),
+        next((item["count"] for item in listed if item["species"] == bird), 0),
+        page.json()["total_sightings"] if page.status_code == 200 else 0,
+        row.get("window_visit_count", 0),
+    )
+
+
+async def charted() -> int:
+    async with client() as http:
+        return (await http.get("/api/stats/detections/timeline?span=all")).json()["total_count"]
+
+
+NONE, ONCE = (0, 0, 0, 0), (1, 1, 1, 1)
+
+
+class TestSealedDays:
+    """A capture can wait past the day an age cleanup sealed its day's totals."""
+
+    @pytest_asyncio.fixture(autouse=True)
+    async def waiting_on_a_sealed_day(self, feeder, monkeypatch):
+        monkeypatch.setattr(settings.classification, "held_species", [SISKIN])
+        await store("gone", "House Finch", minutes_ago=days_ago(40) + 90)
+        await store("held", "Pine Siskin", minutes_ago=days_ago(40), held=True)
+        assert await clean_up_older_than(30) == 1
+        assert await all_time("Pine Siskin") == NONE
+        assert await all_time("House Finch") == (2, 2, 2, 2)
+        assert await charted() == 2
+
+    @pytest.mark.asyncio
+    async def test_a_confirmed_capture_counts_once_and_undo_takes_it_out(self, feeder):
+        for _ in range(2):
+            token = await decide("held", "Pine Siskin")
+            assert await all_time("Pine Siskin") == ONCE
+            assert await charted() == 3
+            await decide("held", "Pine Siskin")
+            assert await all_time("Pine Siskin") == ONCE
+
+            await undo("held", token)
+            assert (await stored("held")).held_for_review is True
+            assert await all_time("Pine Siskin") == NONE
+            assert await charted() == 2
+
+    @pytest.mark.asyncio
+    async def test_a_chart_of_removed_and_stored_captures_leaves_out_a_waiting_species(self, feeder):
+        """Such a day names its species twice over: from the removed captures' records and from the rows."""
+        await store("lost", "House Finch", minutes_ago=days_ago(2))
+        await store("still-here", "House Finch", minutes_ago=days_ago(2) + 60)
+        await store("waiting", "House Sparrow", minutes_ago=days_ago(2) + 120, held=True)
+        async with get_db() as db:
+            assert await DailyTotalsRepository(db).delete_lost_capture(
+                "lost", zone=instance_timezone(), now=utc_naive_now()
+            )
+
+        async def species_that_day() -> int:
+            async with client() as http:
+                points = (await http.get("/api/stats/detections/timeline?span=month")).json()["points"]
+            return max(point["unique_species"] for point in points)
+
+        assert await species_that_day() == 1
+        await decide("waiting", "House Sparrow", shown="House Sparrow")
+        assert await species_that_day() == 2
+
+    @pytest.mark.asyncio
+    async def test_a_renamed_capture_counts_once_under_the_owners_name(self, feeder):
+        await decide("held", "House Finch")
+        assert await all_time("House Finch") == (3, 3, 3, 3)
+        assert await all_time("Pine Siskin") == NONE
+
+        # A second correction moves it; it is never counted under both names.
+        second = await decide("held", "Pine Siskin", shown="Haemorhous mexicanus")
+        assert await all_time("House Finch") == (2, 2, 2, 2)
+        assert await all_time("Pine Siskin") == ONCE
+        await undo("held", second)
+        assert await all_time("House Finch") == (3, 3, 3, 3)
+        assert await all_time("Pine Siskin") == NONE
+        assert await charted() == 3
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("by", ["clip check", "better frame"])
+    async def test_a_capture_released_by_a_later_reading_counts_once(self, feeder, by):
+        if by == "clip check":
+            await DetectionService(MagicMock()).apply_video_result("held", "House Finch", 0.95, 2)
+        else:
+            await capture("held", "House Finch", score=0.95, minutes_ago=days_ago(40))
+        assert (await stored("held")).held_for_review is False
+        assert await all_time("House Finch") == (3, 3, 3, 3)
+        assert await charted() == 3
+
+        # Read again as the species that waits, it leaves the counts with the history.
+        await DetectionService(MagicMock()).apply_video_result("held", "Pine Siskin", 0.99, 1)
+        assert (await stored("held")).held_for_review is True
+        assert await all_time("House Finch") == (2, 2, 2, 2)
+        assert await charted() == 2
+
+    @pytest.mark.asyncio
+    async def test_a_hidden_capture_counts_only_once_it_is_shown(self, feeder):
+        await undo("held", await hide("held", True))
+        assert (await stored("held")).held_for_review is True
+        await hide("held", True)
+        assert await charted() == 2
+        await hide("held", False)
+        assert await all_time("Pine Siskin") == ONCE
+        await hide("held", True)
+        assert await all_time("Pine Siskin") == NONE
+
+    @pytest.mark.asyncio
+    async def test_a_blocked_suggestion_counts_as_an_unknown_bird_until_it_is_named(self, feeder):
+        async with client() as http:
+            blocked = await http.post("/api/events/held/block-species", json={"expected_category_name": "Pine Siskin"})
+        assert blocked.status_code == 200, blocked.text
+        assert await charted() == 3
+
+        await decide("held", "House Finch", shown="Unknown Bird")
+        assert await charted() == 3
+        assert await all_time("House Finch") == (3, 3, 3, 3)
+
+    @pytest.mark.asyncio
+    async def test_captures_of_one_visit_count_as_one_visit(self, feeder):
+        await store("held-too", "Pine Siskin", minutes_ago=days_ago(40) + 0.5, held=True)
+        first = await decide("held", "Pine Siskin")
+        await decide("held-too", "Pine Siskin")
+        assert await all_time("Pine Siskin") == (2, 2, 2, 1)
+        await undo("held", first)
+        assert await all_time("Pine Siskin") == ONCE
+
+    @pytest.mark.asyncio
+    async def test_ordinary_retention_applies_after_the_decision_and_keeps_the_count(self, feeder):
+        assert await clean_up_older_than(30) == 0
+        await decide("held", "Pine Siskin")
+        assert await clean_up_older_than(30) == 1
+        assert await stored("held") is None
+        assert await all_time("Pine Siskin") == ONCE
+        assert await charted() == 3
+
+    @pytest.mark.asyncio
+    async def test_a_waiting_capture_does_not_take_a_species_kept_place(self, feeder):
+        """The newest captures each species keeps are ones a reader can see."""
+        await store("shown", "Pine Siskin", minutes_ago=days_ago(38), confirmed=True)
+        await store("newer", "Pine Siskin", minutes_ago=days_ago(36), held=True)
+        assert await clean_up_older_than(30, species_floor=1) == 0
+        assert await stored("shown") is not None and await stored("newer") is not None
+
+    @pytest.mark.asyncio
+    async def test_deleting_the_capture_after_the_decision_takes_it_out(self, feeder):
+        await decide("held", "Pine Siskin")
+        async with client() as http:
+            assert (await http.delete("/api/events/held")).status_code == 200
+        assert await all_time("Pine Siskin") == NONE
+        assert await charted() == 2
+
+    @pytest.mark.asyncio
+    async def test_undoing_a_decision_older_than_the_seal_takes_the_capture_out(self, feeder):
+        await store("recent", "Pine Siskin", minutes_ago=days_ago(20), held=True)
+        token = await decide("recent", "Pine Siskin")
+        async with get_db() as db:
+            await db.execute(
+                "INSERT INTO detection_favorites (detection_id) SELECT id FROM detections WHERE frigate_event = 'recent'"
+            )
+            await db.commit()
+        assert await clean_up_older_than(10) == 0
+        assert await all_time("Pine Siskin") == ONCE
+
+        await undo("recent", token)
+        assert await all_time("Pine Siskin") == NONE
+        await decide("recent", "Pine Siskin")
+        assert await all_time("Pine Siskin") == ONCE
+
+    @pytest.mark.asyncio
+    async def test_a_decision_that_cannot_be_counted_is_not_saved(self, feeder, monkeypatch):
+        """The count and the decision are one write, so no crash can leave one without the other."""
+        monkeypatch.setattr(
+            "app.repositories.sealed_day_repository.SealedDayRepository._count", AsyncMock(side_effect=RuntimeError)
+        )
+        with pytest.raises(RuntimeError):
+            await decide("held", "Pine Siskin")
+        assert (await stored("held")).held_for_review is True
+        assert await charted() == 2
+
+    @pytest.mark.asyncio
+    async def test_correcting_a_capture_that_never_waited_still_leaves_a_sealed_day_alone(self, feeder):
+        await store("kept", "House Finch", minutes_ago=days_ago(35), confirmed=True)
+        async with get_db() as db:
+            await db.execute(
+                "INSERT INTO detection_favorites (detection_id) SELECT id FROM detections WHERE frigate_event = 'kept'"
+            )
+            await db.commit()
+        await clean_up_older_than(30)
+        assert await charted() == 3
+        await hide("kept", True)
+        assert await charted() == 3
+
+    @pytest.mark.asyncio
+    async def test_deleting_all_history_leaves_nothing_behind(self, feeder):
+        await decide("held", "Pine Siskin")
+        async with get_db() as db:
+            await DetectionRepository(db).delete_all_if_count_is(None)
+            for table in ("sealed_day_captures", "species_daily_totals", "daily_totals_days"):
+                async with db.execute(f"SELECT COUNT(*) FROM {table}") as cursor:
+                    assert (await cursor.fetchone())[0] == 0, table

@@ -36,6 +36,10 @@ The submission panel appears in a visit's record only when iNaturalist is turned
 account is connected. There is no preview without OAuth: the earlier Debug UI preview has been
 removed, so you need App Owner approval before you can see the panel.
 
+A capture you [hold for review](../features/explorer.md#always-hold-a-species-for-review) cannot be
+submitted while it waits. Its record says so in place of the panel; confirm it or pick another species,
+and the panel appears.
+
 ## Reliability
 YA-WAMF supports OAuth token refresh. Revoked access, changed credentials, provider policy or network failures can still require reconnection. Review the draft, photograph and location before submission: submitting sends those details to your connected iNaturalist account.
 

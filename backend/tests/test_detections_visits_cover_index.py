@@ -158,6 +158,23 @@ def test_lists_that_leave_out_held_captures_still_read_only_the_index(tmp_path):
         assert _index_columns(db) == list(COLUMNS)
 
 
+def test_a_rerun_after_an_interruption_still_gathers_each_new_indexs_statistics(tmp_path):
+    """Stopped between CREATE INDEX and ANALYZE, the rerun finds the index already there."""
+    path = tmp_path / "interrupted.db"
+    _alembic(path, "upgrade", HELD_REVISION)
+    indexes = {INDEX, "idx_detections_visible_species_time", "idx_detections_held_for_review"}
+    with sqlite3.connect(path) as db:
+        _seed(db)
+        db.execute("UPDATE detections SET held_for_review = 1 WHERE frigate_event = 'ev-1'")
+        db.execute("UPDATE alembic_version SET version_num = ?", (BEFORE_HELD,))
+        db.execute("DELETE FROM sqlite_stat1")
+        db.commit()
+
+    _alembic(path, "upgrade", HELD_REVISION)
+    with sqlite3.connect(path) as db:
+        assert {row[0] for row in db.execute("SELECT idx FROM sqlite_stat1 WHERE idx IS NOT NULL")} >= indexes
+
+
 def test_the_schema_metadata_declares_the_same_covering_index():
     from app.db_schema import detections
 

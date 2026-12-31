@@ -464,7 +464,8 @@ and statistic in this document, for owners and guests, except `GET /api/events/r
 owner's `unresolved_count`, and an owner's request for that one capture by its `event_id`. A guest's
 request for it answers `404`, as for a hidden capture. Live `detection` and `detection_updated`
 events carry the field on the owner's stream, so an open page can take the capture out of its lists;
-guests receive no name or detail of it. The species are chosen with
+guests receive no name or detail of it. Cleanup and the missing-media policy do not delete it, and it
+cannot be sent to iNaturalist (`409`). The species are chosen with
 `PUT /api/species/{species_name}/hold-for-review` or `held_species` in `POST /api/settings`.
 
 - `GET /api/explorer/search?q=` searches species, genera, families and orders with
@@ -1458,7 +1459,9 @@ Notes:
   `window_avg_confidence` is null for a species known only from daily totals. `history_start`
   reaches back to the first sealed day or the oldest lost capture when either is older than every
   stored capture. A capture corrected or added after its day was sealed does not change that day's
-  counts, here or in `GET /api/species`.
+  counts, here or in `GET /api/species`. One that was
+  [held for review](#captures-held-for-review) is the exception: it was not in the total, so the
+  owner's decision adds it, and undoing the decision takes it out.
 - Leaderboard periods. `GET /api/leaderboard/species`, `GET /api/audio/species`,
   `GET /api/leaderboard/portraits`, `GET /api/stats/detections/timeline` and
   `GET /api/stats/detections/activity-heatmap` take the same `span`: `today` (local midnight to
@@ -2081,11 +2084,12 @@ return 422. It does not reclassify saved detections or wait indefinitely for an 
   the scheduled cleanup runs (on start, then every 24 hours). The optional `retention_days` query
   parameter (0 to 36500) previews another window without changing anything:
   `preview_detections_to_cleanup` is how many detections that window would delete, counted with the
-  cleanup's own rule (hidden detections count; favourites and the per-species floor are kept), and
+  cleanup's own rule (hidden detections count; favourites, the per-species floor and captures held
+  for review are kept), and
   `preview_retention_days` echoes the window. Both are `null` without the parameter.
 - `POST /api/maintenance/cleanup` (owner): runs the scheduled age cleanup now: deletes detections
-  older than `retention_days` (favourites and the per-species floor are kept) and BirdNET-Go audio
-  older than the same cutoff. Each day is sealed into daily totals before its captures are deleted,
+  older than `retention_days` (favourites, the per-species floor and captures held for review are
+  kept) and BirdNET-Go audio older than the same cutoff. Each day is sealed into daily totals before its captures are deleted,
   so species stats and the detection timeline keep counting it. If sealing fails nothing is deleted and the answer is
   `503`. With `retention_days` at 0 (unlimited) it answers `status: "skipped"`.
 - `POST /api/maintenance/favorites/clear` (owner)
@@ -2419,7 +2423,9 @@ history, hidden-event, and camera-privacy restrictions as the paginated event li
   - `GET /api/inaturalist/oauth/callback`
   - `DELETE /api/inaturalist/oauth/disconnect`
   - `POST /api/inaturalist/draft`
-  - `POST /api/inaturalist/submit`
+  - `POST /api/inaturalist/submit`: both answer `409` for a capture
+    [held for review](#captures-held-for-review), and nothing is sent. Confirm it or give it another
+    species first.
   - `GET /api/inaturalist/seasonality`
 - Location:
   - `GET /api/location/reverse-geocode`: resolves `lat` and `lon` to a state, country, and place

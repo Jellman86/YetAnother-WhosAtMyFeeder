@@ -1683,7 +1683,11 @@ async def delete_event(event_id: str, request: Request, auth: AuthContext = Depe
             await broadcaster.broadcast(
                 {
                     "type": "detection_deleted",
-                    "data": {"frigate_event": event_id, "timestamp": serialize_api_datetime(detection.detection_time)},
+                    "data": {
+                        "frigate_event": event_id,
+                        "timestamp": serialize_api_datetime(detection.detection_time),
+                        "was_held": bool(detection.held_for_review),
+                    },
                 }
             )
             return {"status": "deleted", "event_id": event_id}
@@ -1749,8 +1753,10 @@ async def toggle_hide_event(
         detection = await repo.get_by_frigate_event(event_id)
         if detection:
             # Hiding ends a hold. Shown again, the capture may still owe BirdWeather its report.
-            await _follow_hold_decision(repo, detection, was_held=bool(detection.held_for_review))
-            await broadcaster.broadcast({"type": "detection_updated", "data": _detection_updated_payload(detection)})
+            was_held = before is not None and bool(before.columns["held_for_review"])
+            await _follow_hold_decision(repo, detection, was_held=was_held)
+            payload = _detection_updated_payload(detection, overrides={"was_held": was_held})
+            await broadcaster.broadcast({"type": "detection_updated", "data": payload})
 
         action = "hidden" if new_status else "unhidden"
         log.info(f"Detection {action}", event_id=event_id, is_hidden=new_status)
@@ -1795,12 +1801,16 @@ async def move_event_to_garden(event_id: str, auth: AuthContext = Depends(requir
     """
     from app.services.garden_domestic_service import garden_domestic_service
 
+    async with get_db() as db:
+        before = await DetectionRepository(db).get_by_frigate_event(event_id)
     capture_id = await garden_domestic_service.move_detection(event_id)
     invalidate_review_queue_cache()
     async with get_db() as db:
         detection = await DetectionRepository(db).get_by_frigate_event(event_id)
     if detection:
-        await broadcaster.broadcast({"type": "detection_updated", "data": _detection_updated_payload(detection)})
+        was_held = before is not None and bool(before.held_for_review)
+        payload = _detection_updated_payload(detection, overrides={"was_held": was_held})
+        await broadcaster.broadcast({"type": "detection_updated", "data": payload})
     log.info("Detection moved to Garden", event_id=event_id, capture_id=capture_id)
     return MoveToGardenResponse(event_id=event_id, capture_id=capture_id)
 
@@ -2260,10 +2270,12 @@ async def undo_review_decision(
         async with get_db() as db:
             await _follow_hold_decision(DetectionRepository(db), capture, was_held=False)
     invalidate_review_queue_cache()
+    # A hidden capture was already out of the history, so only the other decisions take one out of it.
+    left_history = bool(capture.held_for_review) and result.kind != "hide"
     await broadcaster.broadcast(
         {
             "type": "detection_updated",
-            "data": _detection_updated_payload(capture, overrides={"left_history": bool(capture.held_for_review)}),
+            "data": _detection_updated_payload(capture, overrides={"left_history": left_history}),
         }
     )
     if result.blocked_list_changed:
@@ -3527,6 +3539,7 @@ async def bulk_delete_events(body: BulkDeleteRequest, auth: AuthContext = Depend
                         "data": {
                             "frigate_event": event_id,
                             "timestamp": serialize_api_datetime(detection.detection_time),
+                            "was_held": bool(detection.held_for_review),
                         },
                     }
                 )

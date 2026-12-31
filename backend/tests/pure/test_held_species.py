@@ -72,6 +72,21 @@ def test_two_species_that_share_a_common_name_are_told_apart():
     assert _held(SpeciesNames("Robin", scientific_name="Turdus migratorius"), AMERICAN_ROBIN, catalogue=catalogue)
 
 
+def test_two_known_taxon_ids_tell_birds_apart_when_the_catalogue_cannot():
+    """Both are called Robin, and neither scientific name is in the catalogue."""
+    european = SpeciesNames("Robin", scientific_name="Erithacus rubecula", common_name="Robin", taxa_id=13094)
+    assert not _held(european, AMERICAN_ROBIN, catalogue={})
+    assert not _held(SpeciesNames("Robin", common_name="Robin", taxa_id=13094), AMERICAN_ROBIN)
+
+    # One id alone settles nothing, so the shared name still counts.
+    assert _held(SpeciesNames("Robin", common_name="Robin"), AMERICAN_ROBIN, catalogue={})
+
+
+def test_a_species_that_changed_its_taxon_id_is_still_the_catalogues_one_bird():
+    renamed = SpeciesNames("Carduelis pinus", scientific_name="Carduelis pinus", taxa_id=9999)
+    assert _held(renamed, PINE_SISKIN)
+
+
 def test_matching_returns_every_entry_that_names_the_bird_so_unmarking_leaves_none():
     synonym = BlockedSpeciesEntry(scientific_name="Carduelis pinus", common_name=None, taxa_id=None)
     found = matching_entries(

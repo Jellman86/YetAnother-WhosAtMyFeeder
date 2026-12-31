@@ -98,6 +98,34 @@ async def test_a_failed_seal_deletes_no_capture_but_the_rest_of_cleanup_runs_and
     assert "retention_paused_daily_totals" in reasons
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("by", ["schedule", "Purge old records"])
+async def test_a_capture_held_for_review_keeps_its_record_and_photo_and_is_not_previewed(history, monkeypatch, by):
+    path, media_cleanup = history
+    async with aiosqlite.connect(path) as db:
+        await db.execute("UPDATE detections SET held_for_review = 1 WHERE frigate_event = 'aged-1'")
+        await db.commit()
+    preview = await settings_router.get_maintenance_stats(retention_days=30, auth=None)
+    assert (preview["detections_to_cleanup"], preview["preview_detections_to_cleanup"]) == (2, 2)
+
+    if by == "schedule":
+        await main_module.run_cleanup()
+    else:
+        assert (await settings_router.run_cleanup(auth=None))["deleted_count"] == 2
+        media_cleanup.return_value = dict.fromkeys(
+            ("snapshots_deleted", "clips_deleted", "previews_deleted", "bytes_freed"), 0
+        )
+        monkeypatch.setattr(
+            "app.services.media_storage_service.media_storage_service.enforce_limits",
+            AsyncMock(return_value={"bytes_freed": 0}),
+        )
+        await settings_router.run_cache_cleanup(auth=None)
+
+    assert (await _state(path))[0] == 1
+    # Without its photo the owner could not decide what the bird was.
+    assert media_cleanup.await_args.kwargs["protected_snapshot_event_ids"] == {"aged-1"}
+
+
 def _enclosing_uses(predicate) -> list[str]:
     """``file:function`` for every call or SQL string in app code that ``predicate`` matches."""
     found = []

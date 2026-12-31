@@ -85,7 +85,12 @@ What you can do with a waiting capture:
 - **Not a bird, hide it**. It stays out of your history.
 
 **Undo** puts the capture back in the queue. A held capture waits however old it is, unlike the other
-captures in **Needs your call**, and can be opened from there or by its link.
+captures in **Needs your call**, and can be opened from there or by its link. History cleanup does not
+delete it or its photograph while it waits, and neither does the policy for events Frigate has lost.
+You can submit it to iNaturalist once you have confirmed or renamed it.
+
+When you decide about a capture so old that cleanup has already turned its day into
+[daily totals](favourites.md#daily-totals-keep-the-counts), the capture is added to that day's count.
 
 The hold follows the name the capture ends up with. If the video check renames a waiting capture to a
 species you do not hold, it joins your history without a decision; if the check renames a capture to
