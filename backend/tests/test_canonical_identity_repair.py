@@ -20,6 +20,7 @@ async def _create_detections_table(db: aiosqlite.Connection) -> None:
             frigate_event TEXT UNIQUE NOT NULL,
             camera_name TEXT NOT NULL,
             is_hidden BOOLEAN DEFAULT 0,
+            held_for_review BOOLEAN NOT NULL DEFAULT 0,
             frigate_score FLOAT,
             sub_label TEXT,
             manual_tagged BOOLEAN DEFAULT 0,

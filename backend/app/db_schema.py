@@ -112,6 +112,7 @@ Index(
     detections.c.is_hidden,
     detections.c.display_name,
     detections.c.detection_time,
+    detections.c.held_for_review,
     sqlite_where=text("is_hidden = 0 AND held_for_review = 0 AND TRIM(COALESCE(display_name, '')) != ''"),
 )
 Index(

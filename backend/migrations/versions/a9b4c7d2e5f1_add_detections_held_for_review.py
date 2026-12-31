@@ -7,7 +7,8 @@ confirms, renames or hides it. Existing captures get 0, so nothing already in hi
 - ``idx_detections_held_for_review`` lists the waiting captures without reading the rest.
 - ``idx_detections_visits_cover`` gains the new column as its last one. The visit and event lists
   now filter on it, and without it in the index every listed row would be read from the table.
-- ``idx_detections_visible_species_time`` leaves held captures out of the species ranking.
+- ``idx_detections_visible_species_time`` leaves held captures out of the species ranking. It also
+  carries the column: SQLite 3.47 and older read every row for a column that is only in its WHERE.
 - ``clear_held_for_review_when_decided`` ends the hold whenever a capture is confirmed or hidden,
   whichever statement does it.
 - ``birdweather_report_due`` remembers that a held capture has not been reported to BirdWeather.
@@ -52,7 +53,7 @@ PREVIOUS_RANKING_SQL = (
 )
 RANKING_SQL = (
     f"CREATE INDEX {RANKING_INDEX} "
-    "ON detections (is_hidden, display_name, detection_time) "
+    f"ON detections (is_hidden, display_name, detection_time, {HELD}) "
     f"WHERE is_hidden = 0 AND {HELD} = 0 AND TRIM(COALESCE(display_name, '')) != ''"
 )
 
