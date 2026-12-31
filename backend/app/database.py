@@ -4,12 +4,13 @@ import sqlite3
 import tempfile
 import asyncio
 import time
+import weakref
 import aiosqlite
 import structlog
 from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
-from contextlib import asynccontextmanager, contextmanager, closing
+from contextlib import asynccontextmanager, contextmanager, closing, suppress
 from contextvars import ContextVar
 from collections.abc import Callable, Coroutine
 from types import CodeType
@@ -647,10 +648,15 @@ class DatabasePool:
             try:
                 # Rollback any uncommitted transactions
                 await conn.rollback()
+                if conn in _interrupted_connections:
+                    await conn.execute_fetchall("SELECT 1")
+                    _interrupted_connections.discard(conn)
             except Exception as e:
                 if conn in self._all_connections:
-                    # Connection is corrupt, create a new one
-                    log.warning("Discarding corrupt connection", error=str(e))
+                    if conn in _interrupted_connections:
+                        log.info("Replacing a connection its cancelled read left interrupted")
+                    else:
+                        log.warning("Discarding corrupt connection", error=str(e))
                     closings = self._closings
                     self._all_connections.discard(conn)
                     await self._close_quietly(conn)
@@ -1080,6 +1086,12 @@ def pooled_connection_held() -> bool:
     return _acquire_depth.get() > 0
 
 
+# Connections interrupted since they were last shown to work. An interrupt stays in force until every
+# statement on its connection has ended. A read cancelled just as SQLite answered leaves its answer
+# unread, and until that is collected everything run there fails, the next task's save included.
+_interrupted_connections: weakref.WeakSet[aiosqlite.Connection] = weakref.WeakSet()
+
+
 @asynccontextmanager
 async def interrupt_if_cancelled(db: aiosqlite.Connection):
     """Stop the running query when the task reading it is cancelled. For reads only.
@@ -1092,7 +1104,10 @@ async def interrupt_if_cancelled(db: aiosqlite.Connection):
     try:
         yield
     except asyncio.CancelledError:
-        await db.interrupt()
+        _interrupted_connections.add(db)
+        # A pool that closed meanwhile has closed the connection too, and has nothing left to stop.
+        with suppress(ValueError, sqlite3.Error):
+            await db.interrupt()
         raise
 
 

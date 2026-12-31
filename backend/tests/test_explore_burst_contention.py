@@ -14,6 +14,7 @@ from httpx import AsyncClient
 from app.config import settings
 from app.database import DatabasePool, get_db, interrupt_if_cancelled
 from app.main import app
+from app.repositories.detection_repository import DetectionRepository
 from app.repositories.explorer_facet_repository import ExplorerFacetRepository
 from app.repositories.visit_repository import VisitPage, VisitRepository
 from app.services.list_read_cache import invalidate_list_read_caches, set_list_read_cache_enabled
@@ -136,6 +137,103 @@ async def test_a_caller_never_joins_a_read_that_is_being_stopped():
 
 
 @pytest.mark.asyncio
+async def test_two_reads_slower_than_their_browsers_wait_are_both_answered_in_the_end():
+    """Each gives way once. If they did so every time, both would start over for ever and neither would finish."""
+    cache = ReviewQueueCache(ttl_seconds=30.0)
+    running: list[str] = []
+    finish = asyncio.Event()
+
+    def ask(page: str) -> asyncio.Task[str]:
+        async def compute():
+            running.append(page)
+            await finish.wait()
+            return page
+
+        return asyncio.create_task(cache.get_or_compute((page,), compute))
+
+    async def give_up(caller: asyncio.Task[str]) -> None:
+        caller.cancel()
+        await asyncio.gather(caller, return_exceptions=True)
+
+    page_1 = ask("page 1")
+    await _until(lambda: running == ["page 1"])
+    page_2 = ask("page 2")
+    await asyncio.sleep(0)
+    await give_up(page_1)
+    await _until(lambda: running == ["page 1", "page 2"])
+    page_1 = ask("page 1")
+    await asyncio.sleep(0)
+    await give_up(page_2)
+    await _until(lambda: running == ["page 1", "page 2", "page 1"])
+    page_2 = ask("page 2")
+    await asyncio.sleep(0)
+    await give_up(page_1)
+    finish.set()
+
+    async with asyncio.timeout(PROMPT_SECONDS):
+        assert await page_2 == "page 2"
+        assert await ask("page 1") == "page 1"
+    assert running == ["page 1", "page 2", "page 1", "page 2"]
+
+
+@pytest.mark.asyncio
+async def test_a_read_cancelled_as_its_answer_arrives_leaves_a_connection_that_can_save(tmp_path):
+    """SQLite's interrupt outlives the read while its unread answer does, and fails whatever runs next."""
+    pool = DatabasePool(str(tmp_path / "history.db"), pool_size=1)
+    await pool.initialize()
+    try:
+        connection = await pool.acquire("setup")
+        await connection.execute("CREATE TABLE seen (name TEXT)")
+        await connection.executemany("INSERT INTO seen VALUES (?)", [("Robin",)] * 50)
+        await connection.commit()
+        await pool.release(connection)
+
+        async def read():
+            held = await pool.acquire("read")
+            try:
+                async with interrupt_if_cancelled(held):
+                    await held.execute("SELECT name FROM seen")
+            finally:
+                await pool.release(held)
+
+        task = asyncio.create_task(read())
+        await asyncio.sleep(0)
+        # The loop stands still while SQLite answers, so the cancel is next in line behind the answer.
+        time.sleep(0.05)
+        asyncio.get_running_loop().call_soon(task.cancel)
+        # Holding the outcome keeps the unread answer alive, as an error report or the collector's delay does.
+        with pytest.raises(asyncio.CancelledError) as _outcome:
+            await task
+
+        connection = await pool.acquire("save")
+        await connection.execute("INSERT INTO seen VALUES ('Wren')")
+        await connection.commit()
+        assert await connection.execute_fetchall("SELECT COUNT(*) FROM seen") == [(51,)]
+        await pool.release(connection)
+        assert pool.get_status()["available_connections"] == 1
+    finally:
+        await pool.close_all()
+
+
+@pytest.mark.asyncio
+async def test_a_read_cancelled_after_the_pool_closed_is_still_cancelled(tmp_path):
+    pool = DatabasePool(str(tmp_path / "history.db"), pool_size=1)
+    await pool.initialize()
+    connection = await pool.acquire("read")
+
+    async def read():
+        async with interrupt_if_cancelled(connection):
+            await asyncio.sleep(30)
+
+    task = asyncio.create_task(read())
+    await asyncio.sleep(0)
+    await pool.close_all()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+@pytest.mark.asyncio
 async def test_a_cancelled_read_gives_its_connection_back_without_finishing_the_query(tmp_path):
     pool = DatabasePool(str(tmp_path / "history.db"), pool_size=1)
     await pool.initialize()
@@ -192,7 +290,14 @@ async def _abandon(port: int, path: str, started: asyncio.Event) -> None:
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("history_pool")
 @pytest.mark.parametrize(
-    "abandoned", ["/api/visits?limit=24&offset=0", "/api/events/filters?unit=visits&force_refresh=true"]
+    "abandoned",
+    [
+        "/api/visits?limit=24&offset=0",
+        "/api/visits/visit-1/captures",
+        "/api/events/count",
+        "/api/events/count?with_visit_count=true",
+        "/api/events/filters?unit=visits&force_refresh=true",
+    ],
 )
 async def test_the_next_page_does_not_wait_for_a_read_the_browser_gave_up_on(monkeypatch, abandoned):
     monkeypatch.delenv("YAWAMF_READ_CACHE", raising=False)
@@ -219,7 +324,22 @@ async def test_the_next_page_does_not_wait_for_a_read_the_browser_gave_up_on(mon
         await slow(self)
         return [{} for _ in facets]
 
+    async def visit_captures(self, visit_id, **_):
+        await slow(self)
+        return [], 0
+
+    async def capture_and_visit_counts(self, **_):
+        await slow(self)
+        return 0, 0
+
+    async def get_count(self, **_):
+        await slow(self)
+        return 0
+
     monkeypatch.setattr(VisitRepository, "list_visits", list_visits)
+    monkeypatch.setattr(VisitRepository, "visit_captures", visit_captures)
+    monkeypatch.setattr(VisitRepository, "capture_and_visit_counts", capture_and_visit_counts)
+    monkeypatch.setattr(DetectionRepository, "get_count", get_count)
     monkeypatch.setattr(ExplorerFacetRepository, "facet_counts", facet_counts)
     try:
         async with _served() as port, AsyncClient(base_url=f"http://127.0.0.1:{port}") as client:

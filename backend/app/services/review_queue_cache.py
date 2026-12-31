@@ -15,8 +15,9 @@ _monotonic = time.monotonic
 class _Flight:
     """One in-flight computation and the callers still waiting for it."""
 
-    def __init__(self, generation: int) -> None:
+    def __init__(self, generation: int, key: tuple[Any, ...]) -> None:
         self.generation = generation
+        self.key = key
         self.waiters = 0
         #: Its turn has come: it holds the gate and is computing.
         self.computing = False
@@ -32,8 +33,10 @@ class ReviewQueueCache:
     an invalidation has superseded it, so a burst of edits cannot leave several
     database reads running after their callers have gone, or when another read
     is waiting for its turn, so a page somebody asked for never queues behind
-    one the browser gave up on (#1390). Otherwise it is finished and kept: a
-    browser that timed out finds the answer when it asks again.
+    one the browser gave up on (#1390). A read gives way like that only once:
+    two pages slower than their browsers' patience would otherwise stop each
+    other for ever. Otherwise it is finished and kept: a browser that timed out
+    finds the answer when it asks again.
     """
 
     def __init__(
@@ -48,6 +51,8 @@ class ReviewQueueCache:
         self._in_flight: dict[tuple[int, tuple[Any, ...]], _Flight] = {}
         #: Every computation not finished yet, superseded ones included.
         self._unfinished: set[_Flight] = set()
+        #: Reads stopped to let another have its turn, and not answered since.
+        self._gave_way: set[tuple[Any, ...]] = set()
         self._generation = 0
         self._compute_gate = asyncio.Semaphore(1)
         self._active_computes = 0
@@ -70,13 +75,18 @@ class ReviewQueueCache:
             oldest_key = next(iter(self._entries))
             self._entries.pop(oldest_key, None)
         self._entries[key] = (now, value)
+        self._gave_way.discard(key)
 
     def _cancel_if_abandoned(self, flight: _Flight) -> None:
         task = flight.task
         if flight.waiters > 0 or task is None or task.done():
             return
-        if flight.generation == self._generation and not self._turn_wanted():
-            return
+        if flight.generation == self._generation:
+            if flight.key in self._gave_way or not self._turn_wanted():
+                return
+            if len(self._gave_way) >= self._max_entries:
+                self._gave_way.clear()
+            self._gave_way.add(flight.key)
         # Out of reach first: a new caller must not join a computation that is stopping.
         for flight_key, joinable in list(self._in_flight.items()):
             if joinable is flight:
@@ -101,7 +111,7 @@ class ReviewQueueCache:
         flight_key = (generation, key)
         flight = self._in_flight.get(flight_key)
         if flight is None or flight.task is None or flight.task.done():
-            flight = _Flight(generation)
+            flight = _Flight(generation, key)
             self._in_flight[flight_key] = flight
             self._unfinished.add(flight)
 
@@ -148,6 +158,7 @@ class ReviewQueueCache:
         """Drop cached entries and stop computations nobody is waiting for."""
         self._generation += 1
         self._entries.clear()
+        self._gave_way.clear()
         abandoned = list(self._in_flight.values())
         self._in_flight.clear()
         for flight in abandoned:
