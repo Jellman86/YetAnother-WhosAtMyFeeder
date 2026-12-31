@@ -68,7 +68,7 @@ def _snapshot(
     duration: float = 0.5,
     max_size_mb: int = 56320,
     per_species_maximum: int = 1500,
-    total_bytes_after: int = 32 * 1024 * 1024 * 1024,
+    total_bytes_after: int | None = 32 * 1024 * 1024 * 1024,
     write_generation: int = 10,
     bytes_written: int = 1000,
     dir_mtimes: tuple[int | None, ...] = (1, 2, 3, 4),
@@ -76,7 +76,6 @@ def _snapshot(
 ) -> LimitSweepSnapshot:
     return LimitSweepSnapshot(
         started_monotonic=started,
-        finished_monotonic=started + duration,
         duration_seconds=duration,
         max_size_mb=max_size_mb,
         per_species_maximum=per_species_maximum,
@@ -325,3 +324,90 @@ def test_limit_sweep_respects_base_interval_override_above_one_hour():
         base_interval_seconds=7200.0,
     )
     assert at_override.should_run is True
+
+
+GIB = 1024 * 1024 * 1024
+
+
+def _decide_under_pressure(last: LimitSweepSnapshot, *, written: int, elapsed: float = 600.0):
+    return decide_limit_sweep(
+        now=last.started_monotonic + elapsed,
+        last=last,
+        max_size_mb=last.max_size_mb,
+        per_species_maximum=last.per_species_maximum,
+        current_write_generation=last.write_generation_at_start + 1,
+        current_bytes_written=last.bytes_written_at_start + written,
+        current_dir_mtimes=(9, 2, 3, 4),
+    )
+
+
+def test_a_cache_trimmed_to_its_limit_keeps_the_backoff_until_it_grows_by_two_percent():
+    # Trimming stops just under the limit, so the space left is a few bytes and any photo would use it up.
+    cap = 55 * GIB
+    last = _snapshot(duration=24.0, max_size_mb=55 * 1024, per_species_maximum=0, total_bytes_after=cap - 4096)
+
+    ordinary = _decide_under_pressure(last, written=200 * 1024 * 1024)
+    assert ordinary.should_run is False
+    assert ordinary.reason == "adaptive_backoff"
+
+    assert _decide_under_pressure(last, written=cap // 50 - 1).should_run is False
+    grown = _decide_under_pressure(last, written=cap // 50)
+    assert grown.should_run is True
+    assert grown.reason == "byte_budget_pressure"
+
+
+def test_protected_media_over_the_limit_uses_the_same_growth_floor_as_a_full_cache():
+    cap = 55 * GIB
+    over = _snapshot(duration=24.0, max_size_mb=55 * 1024, per_species_maximum=0, total_bytes_after=cap + 3 * GIB)
+    assert _decide_under_pressure(over, written=cap // 50 - 1).should_run is False
+    assert _decide_under_pressure(over, written=cap // 50).should_run is True
+
+
+def test_the_growth_floor_is_never_below_one_mebibyte():
+    mebibyte = 1024 * 1024
+    last = _snapshot(duration=24.0, max_size_mb=10, per_species_maximum=0, total_bytes_after=10 * mebibyte - 100)
+    assert _decide_under_pressure(last, written=mebibyte - 1).should_run is False
+    assert _decide_under_pressure(last, written=mebibyte).should_run is True
+
+
+def test_a_tick_a_hair_before_the_interval_still_counts_as_due():
+    last = _snapshot(started=1000.0, duration=0.4)
+    due = decide_limit_sweep(
+        now=1299.9999,
+        last=last,
+        max_size_mb=56320,
+        per_species_maximum=1500,
+        current_write_generation=11,
+        current_bytes_written=5000,
+        current_dir_mtimes=(1, 2, 3, 4),
+    )
+    assert due.should_run is True
+
+
+def test_a_failed_sweep_is_retried_after_its_backoff_and_never_treated_as_idle():
+    fast_failure = _snapshot(duration=0.2, total_bytes_after=None)
+    slow_failure = _snapshot(duration=24.0, total_bytes_after=None)
+
+    def decide(last: LimitSweepSnapshot, elapsed: float):
+        # Nothing was written since: an ordinary sweep would now wait for the hourly pass.
+        return decide_limit_sweep(
+            now=last.started_monotonic + elapsed,
+            last=last,
+            max_size_mb=last.max_size_mb,
+            per_species_maximum=last.per_species_maximum,
+            current_write_generation=last.write_generation_at_start,
+            current_bytes_written=last.bytes_written_at_start,
+            current_dir_mtimes=last.dir_mtimes_after,
+        )
+
+    assert decide(fast_failure, 300.0).should_run is True
+    assert decide(slow_failure, 300.0).should_run is False
+    assert decide(slow_failure, 2700.0).should_run is False
+    assert decide(slow_failure, 2880.0).should_run is True
+
+
+def test_a_failed_sweep_wakes_early_after_the_growth_floor_because_the_space_left_is_unknown():
+    cap = 55 * GIB
+    last = _snapshot(duration=24.0, max_size_mb=55 * 1024, per_species_maximum=0, total_bytes_after=None)
+    assert _decide_under_pressure(last, written=cap // 50 - 1).should_run is False
+    assert _decide_under_pressure(last, written=cap // 50).should_run is True

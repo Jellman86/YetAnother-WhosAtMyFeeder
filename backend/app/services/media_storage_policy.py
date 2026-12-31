@@ -12,20 +12,23 @@ DEFAULT_SLOW_SWEEP_THRESHOLD_SECONDS = 5.0
 DEFAULT_SWEEP_BACKOFF_MULTIPLIER = 120.0
 # Cap duty cycle at <= 10% even when byte-budget pressure wakes a slow host early.
 EARLY_WAKE_DURATION_MULTIPLIER = 10.0
-# When protected media already exceeds max_size_mb, require meaningful extra
-# growth before waking early out of adaptive backoff.
-OVER_BUDGET_EARLY_WAKE_FRACTION = 0.10
-OVER_BUDGET_EARLY_WAKE_MIN_BYTES = 1024 * 1024
+# A sweep trims a full cache to just under max_size_mb, so the space left is no guide there: the
+# next photo would use it up and wake a slow sweep on every tick. Require this much growth first.
+EARLY_WAKE_MIN_GROWTH_FRACTION = 0.02
+EARLY_WAKE_MIN_GROWTH_BYTES = 1024 * 1024
+# Clock rounding can land a tick a hair before its interval. Counting that as early would skip a
+# whole tick and double the gap.
+SCHEDULE_ROUNDING_SECONDS = 0.5
 
 
 @dataclass(frozen=True)
 class LimitSweepSnapshot:
     started_monotonic: float
-    finished_monotonic: float
     duration_seconds: float
     max_size_mb: int
     per_species_maximum: int
-    total_bytes_after: int
+    # None when the sweep failed: nothing is known about the cache it left behind.
+    total_bytes_after: int | None
     write_generation_at_start: int
     bytes_written_at_start: int
     dir_mtimes_after: tuple[int | None, ...]
@@ -87,12 +90,13 @@ def decide_limit_sweep(
         slow_threshold_seconds=slow_threshold_seconds,
         backoff_multiplier=backoff_multiplier,
     )
-    elapsed = max(0.0, now - last.started_monotonic)
+    elapsed = max(0.0, now - last.started_monotonic) + SCHEDULE_ROUNDING_SECONDS
+    failed = last.total_bytes_after is None
 
     cache_modified = (current_write_generation != last.write_generation_at_start) or (
         current_dir_mtimes != last.dir_mtimes_after
     )
-    if not cache_modified and not last.had_active_writes_at_sweep:
+    if not cache_modified and not last.had_active_writes_at_sweep and not failed:
         idle_interval = max(adaptive_interval, idle_interval_seconds)
         if elapsed >= idle_interval:
             return LimitSweepDecision(True, "idle_interval_elapsed", idle_interval)
@@ -104,14 +108,12 @@ def decide_limit_sweep(
     if max_size_mb > 0:
         max_bytes = max_size_mb * 1024 * 1024
         bytes_written_delta = max(0, current_bytes_written - last.bytes_written_at_start)
-        headroom = max_bytes - last.total_bytes_after
-        if headroom > 0:
-            early_wake_bytes = headroom
-        else:
-            early_wake_bytes = max(
-                int(max_bytes * OVER_BUDGET_EARLY_WAKE_FRACTION),
-                OVER_BUDGET_EARLY_WAKE_MIN_BYTES,
-            )
+        headroom = 0 if last.total_bytes_after is None else max_bytes - last.total_bytes_after
+        early_wake_bytes = max(
+            headroom,
+            int(max_bytes * EARLY_WAKE_MIN_GROWTH_FRACTION),
+            EARLY_WAKE_MIN_GROWTH_BYTES,
+        )
         early_wake_cooldown = min(
             adaptive_interval,
             max(DEFAULT_LIMIT_SWEEP_INTERVAL_SECONDS, last.duration_seconds * EARLY_WAKE_DURATION_MULTIPLIER),

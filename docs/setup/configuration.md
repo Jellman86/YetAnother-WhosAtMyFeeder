@@ -652,16 +652,33 @@ history, are in [Maintenance](#maintenance). Telemetry, what leaves this install
     photograph while their alternate photos and clips are removed; once only that photograph is
     left they no longer count towards the number.
 
-  Limits run at startup, when **Clear cached files** is used, and on a background schedule. When
-  sweeps are fast and new media is written, limit checks run every five minutes (or the interval
-  set by `MEDIA_STORAGE_LIMIT_SWEEP_INTERVAL_SECONDS`). When no new cache files have been written,
-  redundant five-minute walks are skipped and checks fall back to hourly. If a sweep takes 5
-  seconds or longer on a large or slow cache, the next scheduled limit sweep backs off
-  proportionally up to one hour, while still waking on the next five-minute tick when limits are
-  tightened or new writes reach the remaining byte budget. The budget and species maximum take
-  priority over the minimum kept through age cleanup. Orphaned published files are retried on
-  startup and hourly when both limits are `0`; active writes, referenced files and favourite
-  archives are protected.
+  Limits are applied at startup, when you use **Clear cached files**, and by a storage check in the
+  background. The budget and species maximum take priority over the minimum kept through age cleanup.
+  How often the background check runs depends on your cache:
+
+  - **Every five minutes** while new photos or video are being saved and a check takes less than
+    5 seconds. `MEDIA_STORAGE_LIMIT_SWEEP_INTERVAL_SECONDS` changes this interval.
+  - **Every hour** when nothing new has been saved.
+  - **Less often on a large cache or slow disk.** After a check that takes 5 seconds or longer, the
+    next one waits 120 times as long as that check took, up to an hour. A 5-second check is followed
+    by a 10-minute wait, a 24-second check by about 50 minutes, and anything from 30 seconds by an
+    hour. A check that fails waits by the same rule.
+  - **Within five minutes** when you turn a limit on or lower it.
+  - **Sooner than its wait** when new files have filled the space left under the storage limit and add
+    up to at least 2% of it (never less than 1 MiB). It still starts no sooner than five minutes after
+    the last check, or ten times as long as that check took if that is longer.
+
+  **Between checks the cache can go over its limits.** It can pass the storage limit by 2% of it (about
+  1.1 GB of a 55 GB limit), plus whatever is saved before the next check may start: up to five minutes
+  of new files when a check takes 30 seconds or less, and up to 15 minutes when it takes 90
+  seconds. **Limit captures per species with photos and video** has no early check, so on a slow cache
+  a species can stay over its number for up to an hour. Use **Clear cached files** to apply both limits
+  at once.
+
+  Leftover files of deleted captures are removed by the same check, or at startup and every hour when
+  both limits are `0`. Files being written, files whose capture still exists and favourite archives are
+  protected. If a photo's or clip's `.meta.json` file is there but cannot be read, all cached media
+  under that capture's name is kept until it can be.
 
   Environment equivalents are `MEDIA_CACHE__AUTOMATIC_MULTI_BIRD_SCAN=true|false`,
   `MEDIA_CACHE__BIRD_SCAN_MODE=standard|intensive`,

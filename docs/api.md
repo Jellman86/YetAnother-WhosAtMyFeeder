@@ -2169,11 +2169,14 @@ return 422. It does not reclassify saved detections or wait indefinitely for an 
   `media_cache_bird_scan_mode` accepts `standard` or `intensive`.
 
 Published ordinary cache files left after a capture deletion are retried on startup
-and hourly when optional limits are off, or during scheduled limit sweeps when limits
-are enabled. Limit sweeps run every five minutes on fast hosts with new writes, skip
-idle ticks up to an hour when nothing has been written, and back off proportionally up
-to an hour after slow sweeps (5 s or longer) while waking on the next five-minute tick
-if limits tighten or new writes reach the remaining byte budget. Photographs and generated visit media no
+and hourly when optional limits are off, or by the background limit check when limits
+are on. That check runs every five minutes while new media is saved, hourly when none is,
+and after a check of 5 seconds or longer waits 120 times its duration, up to an hour. It
+runs within five minutes of a limit being lowered, and early when new media fills the space
+left under `media_cache_max_size_mb` and adds up to at least 2% of it. Between checks the
+cache can pass that limit by 2% plus what is saved before the next check may start, and a
+species can pass `media_cache_per_species_maximum` for up to an hour
+([when limits are applied](setup/configuration.md#data)). Photographs and generated visit media no
 longer have an enable/disable cache switch. Active media
 writers and current parent records protect their files; failed local cleanup is retried
 on the next pass. Favourite archives and hidden temporary files are outside this sweep.

@@ -32,20 +32,20 @@ def test_a_repeat_sweep_does_not_reread_an_unchanged_sidecar(cache_dirs):
     meta = snapshots / "variant_file.jpg.meta.json"
     meta.write_text('{"event_id": "evt-meta"}', encoding="utf-8")
     reads: list[str] = []
-    real = cache_module.cache_file_event_id
+    real = cache_module.read_cache_file_event_id
 
     def counting(path):
         reads.append(path.name)
         return real(path)
 
-    with patch.object(cache_module, "cache_file_event_id", counting):
-        first_sizes, first_files = MediaStorageService._inventory()
-        second_sizes, _second_files = MediaStorageService._inventory()
+    with patch.object(cache_module, "read_cache_file_event_id", counting):
+        first = MediaStorageService._scan_inventory()
+        second = MediaStorageService._scan_inventory()
 
     assert reads == ["variant_file.jpg.meta.json"]
-    assert first_sizes == second_sizes
-    assert set(first_sizes) == {"evt-meta"}
-    assert len(first_files["evt-meta"]) == 2
+    assert first.sizes == second.sizes
+    assert set(first.sizes) == {"evt-meta"}
+    assert len(first.files["evt-meta"]) == 2
 
 
 def test_a_changed_sidecar_is_reread_and_a_removed_one_is_forgotten(cache_dirs):
@@ -54,20 +54,19 @@ def test_a_changed_sidecar_is_reread_and_a_removed_one_is_forgotten(cache_dirs):
     photo.write_bytes(b"photo")
     meta = snapshots / "variant_file.jpg.meta.json"
     meta.write_text('{"event_id": "evt-meta"}', encoding="utf-8")
-    MediaStorageService._inventory()
+    MediaStorageService._scan_inventory()
 
     meta.write_text('{"event_id": "evt-renamed"}', encoding="utf-8")
     bumped = time.time() + 5
     # Same-length replacements can share a size. The mtime has to move too.
     os.utime(meta, (bumped, bumped))
 
-    sizes, _files = MediaStorageService._inventory()
-    assert set(sizes) == {"evt-renamed"}
+    assert set(MediaStorageService._scan_inventory().sizes) == {"evt-renamed"}
 
     meta.unlink()
-    sizes, files = MediaStorageService._inventory()
-    assert set(sizes) == {"variant_file"}
-    assert files["variant_file"] == [photo]
+    scan = MediaStorageService._scan_inventory()
+    assert set(scan.sizes) == {"variant_file"}
+    assert scan.files["variant_file"] == [photo]
     assert MediaStorageService._meta_event_id_cache == {}
 
 
@@ -79,7 +78,7 @@ def test_a_long_scan_yields_briefly(cache_dirs, monkeypatch):
     monkeypatch.setattr(storage_module, "META_CACHE_YIELD_EVERY", 1)
     monkeypatch.setattr(storage_module.time, "sleep", slept.append)
 
-    MediaStorageService._inventory()
+    MediaStorageService._scan_inventory()
 
     assert slept
     assert all(pause == storage_module.META_CACHE_YIELD_SECONDS for pause in slept)

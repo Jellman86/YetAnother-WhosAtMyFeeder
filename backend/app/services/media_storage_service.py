@@ -3,7 +3,7 @@
 import asyncio
 from collections import defaultdict
 from contextlib import AsyncExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 import math
 import os
@@ -79,9 +79,18 @@ class _InventoryScan:
     files: dict[str, list[Path]]
     photo_sizes: dict[str, int]
     manual_selected: set[str]
+    # Visits holding a file whose sidecar is there but cannot be read, so its owner is only a guess.
+    unreadable: set[str]
     age_staged: list[Path]
     staged_deletions: list[Path]
     kept_copies: list[Path]
+
+    def without(self, event_ids: set[str]) -> "_InventoryScan":
+        return replace(
+            self,
+            sizes={event_id: size for event_id, size in self.sizes.items() if event_id not in event_ids},
+            files={event_id: paths for event_id, paths in self.files.items() if event_id not in event_ids},
+        )
 
 
 class MediaStorageService:
@@ -148,15 +157,25 @@ class MediaStorageService:
                     reason=decision.reason,
                     effective_interval_seconds=round(decision.effective_interval_seconds, 1),
                 )
+                await self._return_set_aside_media()
                 return None
-            return await self.enforce_limits()
+            return await self.enforce_limits(scheduled_at=current)
         self._last_limit_sweep = None
         if (
             self._last_orphan_recovery_monotonic is None
             or (current - self._last_orphan_recovery_monotonic) >= self.orphan_recovery_interval_seconds
         ):
             return await self.recover_orphaned_media()
+        await self._return_set_aside_media()
         return None
+
+    async def _return_set_aside_media(self) -> None:
+        """A photo set aside by an interrupted cleanup is hidden until it goes back, so it never waits for a sweep."""
+        media = cache_module.media_cache
+        if not media.set_aside_pending_count:
+            return
+        async with media.housekeeping_lock:
+            await self._return_interrupted_age_cleanup()
 
     async def _loop(self) -> None:
         while True:
@@ -182,7 +201,6 @@ class MediaStorageService:
     # Unreadable or corrupt sidecars are never cached so fail-closed stays live.
     _manual_selection_cache: dict[str, tuple[int, int, int, bool]] = {}
     _meta_cache_lock = threading.Lock()
-    _inventory_capture = threading.local()
 
     @staticmethod
     def _meta_cache_key(path: Path) -> str:
@@ -199,18 +217,21 @@ class MediaStorageService:
         *,
         cache_key: str | None = None,
     ) -> str:
-        """Event id for one sidecar, without re-reading it while mtime and size match."""
+        """Event id for one sidecar, without re-reading it while mtime and size match.
+
+        Raises ``OSError`` for a sidecar that is there but cannot be read; that is never cached.
+        """
         if stat_result is None:
             try:
                 stat_result = meta_path.stat()
             except FileNotFoundError:
-                return cache_module.cache_file_event_id(meta_path)
+                return cache_module.read_cache_file_event_id(meta_path)
         key = cache_key if cache_key is not None else cls._meta_cache_key(meta_path)
         seen_meta.add(key)
         cached = cache_snapshot.get(key)
         if cached is not None and cached[0] == stat_result.st_mtime_ns and cached[1] == stat_result.st_size:
             return cached[2]
-        event_id = cache_module.cache_file_event_id(meta_path)
+        event_id = cache_module.read_cache_file_event_id(meta_path)
         updated_meta[key] = (stat_result.st_mtime_ns, stat_result.st_size, event_id)
         return event_id
 
@@ -255,6 +276,7 @@ class MediaStorageService:
         files: dict[str, list[Path]] = defaultdict(list)
         photo_sizes: dict[str, int] = defaultdict(int)
         manual_selected: set[str] = set()
+        unreadable: set[str] = set()
         age_staged: list[Path] = []
         staged_deletions: list[Path] = []
         kept_copies: list[Path] = []
@@ -351,14 +373,18 @@ class MediaStorageService:
                     event_id = meta_event_ids.get(meta_name)
                     if event_id is None:
                         meta_path = path if is_meta else directory / meta_name
-                        event_id = cls._event_id_from_sidecar(
-                            meta_path,
-                            meta_stats.get(meta_name),
-                            cache_snapshot,
-                            updated_meta,
-                            seen_meta,
-                            cache_key=f"{norm_dir}{os.sep}{meta_name}",
-                        )
+                        try:
+                            event_id = cls._event_id_from_sidecar(
+                                meta_path,
+                                meta_stats.get(meta_name),
+                                cache_snapshot,
+                                updated_meta,
+                                seen_meta,
+                                cache_key=f"{norm_dir}{os.sep}{meta_name}",
+                            )
+                        except OSError:
+                            event_id = cache_module.cache_name_event_id(name)
+                            unreadable.add(event_id)
                         meta_event_ids[meta_name] = event_id
                 else:
                     event_id = cache_module.cache_name_event_id(name)
@@ -424,35 +450,22 @@ class MediaStorageService:
             cls._manual_selection_cache.update(updated_manual_meta)
             for stale in [key for key in cls._manual_selection_cache if key not in seen_manual_meta]:
                 cls._manual_selection_cache.pop(stale, None)
+        cls._log_unreadable_sidecars(unreadable)
         return _InventoryScan(
             sizes=dict(sizes),
             files=dict(files),
             photo_sizes=dict(photo_sizes),
             manual_selected=manual_selected,
+            unreadable=unreadable,
             age_staged=age_staged,
             staged_deletions=staged_deletions,
             kept_copies=kept_copies,
         )
 
-    @classmethod
-    def _inventory(cls) -> tuple[dict[str, int], dict[str, list[Path]]]:
-        scan = cls._scan_inventory()
-        if getattr(cls._inventory_capture, "active", False):
-            cls._inventory_capture.scan = scan
-        return scan.sizes, scan.files
-
-    def _run_inventory_with_scan(self) -> tuple[dict[str, int], dict[str, list[Path]], _InventoryScan | None]:
-        self._inventory_capture.active = True
-        self._inventory_capture.scan = None
-        try:
-            sizes, files = self._inventory()
-            scan = self._inventory_capture.scan
-        finally:
-            self._inventory_capture.active = False
-            self._inventory_capture.scan = None
-        if scan is not None and scan.sizes is sizes and scan.files is files:
-            return sizes, files, scan
-        return sizes, files, None
+    @staticmethod
+    def _log_unreadable_sidecars(event_ids: set[str]) -> None:
+        if event_ids:
+            log.warning("Could not read some cache sidecars; keeping their media", visits=len(event_ids))
 
     @classmethod
     def _orphan_inventory(
@@ -464,10 +477,12 @@ class MediaStorageService:
         Any file whose filename-derived visit ID is already in ``valid_ids`` is guaranteed not to be
         an orphan because ``possible_cache_owners`` always includes the filename-derived owner. Only
         files whose filename-derived ID is absent from ``valid_ids`` resolve their ``.meta.json``
-        sidecars before candidate deletion. Hidden recovery files (age-staged, staged deletions, and
-        kept copies) are collected in the same pass.
+        sidecars before candidate deletion. A visit with a sidecar that cannot be read is left out:
+        the file may belong to a capture that still exists. Hidden recovery files (age-staged, staged
+        deletions, and kept copies) are collected in the same pass.
         """
         orphan_files: dict[str, list[Path]] = defaultdict(list)
+        unreadable: set[str] = set()
         scanned_event_ids: set[str] = set()
         age_staged: list[Path] = []
         staged_deletions: list[Path] = []
@@ -518,7 +533,7 @@ class MediaStorageService:
                 try:
                     if not entry.is_file():
                         continue
-                except FileNotFoundError:
+                except OSError:
                     continue
                 name = entry.name
                 path = Path(entry.path)
@@ -528,14 +543,18 @@ class MediaStorageService:
                     event_id = meta_event_ids.get(meta_name)
                     if event_id is None:
                         meta_path = path if is_meta else directory / meta_name
-                        event_id = cls._event_id_from_sidecar(
-                            meta_path,
-                            None,
-                            cache_snapshot,
-                            updated_meta,
-                            seen_meta,
-                            cache_key=f"{norm_dir}{os.sep}{meta_name}",
-                        )
+                        try:
+                            event_id = cls._event_id_from_sidecar(
+                                meta_path,
+                                None,
+                                cache_snapshot,
+                                updated_meta,
+                                seen_meta,
+                                cache_key=f"{norm_dir}{os.sep}{meta_name}",
+                            )
+                        except OSError:
+                            event_id = cache_module.cache_name_event_id(name)
+                            unreadable.add(event_id)
                         meta_event_ids[meta_name] = event_id
                 else:
                     event_id = cache_module.cache_name_event_id(name)
@@ -546,6 +565,9 @@ class MediaStorageService:
         if updated_meta:
             with cls._meta_cache_lock:
                 cls._meta_event_id_cache.update(updated_meta)
+        cls._log_unreadable_sidecars(unreadable)
+        for event_id in unreadable:
+            orphan_files.pop(event_id, None)
         return dict(orphan_files), len(scanned_event_ids), age_staged, staged_deletions, kept_copies
 
     @staticmethod
@@ -568,23 +590,11 @@ class MediaStorageService:
         """A generated variant name may also be a supported literal visit ID."""
         return cache_module.possible_cache_owners(event_id, paths)
 
-    @staticmethod
-    def _photo_protection_inventory(files: dict[str, list[Path]]) -> tuple[dict[str, int], set[str]]:
-        photo_sizes: dict[str, int] = {}
-        manual_selected: set[str] = set()
-        for event_id, paths in files.items():
-            photo_bytes = 0
-            for path in paths:
-                if cache_module.is_canonical_snapshot_file(event_id, path):
-                    try:
-                        photo_bytes += path.stat().st_size
-                    except FileNotFoundError:
-                        continue
-            if photo_bytes:
-                photo_sizes[event_id] = photo_bytes
-            if cache_module.has_manual_snapshot_selection(event_id):
-                manual_selected.add(event_id)
-        return photo_sizes, manual_selected
+    @classmethod
+    def _owners_of_every_visit(cls, files: dict[str, list[Path]]) -> tuple[dict[str, set[str]], list[str]]:
+        """Each visit's possible owners, and all of them sorted for one query. Reads every path, so run it off the loop."""
+        owners = {event_id: cls._possible_owners(event_id, paths) for event_id, paths in files.items()}
+        return owners, sorted(set().union(*owners.values()))
 
     @staticmethod
     async def _has_cached_media_parent(possible_owners: set[str]) -> bool:
@@ -788,11 +798,12 @@ class MediaStorageService:
 
     async def recover_orphaned_media(self) -> dict[str, int]:
         """Run locked orphan cleanup with full lifecycle guards for manual cache cleanup."""
-        started = _monotonic()
+        requested = _monotonic()
         async with cache_module.media_cache.housekeeping_lock:
+            started = _monotonic()
             stats, events_scanned = await self._run_orphan_recovery_locked()
         finished = _monotonic()
-        self._last_orphan_recovery_monotonic = started
+        self._last_orphan_recovery_monotonic = requested
         self._log_if_slow_sweep(
             "recover_orphaned_media",
             duration_seconds=round(finished - started, 3),
@@ -864,49 +875,37 @@ class MediaStorageService:
         ]
 
     async def _weigh_cached_visits(
-        self,
-        inventory: tuple[dict[str, int], dict[str, list[Path]]] | None = None,
-        photo_protection: tuple[dict[str, int], set[str]] | None = None,
+        self, scan: _InventoryScan | None = None
     ) -> tuple[list[CachedVisit], dict[str, list[Path]], dict[str, set[str]], set[str]]:
         """Every cached visit as the limits weigh it now: its files, possible owners and protection."""
-        if inventory is None:
-            sizes, files, scan = await asyncio.to_thread(self._run_inventory_with_scan)
-            if photo_protection is None and scan is not None:
-                photo_protection = (scan.photo_sizes, scan.manual_selected)
-        else:
-            sizes, files = inventory
-        if photo_protection is None:
-            photo_sizes, manual_selected = await asyncio.to_thread(self._photo_protection_inventory, files)
-        else:
-            photo_sizes, manual_selected = photo_protection
-        owners = {event_id: self._possible_owners(event_id, paths) for event_id, paths in files.items()}
+        if scan is None:
+            scan = await asyncio.to_thread(self._scan_inventory)
+        owners, every_owner = await asyncio.to_thread(self._owners_of_every_visit, scan.files)
         async with get_db() as db:
-            all_rows = await DetectionRepository(db).list_cached_media_visits(
-                sorted(set().union(*owners.values())) if owners else []
-            )
+            all_rows = await DetectionRepository(db).list_cached_media_visits(every_owner)
         visits = [
             CachedVisit(
                 event_id=row["event_id"],
                 species_key=row["species_key"],
                 detected_at=row["detected_at"],
-                bytes_on_disk=sizes[row["event_id"]],
+                bytes_on_disk=scan.sizes[row["event_id"]],
                 is_favorite=bool(row["is_favorite"]),
-                keep_photo=bool(row.get("owner_confirmed")) or (row["event_id"] in manual_selected),
-                photo_bytes=photo_sizes.get(row["event_id"], 0),
+                keep_photo=bool(row.get("owner_confirmed")) or (row["event_id"] in scan.manual_selected),
+                photo_bytes=scan.photo_sizes.get(row["event_id"], 0),
             )
             for row in all_rows
-            if row["event_id"] in sizes
+            if row["event_id"] in scan.sizes
         ]
         visits.extend(await self._garden_visits())
         # In-flight clip/frame commits must finish before their visit can be evicted.
-        protected = self._protected_event_ids()
+        protected = self._protected_event_ids() | scan.unreadable
         live_ids = {row["event_id"] for row in all_rows}
         protected.update(
             event_id
             for event_id, possible in owners.items()
             if possible & protected or (possible - {event_id}) & live_ids
         )
-        return visits, files, owners, protected
+        return visits, scan.files, owners, protected
 
     async def _evict_bird_visit(self, event_id: str, paths: list[Path], possible_owners: set[str]) -> int | None:
         media = cache_module.media_cache
@@ -923,10 +922,12 @@ class MediaStorageService:
                 self._evict_budget_visit(event_id, paths), name="media_budget_eviction"
             )
 
-    async def enforce_limits(self) -> dict[str, int]:
-        from app.services.garden_media_cache import garden_media_cache
+    async def enforce_limits(self, *, scheduled_at: float | None = None) -> dict[str, int]:
+        """Remove what the optional limits no longer allow, after orphan recovery.
 
-        started = _monotonic()
+        ``scheduled_at`` is the tick that asked for the sweep. The next one is paced from it, because
+        a start read a few milliseconds later makes the tick one interval on look early.
+        """
         result = {
             "visits_evicted": 0,
             "bytes_freed": 0,
@@ -934,13 +935,11 @@ class MediaStorageService:
             "orphan_clips_deleted": 0,
             "orphan_previews_deleted": 0,
         }
-        options = settings.media_cache
-        max_size_mb = options.max_size_mb
-        per_species_maximum = options.per_species_maximum
-        events_scanned = 0
         media = cache_module.media_cache
         async with media.housekeeping_lock:
-            if not (per_species_maximum or max_size_mb):
+            # Waiting for another cleanup is not work this sweep did, so the clock starts here.
+            started = _monotonic()
+            if not self._limits_enabled():
                 self._last_limit_sweep = None
                 orphan_stats, events_scanned = await self._run_orphan_recovery_locked()
                 result["bytes_freed"] += orphan_stats["bytes_freed"]
@@ -957,150 +956,24 @@ class MediaStorageService:
                     bytes_freed=result["bytes_freed"],
                 )
                 return result
-            write_generation_at_start = media.write_generation
-            bytes_written_at_start = media.bytes_written_total
-            had_active_writes = bool(self._protected_event_ids())
-            sizes, files, scan = await asyncio.to_thread(self._run_inventory_with_scan)
-            if scan is None:
-                await self._return_interrupted_age_cleanup()
-                staged_deletions = None
-                kept_copies = None
-                photo_protection = None
-            else:
-                if scan.age_staged or media.set_aside_pending_count:
-                    await self._return_interrupted_age_cleanup()
-                    sizes, files, scan = await asyncio.to_thread(self._run_inventory_with_scan)
-                elif not scan.kept_copies:
-                    media._sync_kept_copies_count(0)
-                if scan is None:
-                    staged_deletions = None
-                    kept_copies = None
-                    photo_protection = None
-                else:
-                    staged_deletions = scan.staged_deletions
-                    kept_copies = scan.kept_copies
-                    photo_protection = (scan.photo_sizes, scan.manual_selected)
-            events_scanned = len(files)
-            deleted_event_ids: set[str] = set()
-            orphan_stats = await self._recover_orphaned_media_stats(
-                files,
-                deleted_event_ids=deleted_event_ids,
-                staged_deletions=staged_deletions,
-                kept_copies=kept_copies,
+            # Stands as a failed attempt unless the sweep finishes, so an error part-way through a
+            # slow scan backs off too.
+            sweep = LimitSweepSnapshot(
+                started_monotonic=started if scheduled_at is None else scheduled_at,
+                duration_seconds=0.0,
+                max_size_mb=settings.media_cache.max_size_mb,
+                per_species_maximum=settings.media_cache.per_species_maximum,
+                total_bytes_after=None,
+                write_generation_at_start=media.write_generation,
+                bytes_written_at_start=media.bytes_written_total,
+                dir_mtimes_after=(),
             )
-            result["bytes_freed"] += orphan_stats["bytes_freed"]
-            result["orphan_snapshots_deleted"] = orphan_stats["snapshots_deleted"]
-            result["orphan_clips_deleted"] = orphan_stats["clips_deleted"]
-            result["orphan_previews_deleted"] = orphan_stats["previews_deleted"]
-            if deleted_event_ids:
-                sizes = {event_id: size for event_id, size in sizes.items() if event_id not in deleted_event_ids}
-                files = {event_id: paths for event_id, paths in files.items() if event_id not in deleted_event_ids}
-                if photo_protection is not None:
-                    raw_photo_sizes, raw_manual = photo_protection
-                    photo_protection = (
-                        {
-                            event_id: size
-                            for event_id, size in raw_photo_sizes.items()
-                            if event_id not in deleted_event_ids
-                        },
-                        raw_manual - deleted_event_ids,
-                    )
-            visits, files, owners, protected = await self._weigh_cached_visits(
-                inventory=(sizes, files),
-                photo_protection=photo_protection,
-            )
-            had_active_writes = had_active_writes or bool(self._protected_event_ids())
-            max_bytes = max_size_mb * 1024 * 1024
-            evictions = select_media_evictions(
-                visits,
-                per_species_maximum=per_species_maximum,
-                max_bytes=max_bytes,
-                protected_event_ids=protected,
-            )
-            species_cap_ids = (
-                set(
-                    plan_media_evictions(
-                        visits,
-                        per_species_maximum=per_species_maximum,
-                        max_bytes=0,
-                        protected_event_ids=protected,
-                    )[0]
-                )
-                if max_bytes > 0
-                else set()
-            )
-            # Apply the species cap first. Only then is the optional byte-budget work known.
-            evictions.sort(key=lambda event_id: event_id not in species_cap_ids)
-            total_bytes_after = sum(visit.bytes_on_disk for visit in visits)
-            attempted: set[str] = set()
-            while evictions:
-                remaining_bytes = sum(visit.bytes_on_disk for visit in visits)
-                garden_sizes = {
-                    visit.event_id: visit.bytes_on_disk
-                    for visit in visits
-                    if capture_id_from_eviction_key(visit.event_id)
-                }
-                garden_batch: list[str] = []
-                garden_batch_bytes = 0
-
-                async def release_garden_batch() -> None:
-                    # Garden captures are released together; only the bytes really removed count.
-                    nonlocal garden_batch, garden_batch_bytes, remaining_bytes
-                    if not garden_batch:
-                        return
-                    freed_by_capture = await garden_media_cache.evict(garden_batch)
-                    garden_batch, garden_batch_bytes = [], 0
-                    result["visits_evicted"] += sum(1 for freed in freed_by_capture.values() if freed > 0)
-                    result["bytes_freed"] += sum(freed_by_capture.values())
-                    remaining_bytes -= sum(freed_by_capture.values())
-
-                for event_id in evictions:
-                    if max_bytes > 0 and event_id not in species_cap_ids:
-                        if remaining_bytes - garden_batch_bytes <= max_bytes:
-                            break
-                    attempted.add(event_id)
-                    capture_id = capture_id_from_eviction_key(event_id)
-                    if capture_id:
-                        garden_batch.append(capture_id)
-                        garden_batch_bytes += garden_sizes[event_id]
-                        continue
-                    await release_garden_batch()
-                    freed = await self._evict_bird_visit(event_id, files[event_id], owners[event_id])
-                    if freed is None:
-                        continue
-                    result["visits_evicted"] += 1
-                    result["bytes_freed"] += freed
-                    remaining_bytes -= freed
-                await release_garden_batch()
-                total_bytes_after = max(0, remaining_bytes)
-                if max_bytes <= 0 or remaining_bytes <= max_bytes:
-                    break
-                # A visit protected late, or refused at its final check, freed less than planned.
-                # Weigh what is really on disk and plan again from the candidates not yet tried.
-                visits, files, owners, protected = await self._weigh_cached_visits()
-                total_bytes_after = sum(visit.bytes_on_disk for visit in visits)
-                species_cap_ids = set()
-                evictions = plan_media_evictions(
-                    visits, per_species_maximum=0, max_bytes=max_bytes, protected_event_ids=protected | attempted
-                )[1]
-            if result["visits_evicted"]:
-                log.info("Media cache limits enforced", **result)
-            dir_mtimes_after = await asyncio.to_thread(self._cache_dir_mtimes)
-        finished = _monotonic()
-        duration_seconds = max(0.0, finished - started)
-        self._last_orphan_recovery_monotonic = started
-        self._last_limit_sweep = LimitSweepSnapshot(
-            started_monotonic=started,
-            finished_monotonic=finished,
-            duration_seconds=duration_seconds,
-            max_size_mb=max_size_mb,
-            per_species_maximum=per_species_maximum,
-            total_bytes_after=total_bytes_after,
-            write_generation_at_start=write_generation_at_start,
-            bytes_written_at_start=bytes_written_at_start,
-            dir_mtimes_after=dir_mtimes_after,
-            had_active_writes_at_sweep=had_active_writes,
-        )
+            try:
+                sweep, events_scanned = await self._enforce_limits_locked(sweep, result)
+            finally:
+                duration_seconds = max(0.0, _monotonic() - started)
+                self._last_limit_sweep = replace(sweep, duration_seconds=duration_seconds)
+        self._last_orphan_recovery_monotonic = sweep.started_monotonic
         next_interval = compute_adaptive_limit_sweep_interval(
             last_duration_seconds=duration_seconds,
             base_interval_seconds=self.limit_sweep_interval_seconds,
@@ -1116,6 +989,122 @@ class MediaStorageService:
             next_sweep_after_seconds=round(next_interval, 1),
         )
         return result
+
+    async def _enforce_limits_locked(
+        self, attempt: LimitSweepSnapshot, result: dict[str, int]
+    ) -> tuple[LimitSweepSnapshot, int]:
+        """One limit sweep under the housekeeping lock. Adds to ``result`` and returns the finished attempt."""
+        from app.services.garden_media_cache import garden_media_cache
+
+        media = cache_module.media_cache
+        had_active_writes = bool(self._protected_event_ids())
+        scan = await asyncio.to_thread(self._scan_inventory)
+        if scan.age_staged or media.set_aside_pending_count:
+            await self._return_interrupted_age_cleanup()
+            scan = await asyncio.to_thread(self._scan_inventory)
+        elif not scan.kept_copies:
+            media._sync_kept_copies_count(0)
+        events_scanned = len(scan.files)
+        deleted_event_ids: set[str] = set()
+        orphan_stats = await self._recover_orphaned_media_stats(
+            scan.without(scan.unreadable).files,
+            deleted_event_ids=deleted_event_ids,
+            staged_deletions=scan.staged_deletions,
+            kept_copies=scan.kept_copies,
+        )
+        result["bytes_freed"] += orphan_stats["bytes_freed"]
+        result["orphan_snapshots_deleted"] = orphan_stats["snapshots_deleted"]
+        result["orphan_clips_deleted"] = orphan_stats["clips_deleted"]
+        result["orphan_previews_deleted"] = orphan_stats["previews_deleted"]
+        visits, files, owners, protected = await self._weigh_cached_visits(scan.without(deleted_event_ids))
+        had_active_writes = had_active_writes or bool(self._protected_event_ids())
+        # Read when deciding, so a limit the owner raised during a long scan is the one enforced.
+        max_size_mb = settings.media_cache.max_size_mb
+        per_species_maximum = settings.media_cache.per_species_maximum
+        max_bytes = max_size_mb * 1024 * 1024
+        evictions = select_media_evictions(
+            visits,
+            per_species_maximum=per_species_maximum,
+            max_bytes=max_bytes,
+            protected_event_ids=protected,
+        )
+        species_cap_ids = (
+            set(
+                plan_media_evictions(
+                    visits,
+                    per_species_maximum=per_species_maximum,
+                    max_bytes=0,
+                    protected_event_ids=protected,
+                )[0]
+            )
+            if max_bytes > 0
+            else set()
+        )
+        # Apply the species cap first. Only then is the optional byte-budget work known.
+        evictions.sort(key=lambda event_id: event_id not in species_cap_ids)
+        total_bytes_after = sum(visit.bytes_on_disk for visit in visits)
+        attempted: set[str] = set()
+        while evictions:
+            remaining_bytes = sum(visit.bytes_on_disk for visit in visits)
+            garden_sizes = {
+                visit.event_id: visit.bytes_on_disk for visit in visits if capture_id_from_eviction_key(visit.event_id)
+            }
+            garden_batch: list[str] = []
+            garden_batch_bytes = 0
+
+            async def release_garden_batch() -> None:
+                # Garden captures are released together; only the bytes really removed count.
+                nonlocal garden_batch, garden_batch_bytes, remaining_bytes
+                if not garden_batch:
+                    return
+                freed_by_capture = await garden_media_cache.evict(garden_batch)
+                garden_batch, garden_batch_bytes = [], 0
+                result["visits_evicted"] += sum(1 for freed in freed_by_capture.values() if freed > 0)
+                result["bytes_freed"] += sum(freed_by_capture.values())
+                remaining_bytes -= sum(freed_by_capture.values())
+
+            for event_id in evictions:
+                if max_bytes > 0 and event_id not in species_cap_ids:
+                    if remaining_bytes - garden_batch_bytes <= max_bytes:
+                        break
+                attempted.add(event_id)
+                capture_id = capture_id_from_eviction_key(event_id)
+                if capture_id:
+                    garden_batch.append(capture_id)
+                    garden_batch_bytes += garden_sizes[event_id]
+                    continue
+                await release_garden_batch()
+                freed = await self._evict_bird_visit(event_id, files[event_id], owners[event_id])
+                if freed is None:
+                    continue
+                result["visits_evicted"] += 1
+                result["bytes_freed"] += freed
+                remaining_bytes -= freed
+            await release_garden_batch()
+            total_bytes_after = max(0, remaining_bytes)
+            if max_bytes <= 0 or remaining_bytes <= max_bytes:
+                break
+            # A visit protected late, or refused at its final check, freed less than planned.
+            # Weigh what is really on disk and plan again from the candidates not yet tried.
+            visits, files, owners, protected = await self._weigh_cached_visits()
+            total_bytes_after = sum(visit.bytes_on_disk for visit in visits)
+            species_cap_ids = set()
+            evictions = plan_media_evictions(
+                visits, per_species_maximum=0, max_bytes=max_bytes, protected_event_ids=protected | attempted
+            )[1]
+        if result["visits_evicted"]:
+            log.info("Media cache limits enforced", **result)
+        return (
+            replace(
+                attempt,
+                max_size_mb=max_size_mb,
+                per_species_maximum=per_species_maximum,
+                total_bytes_after=total_bytes_after,
+                dir_mtimes_after=await asyncio.to_thread(self._cache_dir_mtimes),
+                had_active_writes_at_sweep=had_active_writes,
+            ),
+            events_scanned,
+        )
 
 
 media_storage_service = MediaStorageService()

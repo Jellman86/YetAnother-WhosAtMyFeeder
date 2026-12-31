@@ -141,14 +141,14 @@ async def test_enforce_limits_reuses_single_inventory_pass_when_limits_enabled(i
 
     service = MediaStorageService()
     inventory_calls = 0
-    real_inventory = service._inventory
+    real_inventory = service._scan_inventory
 
     def counting_inventory():
         nonlocal inventory_calls
         inventory_calls += 1
         return real_inventory()
 
-    monkeypatch.setattr(service, "_inventory", counting_inventory)
+    monkeypatch.setattr(service, "_scan_inventory", counting_inventory)
 
     result = await service.enforce_limits()
 
@@ -237,7 +237,8 @@ async def test_inventory_scandir_resolves_sidecar_metadata_and_skips_hidden_and_
     (clips / "evt-1.mp4").write_bytes(b"123456")
     (previews / "evt-1_preview.jpg").write_bytes(b"123")
 
-    sizes, files = MediaStorageService._inventory()
+    scan = MediaStorageService._scan_inventory()
+    sizes, files = scan.sizes, scan.files
 
     assert set(sizes) == {"evt-1", "evt-meta"}
     assert sizes["evt-1"] == 4 + 2 + 6 + 3
@@ -273,14 +274,14 @@ async def test_orphan_recovery_skips_live_sidecars_and_protects_sidecar_remapped
 
     MediaStorageService._meta_event_id_cache.clear()
     sidecar_reads: list[str] = []
-    real_event_id = cache_module.cache_file_event_id
+    real_event_id = cache_module.read_cache_file_event_id
 
     def counting_event_id(path):
         sidecar_reads.append(path.name)
         return real_event_id(path)
 
     service = MediaStorageService()
-    with patch.object(cache_module, "cache_file_event_id", counting_event_id):
+    with patch.object(cache_module, "read_cache_file_event_id", counting_event_id):
         stats = await service.recover_orphaned_media()
 
     assert not any(name.startswith("keep-1") for name in sidecar_reads)
@@ -311,7 +312,7 @@ async def test_slow_limit_sweep_backs_off_instead_of_rescanning_every_five_minut
 
     service = MediaStorageService()
     scan_calls = 0
-    real_inventory = service._inventory
+    real_inventory = service._scan_inventory
 
     def timed_inventory():
         nonlocal scan_calls
@@ -319,7 +320,7 @@ async def test_slow_limit_sweep_backs_off_instead_of_rescanning_every_five_minut
         clock[0] += next(sweep_durations)
         return real_inventory()
 
-    monkeypatch.setattr(service, "_inventory", timed_inventory)
+    monkeypatch.setattr(service, "_scan_inventory", timed_inventory)
 
     # Startup sweep runs and takes 25 s -> 25 * 120 = 3000 s (50 min) backoff.
     with patch.object(storage_module.log, "warning") as warn_mock:
@@ -366,14 +367,14 @@ async def test_idle_limit_sweep_skips_redundant_five_minute_scans_until_hourly_c
 
     service = MediaStorageService()
     scan_calls = 0
-    real_inventory = service._inventory
+    real_inventory = service._scan_inventory
 
     def counting_inventory():
         nonlocal scan_calls
         scan_calls += 1
         return real_inventory()
 
-    monkeypatch.setattr(service, "_inventory", counting_inventory)
+    monkeypatch.setattr(service, "_scan_inventory", counting_inventory)
 
     first = await service._run_scheduled_tick(now=clock[0])
     assert first is not None
@@ -414,13 +415,13 @@ async def test_slow_limit_sweep_wakes_immediately_on_limit_tightening(isolated_c
     monkeypatch.setattr(storage_module, "_monotonic", lambda: clock[0])
 
     service = MediaStorageService()
-    real_inventory = service._inventory
+    real_inventory = service._scan_inventory
 
     def slow_first_inventory():
         clock[0] += 40.0
         return real_inventory()
 
-    monkeypatch.setattr(service, "_inventory", slow_first_inventory)
+    monkeypatch.setattr(service, "_scan_inventory", slow_first_inventory)
 
     # First sweep takes 40 s (capped at 60 min backoff).
     await service._run_scheduled_tick(now=clock[0])
@@ -440,36 +441,37 @@ async def test_slow_limit_sweep_wakes_immediately_on_limit_tightening(isolated_c
 async def test_slow_limit_sweep_wakes_early_when_writes_reach_byte_budget(isolated_cache, monkeypatch):
     snapshots, _, _ = isolated_cache
     await _seed_detection("old-1", detected_at="2026-06-01 09:00:00")
-    await cache_module.media_cache.cache_snapshot("old-1", b"a" * 700_000)
-    monkeypatch.setattr(settings.media_cache, "max_size_mb", 1)
+    with (snapshots / "old-1.jpg").open("wb") as old_photo:
+        old_photo.truncate(97 * 1024 * 1024)
+    monkeypatch.setattr(settings.media_cache, "max_size_mb", 100)
     monkeypatch.setattr(settings.media_cache, "per_species_maximum", 0)
 
     clock = [40_000.0]
     monkeypatch.setattr(storage_module, "_monotonic", lambda: clock[0])
 
     service = MediaStorageService()
-    real_inventory = service._inventory
+    real_inventory = service._scan_inventory
 
     def slow_inventory():
         clock[0] += 20.0
         return real_inventory()
 
-    monkeypatch.setattr(service, "_inventory", slow_inventory)
+    monkeypatch.setattr(service, "_scan_inventory", slow_inventory)
 
-    # First sweep takes 20 s -> 40-minute adaptive backoff, ~348 KiB remaining headroom.
+    # First sweep takes 20 s -> 40-minute adaptive backoff. The 3 MiB left is more than the 2 MiB growth floor.
     first = await service._run_scheduled_tick(now=clock[0])
     assert first is not None
     assert first["visits_evicted"] == 0
 
-    # Small write stays inside backoff.
+    # A write past the growth floor but within the space left stays inside backoff.
     await _seed_detection("small-1", detected_at="2026-06-01 09:30:00")
-    await cache_module.media_cache.cache_snapshot("small-1", b"b" * 10_000)
+    await cache_module.media_cache.cache_snapshot("small-1", b"b" * 2_500_000)
     clock[0] = 40_000.0 + LIMIT_SWEEP_INTERVAL_SECONDS
     assert await service._run_scheduled_tick(now=clock[0]) is None
 
-    # Larger write crosses remaining 1 MiB headroom -> next 5-minute tick wakes early and evicts old-1.
+    # The next write fills the space left -> the next 5-minute tick wakes early and evicts old-1.
     await _seed_detection("big-1", detected_at="2026-06-01 10:00:00")
-    await cache_module.media_cache.cache_snapshot("big-1", b"c" * 500_000)
+    await cache_module.media_cache.cache_snapshot("big-1", b"c" * 1_000_000)
     clock[0] = 40_000.0 + 2 * LIMIT_SWEEP_INTERVAL_SECONDS
     woke = await service._run_scheduled_tick(now=clock[0])
     assert woke is not None

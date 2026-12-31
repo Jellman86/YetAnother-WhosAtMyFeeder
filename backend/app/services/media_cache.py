@@ -122,6 +122,18 @@ _CANDIDATE_CACHE_KEY = re.compile(
 
 def cache_file_event_id(path: Path) -> str:
     """Resolve generated cache variants to the visit that owns them."""
+    try:
+        return read_cache_file_event_id(path)
+    except OSError:
+        return cache_name_event_id(path.name)
+
+
+def read_cache_file_event_id(path: Path) -> str:
+    """``cache_file_event_id`` for a caller that may delete the file.
+
+    Raises ``OSError`` when the sidecar is there but cannot be read, because the file name is then
+    only a guess at the owner.
+    """
     name = path.name
     metadata_path = path if name.endswith(".meta.json") else path.with_suffix(path.suffix + ".meta.json")
     try:
@@ -130,7 +142,7 @@ def cache_file_event_id(path: Path) -> str:
             owner = sanitize_event_id(str(metadata["event_id"]))
             candidate = _CANDIDATE_CACHE_KEY.fullmatch(owner)
             return candidate.group(1) if candidate else owner
-    except (OSError, ValueError, TypeError):
+    except (FileNotFoundError, ValueError, TypeError):
         pass
     return cache_name_event_id(name)
 
