@@ -652,14 +652,38 @@ history, are in [Maintenance](#maintenance). Telemetry, what leaves this install
     photograph while their alternate photos and clips are removed; once only that photograph is
     left they no longer count towards the number.
 
-  Limits run at startup and every five minutes, and when **Clear cached files** is used. The budget
-  and species maximum take priority over the minimum kept through age cleanup.
-  Orphaned published files are retried on the same schedule even with both limits at
-  `0`; active writes, referenced files and favourite archives are protected.
+  Limits are applied at startup, when you use **Clear cached files**, and by a storage check in the
+  background. The budget and species maximum take priority over the minimum kept through age cleanup.
+  How often the background check runs depends on your cache:
+
+  - **Every five minutes** while new photos or video are being saved and a check takes less than
+    5 seconds. `MEDIA_STORAGE_LIMIT_SWEEP_INTERVAL_SECONDS` changes this interval.
+  - **Every hour** when nothing new has been saved.
+  - **Less often on a large cache or slow disk.** After a check that takes 5 seconds or longer, the
+    next one waits 120 times as long as that check took, up to an hour. A 5-second check is followed
+    by a 10-minute wait, a 24-second check by about 50 minutes, and anything from 30 seconds by an
+    hour. A check that fails waits by the same rule.
+  - **Within five minutes** when you turn a limit on or lower it.
+  - **Sooner than its wait** when new files have filled the space left under the storage limit and add
+    up to at least 2% of it (never less than 1 MiB). It still rests for ten times as long as the last
+    check took, rounded up to the next five minutes.
+
+  **Between checks the cache can go over its limits.** It can pass the storage limit by 2% of it (about
+  1.1 GB of a 55 GB limit), plus whatever is saved before the next check may start: up to five minutes
+  of new files when a check takes less than 30 seconds, and up to 20 minutes when it takes 92
+  seconds. **Limit captures per species with photos and video** has no early check, so on a slow cache
+  a species can stay over its number for up to an hour. Use **Clear cached files** to apply both limits
+  at once.
+
+  Leftover files of deleted captures are removed by the same check, or at startup and every hour when
+  both limits are `0`. Files being written, files whose capture still exists and favourite archives are
+  protected. If a photo's or clip's `.meta.json` file is there but cannot be read, all cached media
+  under that capture's name is kept until it can be.
 
   Environment equivalents are `MEDIA_CACHE__AUTOMATIC_MULTI_BIRD_SCAN=true|false`,
   `MEDIA_CACHE__BIRD_SCAN_MODE=standard|intensive`,
-  `MEDIA_CACHE__PER_SPECIES_MAXIMUM=0..10000`, and `MEDIA_CACHE__MAX_SIZE_MB=0..1048576`.
+  `MEDIA_CACHE__PER_SPECIES_MAXIMUM=0..10000`, `MEDIA_CACHE__MAX_SIZE_MB=0..1048576`, and
+  `MEDIA_STORAGE_LIMIT_SWEEP_INTERVAL_SECONDS` (default `300`, range `30` to `86400`).
   Models, backups, and archived favourites do not count towards the ordinary cache budget.
 
   **Spare copies after an interrupted cleanup.** Age cleanup moves a capture's files aside before it
@@ -669,7 +693,7 @@ history, are in [Maintenance](#maintenance). Telemetry, what leaves this install
   the set-aside file stays in the same folder (`media_cache/snapshots`, `clips` or `previews`) as a
   hidden spare copy named `.<file name>.<random>.kept.tmp`. Spare copies count towards
   **Space used** and Health lists them while any exist. Deleting the capture removes its spare
-  copy with its other files, at the next storage check (every five minutes) or **Clear cached
+  copy with its other files, at the next storage check or **Clear cached
   files**, and **Delete all history** removes them all. The spare copy of a capture that still
   exists is never removed automatically: **Clear cached files** and the storage limit leave it alone. To put one back, stop YA-WAMF, delete or move the file now at the name, and
   rename the spare copy to the name shown between the leading dot and the random part (for example

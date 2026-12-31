@@ -361,7 +361,9 @@ async def test_a_collection_already_asking_frigate_never_overwrites_a_classified
     monkeypatch.setattr(frigate_client, "get_snapshot_with_error", held_snapshot)
     collection = asyncio.create_task(garden_media_cache.collect(capture_id))
     await asyncio.wait_for(requested.wait(), 5)
+    before = cache_module.media_cache.bytes_written_total
     assert await garden_media_cache.keep_classified_frame(capture_id, CLASSIFIED, "frigate_recording_frame")
+    assert cache_module.media_cache.bytes_written_total == before + len(CLASSIFIED)
     release.set()
     await asyncio.wait_for(collection, 5)
 

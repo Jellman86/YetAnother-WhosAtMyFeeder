@@ -435,6 +435,7 @@ class GardenMediaCache:
                         if not saved:
                             await asyncio.to_thread(_unlink, [final])
                             return False
+                        cache_module.media_cache.record_cache_write(len(image))
         except (OSError, ValueError, sqlite3.Error) as error:
             log.info("garden_media_classified_frame_not_kept", capture_id=capture_id, reason=type(error).__name__)
             return False
@@ -570,11 +571,13 @@ class GardenMediaCache:
                         log.info("garden_media_changed_during_collection", capture_id=original.id)
                         return
                     promoted = []
+                    promoted_bytes = 0
                     for kind, path in list(staged.items()):
                         final = kept_path(original.id, kind)
                         await aiofiles.os.replace(path, final)
                         staged.pop(kind)
                         promoted.append(final)
+                        promoted_bytes += (record.photo_bytes or 0) if kind == "photo" else (record.clip_bytes or 0)
                     try:
                         saved = await repo.save_kept_media(original, record)
                     except BaseException:
@@ -583,6 +586,8 @@ class GardenMediaCache:
                     if not saved:
                         await asyncio.to_thread(_unlink, promoted)
                         return
+                    if promoted:
+                        cache_module.media_cache.record_cache_write(promoted_bytes)
                     from app.services.capture_diagnostics_service import capture_diagnostics_service
 
                     media_status = (

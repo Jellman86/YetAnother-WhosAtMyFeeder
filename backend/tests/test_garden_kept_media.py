@@ -554,7 +554,7 @@ async def test_an_unreviewed_garden_clip_is_neither_served_from_nor_written_to_t
 
 @pytest.mark.asyncio
 async def test_kept_media_shares_the_media_budget_and_the_oldest_goes_first(frigate, monkeypatch):
-    from app.services.media_storage_service import media_storage_service
+    from app.services.media_storage_service import _InventoryScan, media_storage_service
 
     frigate.clip = b"\x00\x00\x00\x18ftypmp42" + b"v" * 700_000
     older = await frigate_capture("confirmed", "1700000000.8-older", days=2)
@@ -562,7 +562,17 @@ async def test_kept_media_shares_the_media_budget_and_the_oldest_goes_first(frig
     for capture_id in (older, newer):
         await garden_media_cache.collect(capture_id)
     monkeypatch.setattr(settings.media_cache, "max_size_mb", 1)
-    with patch.object(media_storage_service, "_inventory", return_value=({}, {})):
+    no_bird_media = _InventoryScan(
+        sizes={},
+        files={},
+        photo_sizes={},
+        manual_selected=set(),
+        unreadable=set(),
+        age_staged=[],
+        staged_deletions=[],
+        kept_copies=[],
+    )
+    with patch.object(media_storage_service, "_scan_inventory", return_value=no_bird_media):
         result = await media_storage_service.enforce_limits()
     assert result["visits_evicted"] == 1
     assert (await record(older)).photo_state == "evicted"
@@ -613,3 +623,12 @@ async def test_storage_figures_include_kept_garden_media(frigate):
     assert stats["garden_count"] == 2
     assert stats["garden_size_bytes"] == size
     assert stats["total_size_bytes"] >= size
+
+
+@pytest.mark.asyncio
+async def test_kept_garden_media_counts_towards_waking_a_storage_check(frigate):
+    media = cache_module.media_cache
+    before = media.bytes_written_total
+    async with client() as http:
+        assert (await http.post(f"/api/garden/{await frigate_capture()}/confirm")).status_code == 200
+    assert media.bytes_written_total == before + len(frigate.snapshot) + len(frigate.clip)

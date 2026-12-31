@@ -122,6 +122,18 @@ _CANDIDATE_CACHE_KEY = re.compile(
 
 def cache_file_event_id(path: Path) -> str:
     """Resolve generated cache variants to the visit that owns them."""
+    try:
+        return read_cache_file_event_id(path)
+    except OSError:
+        return cache_name_event_id(path.name)
+
+
+def read_cache_file_event_id(path: Path) -> str:
+    """``cache_file_event_id`` for a caller that may delete the file.
+
+    Raises ``OSError`` when the sidecar is there but cannot be read, because the file name is then
+    only a guess at the owner.
+    """
     name = path.name
     metadata_path = path if name.endswith(".meta.json") else path.with_suffix(path.suffix + ".meta.json")
     try:
@@ -130,7 +142,7 @@ def cache_file_event_id(path: Path) -> str:
             owner = sanitize_event_id(str(metadata["event_id"]))
             candidate = _CANDIDATE_CACHE_KEY.fullmatch(owner)
             return candidate.group(1) if candidate else owner
-    except (OSError, ValueError, TypeError):
+    except (FileNotFoundError, ValueError, TypeError):
         pass
     return cache_name_event_id(name)
 
@@ -334,6 +346,9 @@ class MediaCacheService:
         self._set_aside_pending: set[Path] = set()
         # Recovery copies kept beside a newer file at their name, as last counted on disk.
         self._kept_copies = 0
+        # Monotonic write counters used by MediaStorageService to avoid redundant full scans.
+        self._write_generation = 0
+        self._bytes_written_total = 0
         try:
             self._ensure_dirs()
         except Exception as e:
@@ -427,6 +442,20 @@ class MediaCacheService:
 
     def get_active_write_event_ids(self) -> set[str]:
         return set(self._active_media_writes)
+
+    def record_cache_write(self, bytes_written: int = 0) -> None:
+        """Record a completed cache write for storage sweep pacing."""
+        self._write_generation += 1
+        if bytes_written > 0:
+            self._bytes_written_total += int(bytes_written)
+
+    @property
+    def write_generation(self) -> int:
+        return self._write_generation
+
+    @property
+    def bytes_written_total(self) -> int:
+        return self._bytes_written_total
 
     async def _complete_file_operation(self, operation: Callable, *args) -> Any:
         """Keep lifecycle locks until executor I/O really finishes, even after cancellation."""
@@ -585,6 +614,7 @@ class MediaCacheService:
             async with aiofiles.open(tmp_path, "wb") as f:
                 await f.write(data)
             await self._complete_file_operation(tmp_path.replace, path)
+            self.record_cache_write(len(data))
             return path
         except Exception:
             try:
@@ -1069,6 +1099,7 @@ class MediaCacheService:
                 return None
             async with aiofiles.open(path, "wb") as f:
                 await f.write(clip_bytes)
+            self.record_cache_write(len(clip_bytes))
             log.debug("Cached clip", event_id=event_id, size=len(clip_bytes))
             return path
         except Exception as e:
@@ -1120,6 +1151,7 @@ class MediaCacheService:
                     pass
                 return None
 
+            self.record_cache_write(total_size)
             log.debug("Cached clip (streaming)", event_id=event_id, size=total_size)
             return path
         except Exception as e:
@@ -1211,6 +1243,7 @@ class MediaCacheService:
 
             await self._complete_file_operation(tmp_path.replace, path)
             self._invalidate_recording_clip_duration_cache(path)
+            self.record_cache_write(total_size)
         log.debug(
             "Cached recording clip atomically",
             event_id=event_id,
@@ -1397,6 +1430,7 @@ class MediaCacheService:
                 await f.write(sprite_bytes)
             async with aiofiles.open(manifest_path, "w", encoding="utf-8") as f:
                 await f.write(manifest_json)
+            self.record_cache_write(len(sprite_bytes) + len(manifest_json.encode("utf-8")))
             log.debug("Cached preview assets", event_id=event_id, sprite_bytes=len(sprite_bytes))
             return True
         except Exception as e:
