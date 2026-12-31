@@ -57,5 +57,11 @@
   "view_week_in_explorer": "在“探索”中查看过去 7 天的访问",
   "view_month_in_explorer": "在“探索”中查看过去 30 天的访问",
   "view_custom_day_in_explorer": "在“探索”中查看 {date} 的访问",
-  "view_custom_range_in_explorer": "在“探索”中查看 {start} 至 {end} 的访问"
+  "view_custom_range_in_explorer": "在“探索”中查看 {start} 至 {end} 的访问",
+  "hold_label": "始终等待确认",
+  "hold_on": "每次新拍摄都会在“需要你确认”中等待，在你决定之前不会进入历史记录。关闭后，已在等待的拍摄仍需要你决定。",
+  "hold_off": "开启后，每次新拍摄都会在“需要你确认”中等待，在你决定之前不会进入历史记录。已在历史记录中的拍摄保持不变。",
+  "hold_save_failed": "没有任何更改：你的选择未保存。请检查连接，然后重试。",
+  "hold_read_failed": "无法读取该物种是否需要等待确认。",
+  "hold_reading": "正在读取该物种的设置…"
 }

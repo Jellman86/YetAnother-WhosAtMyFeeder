@@ -61,6 +61,43 @@ the queue is clear, the walkthrough checks once more, and it names any capture s
 that it does not hold. **Not a bird, hide it** always hides: on a capture someone already hid, it
 changes nothing.
 
+## Always hold a species for review
+
+Some species are easy to confuse. If your model keeps calling House Finches Purple Finch, ask
+YA-WAMF to check with you each time. Turn on **Always hold for review** in the species' own view, or
+add the species under **Settings → Identifying birds → More options → Always hold for review**. Both
+change the same list.
+
+From then on, a new capture named as that species is saved but waits in **Needs your call** with the
+reason *You asked to check this species*. Until you decide, it is in none of these:
+
+- the Dashboard's visits and counts, Explorer, the Leaderboard, statistics and daily totals;
+- what guests and public pages see;
+- the eBird export, BirdWeather, the Frigate sub-label and the Home Assistant sensors;
+- alerts, unless you turn on **Send alerts for held captures** (see
+  [Notifications](notifications.md#captures-held-for-review)).
+
+What you can do with a waiting capture:
+
+- **Confirm** it. It joins your history, and every count, straight away. The next capture of that
+  species still waits for you.
+- **Pick another species**, for example House Finch. It joins your history under that name.
+- **Not a bird, hide it**. It stays out of your history.
+
+**Undo** puts the capture back in the queue. A held capture waits however old it is, unlike the other
+captures in **Needs your call**, and can be opened from there or by its link.
+
+The hold follows the name the capture ends up with. If the video check renames a waiting capture to a
+species you do not hold, it joins your history without a decision; if the check renames a capture to
+a species you hold, it leaves your history and waits. Once you have confirmed or named a capture
+yourself, it is never held again.
+
+Turning the hold on or off changes new captures only. Captures already in your history stay there,
+and captures already waiting still need your decision after you turn it off. Species are matched by
+scientific name, common name, synonym and taxonomy ID, so the display language makes no difference.
+Only the capture's own name counts: a held species found as a second bird in a capture of another
+species does not hold that capture.
+
 ## Show what was seen and heard
 
 1. Open **Explorer** and choose a time range. Use **Cameras** and the other filters to narrow the

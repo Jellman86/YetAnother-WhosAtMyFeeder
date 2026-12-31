@@ -179,6 +179,16 @@ timeout. They use the visit's accepted identification and current audio confirma
 including manual corrections, rather than a video guess that the promotion rules
 rejected. Deleted, hidden, blocked and unknown visits are checked again before delivery.
 
+## Captures held for review
+
+A capture of a species you [always hold for review](explorer.md#always-hold-a-species-for-review)
+sends no alert while it waits. To hear about it anyway, turn on **Send alerts for held captures** in
+**Settings → Identifying birds → More options → Always hold for review**. The alert is titled *Needs
+your call: Purple Finch?* and asks you to check the capture; it never says the bird was seen. Your
+mode, minimum confidence, species filter, cooldown and channels apply to it as to any other alert.
+
+Confirming or renaming a held capture does not send another alert.
+
 ## Garden animals
 
 While the Garden animals beta is on, its alerts about named animals are set in

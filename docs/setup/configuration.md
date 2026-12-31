@@ -206,8 +206,8 @@ setup wizard.
 ## Identifying birds
 
 How sure a name must be and the models that name birds come first. **More options** holds blocked
-species, the range filter, video checks, the hardware and the features still in Beta. When video
-checks have paused after repeated failures, the alert sits at the top of the section, not inside
+species, species held for review, the range filter, video checks, the hardware and the features still
+in Beta. When video checks have paused after repeated failures, the alert sits at the top of the section, not inside
 More options. An address such as `/settings/identification#beta` opens More options at that part.
 
 ### Detection
@@ -233,6 +233,10 @@ Under **More options**:
   that name, its scientific name and its taxon, so a camera label or a BirdNET-Go call in another
   language is still blocked. A name nothing could identify stays blocked as written and is shown
   as written.
+- **Always hold for review**: species whose new captures wait in **Needs your call** and stay out of
+  your history, counts and exports until you confirm them or pick another species. The same choice is
+  in each species' own view. **Send alerts for held captures** is off until you turn it on. See
+  [Always hold a species for review](../features/explorer.md#always-hold-a-species-for-review).
 - **Range filter**: optional, needs a location and an eBird key.
 - **Frigate and video** (starts closed, and opens when a save refuses a value inside it): sublabel
   trust, sublabel write-back and automatic video analysis.
@@ -281,6 +285,8 @@ closed until a different one appears. Then:
 | **Runtime report** | n/a | **Image**, **Packaged**, **Selected**, **Active**, device probes, backend, and any fallback reason. |
 | **Auto video analysis** | Disabled | Analyse the clip across multiple frames after the event ends. Frame count defaults to `15`. |
 | **Learn from my corrections** | Disabled | Use your manual corrections to re-rank future predictions for the same camera and model. |
+| **Always hold for review** | No species | Species whose new captures wait for your decision before they enter your history. Stored as `classification.held_species`. |
+| **Send alerts for held captures** | Disabled | Send an alert that asks you to check a held capture. Your notification rules still apply. Stored as `classification.notify_on_held_species`. |
 | **Range filter** | Disabled | Set aside new automatic identifications of species eBird has never recorded in your region, falling back to the model's best in-range answer. Needs a location and an eBird API key; fails open when the list is missing or stale. See [Range filter](../features/range-filter.md). |
 | **Finest region** | `County` | The finest eBird region the range filter uses. An approximate location uses a state list and a country alone uses the country list. |
 

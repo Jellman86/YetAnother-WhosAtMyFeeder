@@ -8,6 +8,7 @@ import {
 import { logger } from '../utils/logger';
 import { getErrorMessage, isTransientRequestError } from '../utils/error-handling';
 import { toLocalYMD } from '../utils/date-only';
+import { waitsForOwner } from '../utils/held-capture';
 import { isSameSpecies, namesAnotherSpecies } from '../utils/species-identity';
 import { StaleTracker } from '../utils/stale_tracker';
 import { refreshCoordinator } from './refresh_coordinator.svelte';
@@ -437,6 +438,10 @@ export class DetectionsStore {
 
     private insert(detection: Detection) {
         this.rememberPatch(detection);
+        if (waitsForOwner(detection)) {
+            this.withhold(detection.frigate_event);
+            return;
+        }
         if (!this.detections.find(d => d.frigate_event === detection.frigate_event)) {
             this.detections = [detection, ...this.detections].slice(0, this.MAX_ITEMS);
             this.totalToday++;
@@ -489,6 +494,10 @@ export class DetectionsStore {
             return effectiveUpdate;
         }
         if (this.movedToGarden?.frigate_event === effectiveUpdate.frigate_event) this.movedToGarden = null;
+        if (waitsForOwner(effectiveUpdate)) {
+            this.withhold(effectiveUpdate.frigate_event);
+            return;
+        }
 
         const index = this.detections.findIndex(d => d.frigate_event === effectiveUpdate.frigate_event);
         const definedEntries = liveDetectionEntries(effectiveUpdate);
@@ -507,6 +516,17 @@ export class DetectionsStore {
             this.insert(definedPatch as Detection);
         }
         return effectiveUpdate;
+    }
+
+    /**
+     * A capture that waits for the owner is part of no list or count here. `rememberPatch` has
+     * already told the pages to read their totals and Needs your call again.
+     */
+    private withhold(eventId: string) {
+        const listed = this.detections.find((detection) => detection.frigate_event === eventId);
+        if (!listed) return;
+        this.detections = this.detections.filter((detection) => detection.frigate_event !== eventId);
+        if (listed.detection_time.startsWith(toLocalYMD()) && this.totalToday > 0) this.totalToday--;
     }
 
     removeDetection(eventId: string, detectionDate?: string) {

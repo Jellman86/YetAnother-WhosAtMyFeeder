@@ -1,6 +1,7 @@
 <script lang="ts">
     import DialogHeader from './ui/DialogHeader.svelte';
     import CommonNameEditor from './CommonNameEditor.svelte';
+    import SpeciesHoldSwitch from './SpeciesHoldSwitch.svelte';
     import ChartFigure from './ui/ChartFigure.svelte';
     import StatusChip from './ui/StatusChip.svelte';
     import { ebirdSightingStatus, ebirdStatusLabel } from '../utils/ebird-sighting-status';
@@ -746,6 +747,7 @@
                     commonName={commonName ?? calledName}
                     onrenamed={(name) => (renamedTo = { species: speciesName, name })}
                 />
+                <SpeciesHoldSwitch species={namedSpecies ?? speciesName} />
             {/if}
             {#if loading}
                 <!-- Loading Skeleton -->

@@ -552,6 +552,7 @@
   },
   "identified_by_owner": "Identificato dal proprietario",
   "moved_to_garden": "Spostato in Giardino. La scheda dell'uccello è nascosta; mostrala di nuovo da Nascoste per ripristinarla.",
+  "waiting_for_you": "Hai chiesto di controllare questa specie. Questa cattura resta fuori dalla cronologia finché non la confermi o scegli un’altra specie.",
   "move_to_garden_failed": "Impossibile spostare questo record in Giardino. Riprova; se continua a non riuscire, apri Stato.",
   "domestic_bird_declared": "È un uccello di tipo {bird}, un uccello domestico che allevi. Spostalo in Giardino per registrarlo come animale del giardino. Questa scheda viene nascosta, non eliminata.",
   "move_to_garden": "Sposta in Giardino",

@@ -70,6 +70,7 @@
     import type { RecordVideo } from '../components/record-video';
     import { canWatchRecordVideo, recordingClipsOn } from '../utils/record-access';
     import { withLiveFields } from '../utils/detection-sync';
+    import { waitsForOwner } from '../utils/held-capture';
     import { fetchFullVisitAndReport } from '../utils/full-visit-fetch';
     import ReclassificationOverlay from '../components/ReclassificationOverlay.svelte';
     import { toLocalYMD } from '../utils/date-only';
@@ -984,7 +985,9 @@
             return merged;
         });
         if (changed) {
-            events = nextEvents;
+            // A capture that now waits in Needs your call has left the history listed here (#1389).
+            events = nextEvents.filter((event) => !waitsForOwner(event));
+            if (events.length !== nextEvents.length) scheduleReclassifyCompletionRefresh();
             if (unconfirmed.size !== unconfirmedSinceVisitRead.size) unconfirmedSinceVisitRead = unconfirmed;
         }
     }

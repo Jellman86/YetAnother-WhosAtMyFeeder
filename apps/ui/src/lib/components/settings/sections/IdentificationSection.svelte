@@ -51,6 +51,8 @@
         videoClassificationFrames = $bindable(),
         blockedLabels = $bindable(),
         blockedSpecies = $bindable(),
+        heldSpecies = $bindable(),
+        notifyOnHeldSpecies = $bindable(),
         savedBlockedNamesKey,
         videoCircuitOpen,
         videoCircuitUntil,
@@ -156,7 +158,7 @@
         </LazyRoute>
     </div>
 
-    <SectionMore section="identification" summary={$_('settings.more.identification', { default: 'Blocked species, the range filter, video checks, hardware and Beta features' })}>
+    <SectionMore section="identification" summary={$_('settings.more.identification', { default: 'Blocked and held species, the range filter, video checks, hardware and Beta features' })}>
         <div class="space-y-8" data-settings-detection-more>
             <LazyRoute
                 loader={loadDetectionSettings}
@@ -173,6 +175,8 @@
                 bind:videoClassificationFrames
                 bind:blockedLabels
                 bind:blockedSpecies
+                bind:heldSpecies
+                bind:notifyOnHeldSpecies
                 {savedBlockedNamesKey}
                 {onopenlocationsettings}
                 bind:rangeFilterEnabled

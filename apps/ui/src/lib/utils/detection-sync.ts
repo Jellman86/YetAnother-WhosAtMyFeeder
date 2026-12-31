@@ -19,6 +19,7 @@ function detectionSyncSignature(d: Detection): string {
         asNumber(d.score),
         asFlag(d.manual_tagged),
         asFlag(d.is_hidden),
+        asFlag(d.held_for_review),
         asFlag(d.is_favorite),
         asText(d.video_classification_status),
         asText(d.video_classification_error),

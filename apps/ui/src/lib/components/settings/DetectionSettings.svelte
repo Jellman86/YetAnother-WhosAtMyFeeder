@@ -11,6 +11,7 @@
         mergeBlockedSpeciesEntries
     } from '../../settings/blocked-species';
     import { followSpeciesEntryNames } from '../../settings/species-entry-names.svelte';
+    import HeldSpeciesSettings from './HeldSpeciesSettings.svelte';
     import SettingsCard from './_primitives/SettingsCard.svelte';
     import RangeFilterSettings from './RangeFilterSettings.svelte';
     import SettingsRow from './_primitives/SettingsRow.svelte';
@@ -26,6 +27,8 @@
         videoClassificationFrames = $bindable(15),
         blockedLabels = $bindable<string[]>([]),
         blockedSpecies = $bindable<BlockedSpeciesEntry[]>([]),
+        heldSpecies = $bindable<BlockedSpeciesEntry[]>([]),
+        notifyOnHeldSpecies = $bindable(false),
         savedBlockedNamesKey = '',
         rangeFilterEnabled = $bindable(false),
         rangeFilterRegionLevel = $bindable<'county' | 'state' | 'country'>('county'),
@@ -42,6 +45,8 @@
         videoClassificationFrames: number;
         blockedLabels: string[];
         blockedSpecies: BlockedSpeciesEntry[];
+        heldSpecies: BlockedSpeciesEntry[];
+        notifyOnHeldSpecies: boolean;
         /** Changes whenever the saved blocked list does, so what it left behind is read again. */
         savedBlockedNamesKey?: string;
         rangeFilterEnabled?: boolean;
@@ -298,6 +303,8 @@
             {/if}
         </div>
     </SettingsCard>
+
+    <HeldSpeciesSettings bind:heldSpecies bind:notifyOnHeldSpecies />
 
     <RangeFilterSettings
         bind:enabled={rangeFilterEnabled}

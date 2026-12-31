@@ -5,6 +5,8 @@ YA-WAMF allows you to contribute your bird sightings to the [BirdWeather](https:
 ## How it works
 Every time a bird is identified with a specific species (i.e., not "Unknown Bird"), YA-WAMF will automatically upload the detection to your BirdWeather station if configured.
 
+A capture of a species you [always hold for review](../features/explorer.md#always-hold-a-species-for-review) is not reported while it waits. It is reported once, under its final name, when you confirm it or name it as another species. BirdWeather cannot take a report back, so undoing that decision leaves the report in place, and deciding again does not send a second one.
+
 Each camera event is reported when it is first saved with a reportable species. A better frame of the
 same event later on does not report it again. Several events grouped into one Explorer visit can still be separate reports. **Missed visits** (Settings → Storage & upkeep → More options) never uploads: re-importing history must not create duplicate external sightings, including after a database reset. An import therefore does not fill historical gaps in your BirdWeather station.
 

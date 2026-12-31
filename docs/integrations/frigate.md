@@ -160,6 +160,8 @@ protection.
 
 When YA-WAMF identifies a species with high confidence, it pushes the label back to Frigate as a **sublabel**. This lets you see the species name directly in the Frigate UI and use it in Frigate's own notification rules and filters.
 
+A capture of a species you [always hold for review](../features/explorer.md#always-hold-a-species-for-review) gets no sublabel from YA-WAMF while it waits. The name is written when you confirm it or pick another species.
+
 This can be disabled with **Write labels back to Frigate** in **Settings → Identifying birds → More options → Frigate and video** if you do not want YA-WAMF writing back to Frigate events.
 
 ## Camera Selection

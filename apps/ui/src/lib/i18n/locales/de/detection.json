@@ -552,6 +552,7 @@
   },
   "identified_by_owner": "Vom Besitzer bestimmt",
   "moved_to_garden": "In den Garten verschoben. Der Vogeleintrag ist ausgeblendet; blende ihn unter Ausgeblendet wieder ein, um ihn wiederherzustellen.",
+  "waiting_for_you": "Sie möchten diese Art selbst prüfen. Diese Aufnahme bleibt aus Ihrem Verlauf heraus, bis Sie sie bestätigen oder eine andere Art wählen.",
   "move_to_garden_failed": "Dieser Eintrag konnte nicht in den Garten verschoben werden. Versuchen Sie es erneut; schlägt es weiter fehl, öffnen Sie „Zustand“.",
   "domestic_bird_declared": "Das ist ein Vogel der Art {bird}, ein gehaltener Hausvogel. Verschieben Sie ihn in den Garten, um ihn als Gartentier zu erfassen. Dieser Vogeleintrag wird ausgeblendet, nicht gelöscht.",
   "move_to_garden": "In den Garten verschieben",

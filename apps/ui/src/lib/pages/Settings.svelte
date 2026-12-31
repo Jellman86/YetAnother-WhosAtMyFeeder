@@ -263,11 +263,14 @@
     let autoAnalyzeUnknownsTime = $state(DEFAULT_ANALYSIS_TIME);
     let blockedLabels = $state<string[]>([]);
     let blockedSpecies = $state<BlockedSpeciesEntry[]>([]);
+    let heldSpecies = $state<BlockedSpeciesEntry[]>([]);
+    let notifyOnHeldSpecies = $state(false);
     let blockedLabelsBaseline = $state<string[]>([]);
     let blockedSpeciesBaseline = $state<BlockedSpeciesEntry[]>([]);
+    let heldSpeciesBaseline = $state<BlockedSpeciesEntry[]>([]);
     // The lists as the server last gave them and as the form shows them. A save sends only the
     // owner's own edits against them, so a block or an undo made elsewhere meanwhile is kept.
-    let blockedListsLastRead: BlockedListsRead = blockedListsRead({ labels: [], species: [] }, { legacyBlockedLabels: [], shownAs: [] });
+    let blockedListsLastRead: BlockedListsRead = blockedListsRead({ labels: [], species: [], held: [] }, { legacyBlockedLabels: [], shownAs: [] });
 
     // Taxonomy Sync State
     let taxonomyStatus = $state<TaxonomySyncStatus | null>(null);
@@ -850,6 +853,8 @@
             { field: 'auto_analyze_unknowns_time', draft: autoAnalyzeUnknownsTime, saved: s.auto_analyze_unknowns_time ?? DEFAULT_ANALYSIS_TIME },
             { field: 'blocked_labels', draft: JSON.stringify(blockedLabels), saved: JSON.stringify(blockedLabelsBaseline) },
             { field: 'blocked_species', draft: JSON.stringify(blockedSpecies), saved: JSON.stringify(blockedSpeciesBaseline) },
+            { field: 'held_species', draft: JSON.stringify(heldSpecies), saved: JSON.stringify(heldSpeciesBaseline) },
+            { field: 'notify_on_held_species', draft: notifyOnHeldSpecies, saved: s.notify_on_held_species ?? false },
             { field: 'media_cache_clips', draft: cacheClips, saved: s.media_cache_clips ?? false },
             { field: 'media_cache_high_quality_event_snapshots', draft: cacheHighQualityEventSnapshots, saved: s.media_cache_high_quality_event_snapshots ?? false },
             { field: 'media_cache_high_quality_event_snapshot_jpeg_quality', draft: cacheHighQualityEventSnapshotJpegQuality, saved: s.media_cache_high_quality_event_snapshot_jpeg_quality ?? 90 },
@@ -1126,6 +1131,7 @@
         applySavedSettings({ ...saved, ...merged } as SettingsPayload);
         if (Array.isArray(merged.blocked_labels)) blockedLabels = [...(merged.blocked_labels as string[])];
         if (Array.isArray(merged.blocked_species)) blockedSpecies = [...(merged.blocked_species as BlockedSpeciesEntry[])];
+        if (Array.isArray(merged.held_species)) heldSpecies = [...(merged.held_species as BlockedSpeciesEntry[])];
         typeSecrets(typed);
     }
 
@@ -1186,7 +1192,7 @@
 
     const formNow = (): FormMoment => ({
         fields: buildSettingsPayload(),
-        lists: { labels: [...blockedLabels], species: [...blockedSpecies] },
+        lists: { labels: [...blockedLabels], species: [...blockedSpecies], held: [...heldSpecies] },
         secrets: typedSecrets()
     });
 
@@ -1231,6 +1237,7 @@
         const lists = read ? replayListEdits(since.lists, now.lists, read.form) : now.lists;
         blockedLabels = lists.labels;
         blockedSpecies = lists.species;
+        heldSpecies = lists.held;
     }
 
     function fieldLabelWithSection(field: string): string {
@@ -2912,6 +2919,7 @@
         backgroundWorkerCount = settings.background_worker_count ?? null;
         trustFrigateSublabel = settings.trust_frigate_sublabel ?? true;
         writeFrigateSublabel = settings.write_frigate_sublabel ?? true;
+        notifyOnHeldSpecies = settings.notify_on_held_species ?? false;
         const { fontTheme, colorTheme, ...savedAppearanceChoices } = appearanceSection.decode(settings);
         appearanceChoices = savedAppearanceChoices;
         themeStore.setFontTheme(fontTheme);
@@ -3212,26 +3220,33 @@
         accessibilityDraft = accessibilitySection.decode(settings);
         blockedLabels = [...blockedLabelsBaseline];
         blockedSpecies = [...blockedSpeciesBaseline];
+        heldSpecies = [...heldSpeciesBaseline];
     }
 
     // What the blocked-list editor shows for saved settings: an older free-text label that names one
     // species is offered as that species.
     async function readBlockedLists(settings: SettingsPayload): Promise<BlockedListsRead> {
-        const loaded = { labels: [...(settings.blocked_labels || [])], species: [...((settings.blocked_species || []) as BlockedSpeciesEntry[])] };
+        const loaded = {
+            labels: [...(settings.blocked_labels || [])],
+            species: [...((settings.blocked_species || []) as BlockedSpeciesEntry[])],
+            held: [...(settings.held_species ?? [])]
+        };
         return blockedListsRead(loaded, await migrateLegacyBlockedLabels(loaded.labels, (query) => searchSpecies(query, 50, true)));
     }
 
     function showBlockedLists(read: BlockedListsRead): void {
         blockedLabels = [...read.form.labels];
         blockedSpecies = [...read.form.species];
+        heldSpecies = [...read.form.held];
         blockedLabelsBaseline = [...read.form.labels];
         blockedSpeciesBaseline = [...read.form.species];
+        heldSpeciesBaseline = [...read.form.held];
         blockedListsLastRead = read;
     }
 
     const blockedListsEditedHere = (): boolean => blockedListsEdited(
-        { labels: blockedLabels, species: blockedSpecies },
-        { labels: blockedLabelsBaseline, species: blockedSpeciesBaseline }
+        { labels: blockedLabels, species: blockedSpecies, held: heldSpecies },
+        { labels: blockedLabelsBaseline, species: blockedSpeciesBaseline, held: heldSpeciesBaseline }
     );
 
     // Every read of the blocked lists, filling the form or following a notice, takes the next number;
@@ -3281,7 +3296,7 @@
             blockedListsNoticeWaiting = true;
             return;
         }
-        settingsStore.patch({ blocked_labels: saved.blocked_labels, blocked_species: saved.blocked_species });
+        settingsStore.patch({ blocked_labels: saved.blocked_labels, blocked_species: saved.blocked_species, held_species: saved.held_species });
         showBlockedLists(next);
     }
 
@@ -3461,6 +3476,8 @@
             auto_analyze_unknowns_time: autoAnalyzeUnknownsTime,
             blocked_labels: blockedLabels,
             blocked_species: blockedSpecies,
+            held_species: heldSpecies,
+            notify_on_held_species: notifyOnHeldSpecies,
             media_cache_clips: cacheClips,
             media_cache_high_quality_event_snapshots: cacheHighQualityEventSnapshots,
             // Compatibility field: best-available snapshots always attempt an automatic crop.
@@ -4034,6 +4051,8 @@
                 bind:videoClassificationFrames
                 bind:blockedLabels
                 bind:blockedSpecies
+                bind:heldSpecies
+                bind:notifyOnHeldSpecies
                 savedBlockedNamesKey={JSON.stringify([blockedSpeciesBaseline, blockedLabelsBaseline])}
                 {videoCircuitOpen}
                 {videoCircuitUntil}
@@ -4188,7 +4207,7 @@
                                     // Only the connection changed; other edits still wait to be saved.
                                     await loadSettings(true, false, false, {
                                         fields: formAsFilled,
-                                        lists: { labels: blockedLabelsBaseline, species: blockedSpeciesBaseline },
+                                        lists: { labels: blockedLabelsBaseline, species: blockedSpeciesBaseline, held: heldSpeciesBaseline },
                                         secrets: NO_SECRETS
                                     });
                                 }}

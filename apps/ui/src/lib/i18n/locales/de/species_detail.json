@@ -57,5 +57,11 @@
   "view_week_in_explorer": "Besuche der letzten 7 Tage im Explorer ansehen",
   "view_month_in_explorer": "Besuche der letzten 30 Tage im Explorer ansehen",
   "view_custom_day_in_explorer": "Besuche vom {date} im Explorer ansehen",
-  "view_custom_range_in_explorer": "Besuche vom {start} bis {end} im Explorer ansehen"
+  "view_custom_range_in_explorer": "Besuche vom {start} bis {end} im Explorer ansehen",
+  "hold_label": "Immer zur Prüfung zurückhalten",
+  "hold_on": "Jede neue Aufnahme wartet unter „Erfordert Ihre Entscheidung“ und bleibt aus Ihrem Verlauf heraus, bis Sie entscheiden. Wenn Sie dies ausschalten, brauchen bereits wartende Aufnahmen weiterhin Ihre Entscheidung.",
+  "hold_off": "Wenn Sie dies einschalten, wartet jede neue Aufnahme unter „Erfordert Ihre Entscheidung“ und bleibt aus Ihrem Verlauf heraus, bis Sie entscheiden. Aufnahmen, die schon im Verlauf sind, bleiben dort.",
+  "hold_save_failed": "Nichts wurde geändert: Die Auswahl wurde nicht gespeichert. Prüfen Sie die Verbindung und versuchen Sie es erneut.",
+  "hold_read_failed": "Es konnte nicht gelesen werden, ob diese Art zurückgehalten wird.",
+  "hold_reading": "Es wird gelesen, ob diese Art zurückgehalten wird…"
 }

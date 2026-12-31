@@ -552,6 +552,7 @@
   },
   "identified_by_owner": "Identificado por el propietario",
   "moved_to_garden": "Movida al jardín. El registro de ave está oculto; vuelve a mostrarlo desde Ocultas para restaurarlo.",
+  "waiting_for_you": "Pediste revisar esta especie. Esta captura no entra en tu historial hasta que la confirmes o elijas otra especie.",
   "move_to_garden_failed": "No se pudo mover este registro a Jardín. Inténtalo de nuevo; si sigue fallando, abre Estado.",
   "domestic_bird_declared": "Es un ave de tipo {bird}, un ave doméstica que tienes. Muévela al jardín para registrarla como animal del jardín. Este registro de ave se oculta, no se borra.",
   "move_to_garden": "Mover al jardín",

@@ -292,6 +292,7 @@
         const parts = [$_('events.search.open_record', { default: 'Open record' }), formatDateTime(record.observed_at)];
         if (record.camera) parts.push(record.camera);
         if (record.hidden) parts.push($_('events.filters.hidden', { default: 'Hidden' }));
+        if (record.held_for_review) parts.push($_('dashboard.review_queue.title', { default: 'Needs your call' }));
         return parts.join(' · ');
     }
 

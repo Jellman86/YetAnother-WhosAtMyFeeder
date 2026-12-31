@@ -57,5 +57,11 @@
   "view_week_in_explorer": "Voir les visites des 7 derniers jours dans l’Explorateur",
   "view_month_in_explorer": "Voir les visites des 30 derniers jours dans l’Explorateur",
   "view_custom_day_in_explorer": "Voir les visites du {date} dans l’Explorateur",
-  "view_custom_range_in_explorer": "Voir les visites du {start} au {end} dans l’Explorateur"
+  "view_custom_range_in_explorer": "Voir les visites du {start} au {end} dans l’Explorateur",
+  "hold_label": "Toujours retenir pour vérification",
+  "hold_on": "Chaque nouvelle capture attend dans « Nécessite votre décision » et reste hors de votre historique jusqu’à votre décision. Si vous désactivez ce réglage, les captures déjà en attente nécessitent toujours votre décision.",
+  "hold_off": "Si vous activez ce réglage, chaque nouvelle capture attend dans « Nécessite votre décision » et reste hors de votre historique jusqu’à votre décision. Les captures déjà dans votre historique y restent.",
+  "hold_save_failed": "Rien n’a changé : le choix n’a pas été enregistré. Vérifiez la connexion, puis réessayez.",
+  "hold_read_failed": "Impossible de lire si cette espèce est retenue pour vérification.",
+  "hold_reading": "Lecture du choix enregistré pour cette espèce…"
 }

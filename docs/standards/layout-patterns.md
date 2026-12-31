@@ -134,6 +134,9 @@ threshold"), never by colour alone.
 "Needs your call" includes the captures counted by **Unresolved** in the desk's window
 (`GET /api/events/review-queue?window=`). A new species waits beside them whenever it was first
 seen in the last fortnight. The day bar says how many new-species suggestions add to **Unresolved**.
+A capture of a species the owner always holds for review waits there whatever its age, is counted by
+**Unresolved**, and appears on no other surface until the owner decides; `waitsForOwner()` in
+`utils/held-capture.ts` is the one test for it.
 One capture can qualify in both ways and counts once. The day bar says "nothing needs your call"
 only after all sources of waiting work are clear. The panel also names the species the leaderboard's range check flags over
 the same window (`windowSpeciesChecks()` in `leaderboard/species-checks.ts`, the predicate the

@@ -102,6 +102,7 @@
     import { getVideoFailureInsight, hasFrigateMediaIssue } from '../utils/frigate-errors';
     import { frigateEventNotice, frigateEventReading } from '../utils/frigate-event-reading';
     import { isVideoPromotionGated } from '../video-promotion-gate';
+    import { waitsForOwner } from '../utils/held-capture';
     import { applyManualTagResult } from '../utils/manual-tag';
     import { findMatchingFullFrameCandidate, findScanFrameCandidate, sameFrameCropCandidates } from '../utils/detection-evidence';
     import { intersectVisibleViewport } from '../utils/visible-viewport';
@@ -1873,6 +1874,12 @@
 
             {#if hasOwnerDetectionActions}
                 <RecordBlockDecision {block} busy={decidingBlock || updatingTag} onundo={(button) => { if (onUndoBlock) void decideBlock(button, onUndoBlock); }} />
+            {/if}
+
+            {#if hasOwnerDetectionActions && waitsForOwner(detection)}
+                <p class="text-sm text-ink" data-record-waiting>
+                    {$_('detection.waiting_for_you', { default: 'You asked to check this species. This capture stays out of your history until you confirm it or pick another species.' })}
+                </p>
             {/if}
 
             <!-- One decision and its alternative sit directly under the identification. Everything

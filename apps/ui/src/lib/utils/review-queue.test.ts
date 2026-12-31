@@ -102,6 +102,18 @@ describe('buildReviewQueue', () => {
         expect(queue.items).toEqual([]);
     });
 
+    it('keeps a held species waiting whatever it scores, until it is released or decided (#1389)', () => {
+        const held = detection({ frigate_event: 'finch', display_name: 'Purple Finch', score: 0.99, held_for_review: true });
+        const queueWith = (listed: Detection[]) => buildReviewQueue(reading([entry(held, 'always_review')]), {
+            reviewThreshold: 0.6,
+            knownDetections: listed
+        });
+
+        expect(queueWith([]).reasons.get('finch')).toBe('always_review');
+        // The clip check named another species, so the capture is already in the recent history.
+        expect(queueWith([{ ...held, held_for_review: false, display_name: 'House Finch' }]).total).toBe(0);
+    });
+
     it('keeps an unknown bird waiting until the next reading says otherwise', () => {
         const listed = detection({ frigate_event: 'raw', display_name: 'Unknown Bird', score: 0.9 });
         const queue = buildReviewQueue(reading([entry(listed, 'unknown_species')]), {
@@ -241,5 +253,27 @@ describe('the reason a queued visit states', () => {
             default: 'First {species} recorded here. Confirm it, correct it, or block the species.',
             values: { species: 'Mallard' }
         });
+    });
+});
+
+describe('a held species in the queue (#1389)', () => {
+    it('says the owner asked to check it, and never blames the score', () => {
+        expect(reviewReasonMessage('always_review', 0)).toEqual({
+            key: 'dashboard.review_queue.reason_always_review',
+            default: 'You asked to check this species'
+        });
+        expect(reviewReasonNote('always_review', 'Purple Finch')).toEqual({
+            key: 'dashboard.review_session.always_review_note',
+            default: 'You asked to check every {species}. This capture stays out of your history until you confirm it or pick another species.',
+            values: { species: 'Purple Finch' }
+        });
+    });
+
+    it('offers the name the capture has as the one to confirm', () => {
+        expect(reviewSuggestion(detection({ frigate_event: 'a', display_name: 'Purple Finch' }), 'always_review')).toBe('Purple Finch');
+    });
+
+    it('gives the reason of a waiting capture that arrived without one', () => {
+        expect(reviewReasonFor(detection({ frigate_event: 'a', held_for_review: true }), undefined)).toBe('always_review');
     });
 });

@@ -30,7 +30,9 @@ The sources species pages use are summarised under **Settings â†’ Integrations â
 YA-WAMF exports a CSV for owner-reviewed import; it does not automatically submit checklists.
 Sign in as an owner to export. The file contains precise configured coordinates,
 camera names and non-hidden history within your selected date range, so guests
-cannot download it. Local CSV export also works with the eBird integration
+cannot download it. Captures waiting in **Needs your call** because you
+[always hold their species for review](../features/explorer.md#always-hold-a-species-for-review)
+are left out until you decide. Local CSV export also works with the eBird integration
 switched off or without an eBird API key. With application authentication switched
 off, requests retain the existing owner-equivalent access.
 

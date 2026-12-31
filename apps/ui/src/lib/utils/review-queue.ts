@@ -1,10 +1,11 @@
 import type { Detection, ReviewQueueResponse } from '../api';
 import { isUnknownBirdLabel } from './count-scene';
+import { waitsForOwner } from './held-capture';
 import { needsReview } from './visit-grouping';
 
-/** Why a detection is asking for a person: no species at all, a shaky score, or a
- * species this feeder has never confirmed (#310). */
-export type ReviewReason = 'unknown_species' | 'low_score' | 'new_species';
+/** Why a detection is asking for a person: no species at all, a shaky score, a species this
+ * feeder has never confirmed (#310), or one the owner asked to check every time (#1389). */
+export type ReviewReason = 'unknown_species' | 'low_score' | 'new_species' | 'always_review';
 
 export interface ReviewReasonMessage {
     key: string;
@@ -25,6 +26,7 @@ export function reviewReasonFor(detection: Detection, reasons: ReadonlyMap<strin
     if (speciesWasRejected(detection)) return 'unknown_species';
     const given = reasons?.get(detection.frigate_event);
     if (given) return given;
+    if (waitsForOwner(detection)) return 'always_review';
     const name = (detection.display_name ?? '').trim();
     return !name || isUnknownBirdLabel(name) ? 'unknown_species' : 'low_score';
 }
@@ -38,6 +40,13 @@ export function reviewReasonNote(
         return {
             key: 'dashboard.review_session.new_species_note',
             default: 'First {species} recorded here. Confirm it, correct it, or block the species.',
+            values: { species }
+        };
+    }
+    if (reason === 'always_review') {
+        return {
+            key: 'dashboard.review_session.always_review_note',
+            default: 'You asked to check every {species}. This capture stays out of your history until you confirm it or pick another species.',
             values: { species }
         };
     }
@@ -58,6 +67,9 @@ export function reviewReasonMessage(reason: ReviewReason, sightings: number): Re
             default: 'New species · {count, plural, one {seen once} other {seen # times}}',
             values: { count: sightings }
         };
+    }
+    if (reason === 'always_review') {
+        return { key: 'dashboard.review_queue.reason_always_review', default: 'You asked to check this species' };
     }
     if (reason === 'unknown_species') {
         return { key: 'dashboard.review_queue.reason_unknown_species', default: 'No species reached the naming threshold' };
@@ -156,6 +168,8 @@ export function buildReviewQueue(
         // Only a better score settles a detection here. A new species waits whatever it scores, and an
         // unknown bird that gains a name clears on the next reading, which that live update triggers.
         if (entry.reason === 'low_score' && reviewThreshold !== null && !needsReview(detection, reviewThreshold)) continue;
+        // Released here, for instance by the clip check naming another species, so it is in history already.
+        if (entry.reason === 'always_review' && detection.held_for_review === false) continue;
         open.push({ ...entry, detection });
     }
 
