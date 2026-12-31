@@ -17,7 +17,7 @@ from app.config import settings
 from app.database import get_db
 from app.models.garden import GardenDomesticRoute
 from app.repositories.detection_repository import DetectionRepository
-from app.repositories.garden_repository import GardenRepository
+from app.repositories.garden_repository import GardenRepository, MovedToGarden
 from app.services.broadcaster import broadcaster
 from app.services.garden_capture_policy import observation_time, safe_event_id
 from app.services.garden_domestic_birds import (
@@ -149,11 +149,11 @@ class GardenDomesticService:
             await broadcaster.broadcast({"type": "garden_history_changed"})
         return True
 
-    async def move_detection(self, frigate_event: str) -> str:
+    async def move_detection(self, frigate_event: str) -> MovedToGarden:
         """Move one bird record of a declared domestic bird to Garden, hiding (not deleting) it."""
-        capture_id = await self._move_one(frigate_event)
+        moved = await self._move_one(frigate_event)
         await broadcaster.broadcast({"type": "garden_history_changed"})
-        return capture_id
+        return moved
 
     async def move_renamed_detection(self, frigate_event: str) -> str | None:
         """Move a visit that an automatic identification renamed to a declared domestic bird.
@@ -166,12 +166,12 @@ class GardenDomesticService:
         if not settings.system.beta_garden_animals or not settings.frigate.garden_domestic_birds:
             return None
         try:
-            capture_id = await self._move_one(frigate_event, automatic=True)
+            moved = await self._move_one(frigate_event, automatic=True)
         except HTTPException:
             return None
         log.info("garden_domestic_bird_moved_after_rename", event_id=frigate_event)
         await broadcaster.broadcast({"type": "garden_history_changed"})
-        return capture_id
+        return moved.capture_id
 
     async def keep_bird(self, bird: DomesticBirdKey) -> KeptBirdMove:
         """Declare a domestic bird the owner keeps and move its visible bird records to Garden.
@@ -209,7 +209,7 @@ class GardenDomesticService:
         log.info("garden_keep_bird", bird=bird, declared=declared, moved=moved, skipped=skipped)
         return KeptBirdMove(declared=declared, moved=moved, skipped=skipped, remaining=total - len(events))
 
-    async def _move_one(self, frigate_event: str, *, automatic: bool = False) -> str:
+    async def _move_one(self, frigate_event: str, *, automatic: bool = False) -> MovedToGarden:
         if not settings.system.beta_garden_animals:
             raise HTTPException(409, "Turn on Garden animals before moving a record to Garden")
         async with get_db() as db:
@@ -244,7 +244,7 @@ class GardenDomesticService:
             routed_at=utc_naive_now().isoformat() + "Z",
         )
         async with get_db() as db:
-            capture_id = await GardenRepository(db).move_detection_to_garden(
+            moved = await GardenRepository(db).move_detection_to_garden(
                 detection.id,
                 frigate_event,
                 detection.camera_name,
@@ -253,9 +253,9 @@ class GardenDomesticService:
                 route,
                 require_unconfirmed=automatic,
             )
-        if capture_id is None:
+        if moved is None:
             raise HTTPException(409, "Garden already has a record for this Frigate event")
-        return capture_id
+        return moved
 
 
 garden_domestic_service = GardenDomesticService()

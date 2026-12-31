@@ -34,6 +34,7 @@ from app.utils.api_datetime import serialize_storage_datetime, utc_naive_now
 from app.utils.calendar_day import instance_timezone, local_date
 
 SISKIN = BlockedSpeciesEntry(scientific_name="Spinus pinus", common_name="Pine Siskin", taxa_id=145310)
+SPARROW = BlockedSpeciesEntry(scientific_name="Passer domesticus", common_name="House Sparrow", taxa_id=13858)
 #: Shaped like a Frigate event, so Explorer reads it as a record's id.
 WAITING = "1767180000.123456-siskin"
 BIRDS = {
@@ -152,6 +153,7 @@ async def feeder(history_pool, monkeypatch):
             for table in (
                 "species_daily_rollup",
                 "detections",
+                "garden_captures",
                 "lost_captures",
                 "species_daily_totals",
                 "daily_totals_days",
@@ -233,7 +235,7 @@ def days_ago(days: int) -> float:
     return (datetime.now(timezone.utc) - noon + timedelta(days=days)).total_seconds() / 60
 
 
-async def clean_up_older_than(days: int = 30, *, species_floor: int = 0) -> int:
+async def clean_up_older_than(days: float = 30, *, species_floor: int = 0) -> int:
     """The scheduled cleanup's delete by age, which seals each day it touches first."""
     now = utc_naive_now()
     cutoff = now - timedelta(days=days)
@@ -745,6 +747,15 @@ class TestMarkingASpecies:
 
 class TestGuestPages:
     @staticmethod
+    def _keep_every_bird(monkeypatch) -> None:
+        """Let any record be moved to Garden, as a domestic bird the owner keeps."""
+        monkeypatch.setattr(settings.system, "beta_garden_animals", True)
+        monkeypatch.setattr(settings.frigate, "garden_domestic_birds", ["chicken"])
+        monkeypatch.setattr(
+            "app.services.garden_domestic_service.domestic_bird_for_bird_label", lambda **_names: "chicken"
+        )
+
+    @staticmethod
     async def _remove(event_id: str, how: str) -> None:
         if how == "false positive":
             await EventProcessor.__new__(EventProcessor)._handle_false_positive(event_id)
@@ -761,53 +772,54 @@ class TestGuestPages:
     @pytest.mark.asyncio
     @pytest.mark.parametrize("how", ["hide", "delete", "bulk delete", "false positive", "move to Garden"])
     async def test_a_guest_page_reloads_only_when_something_it_could_show_is_removed(self, feeder, monkeypatch, how):
-        async def move_detection(event_id, **_options):
-            async with get_db() as db:
-                await DetectionRepository(db).hide_detection(event_id)
-            return "garden-capture"
-
-        monkeypatch.setattr(
-            "app.services.garden_domestic_service.garden_domestic_service.move_detection", move_detection
-        )
+        self._keep_every_bird(monkeypatch)
         await store("waiting", "Pine Siskin", held=True)
         await store("published", "Pine Siskin")
         signals = {}
         for event_id in ("waiting", "published"):
             feeder.page.reset_mock()
             await self._remove(event_id, how)
-            signals[event_id] = [guest_history_signal(call.args[0]) for call in feeder.page.await_args_list]
+            signals[event_id] = {guest_history_signal(call.args[0]) for call in feeder.page.await_args_list} - {None}
 
-        assert signals == {"waiting": [None], "published": [PUBLIC_HISTORY_NARROWED]}
+        assert signals == {"waiting": set(), "published": {PUBLIC_HISTORY_NARROWED}}
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("how", ["delete", "bulk delete"])
-    async def test_a_guest_page_is_told_when_the_capture_was_confirmed_just_before_it_was_deleted(
+    @pytest.mark.parametrize("how", ["delete", "bulk delete", "move to Garden", "better frame"])
+    async def test_a_guest_page_is_told_when_the_capture_was_released_just_before_it_was_removed(
         self, feeder, monkeypatch, how
     ):
-        """Whether guests could see it is read together with the delete, so no decision slips in between."""
+        """Whether guests could see it is read together with the write, so no release slips in between."""
+        monkeypatch.setattr(settings.classification, "held_species", [SISKIN, SPARROW])
+        self._keep_every_bird(monkeypatch)
         await store("waiting", "Pine Siskin", held=True)
         read = DetectionRepository.get_by_frigate_event
-        confirming: list[asyncio.Task[int]] = []
+        releasing: list[asyncio.Task[int]] = []
 
-        async def confirm() -> int:
+        async def release() -> int:
             async with get_db() as db:
-                cursor = await db.execute("UPDATE detections SET manual_tagged = 1 WHERE frigate_event = 'waiting'")
+                cursor = await db.execute(
+                    """UPDATE detections SET held_for_review = 0
+                       WHERE frigate_event = 'waiting' AND is_hidden = 0 AND display_name = 'Pine Siskin'"""
+                )
                 await db.commit()
                 return cursor.rowcount
 
-        async def read_while_it_is_confirmed(repo, event_id):
+        async def read_while_it_is_released(repo, event_id):
             found = await read(repo, event_id)
-            if not confirming:
-                confirming.append(asyncio.create_task(confirm()))
-                await asyncio.wait(confirming, timeout=0.3)
+            if not releasing:
+                releasing.append(asyncio.create_task(release()))
+                await asyncio.wait(releasing, timeout=0.3)
             return found
 
-        monkeypatch.setattr(DetectionRepository, "get_by_frigate_event", read_while_it_is_confirmed)
+        monkeypatch.setattr(DetectionRepository, "get_by_frigate_event", read_while_it_is_released)
         feeder.page.reset_mock()
-        await self._remove("waiting", how)
-        was_public = await confirming[0] == 1
-        signals = [guest_history_signal(call.args[0]) for call in feeder.page.await_args_list]
-        assert signals == ([PUBLIC_HISTORY_NARROWED] if was_public else [None])
+        if how == "better frame":
+            await capture("waiting", "House Sparrow", score=0.95)
+        else:
+            await self._remove("waiting", how)
+        was_public = await releasing[0] == 1
+        told = [guest_history_signal(call.args[0]) for call in feeder.page.await_args_list]
+        assert (PUBLIC_HISTORY_NARROWED in told) == was_public
 
     @pytest.mark.asyncio
     async def test_undoing_a_decision_narrows_a_guest_page_only_when_the_capture_was_public(self, feeder):
@@ -947,6 +959,12 @@ async def all_time(bird: str) -> tuple[int, int, int, int]:
     )
 
 
+async def daily() -> int:
+    """All captures in the per-day counts the statistics page draws."""
+    async with client() as http:
+        return (await http.get("/api/stats/detections/daily?days=90")).json()["total_count"]
+
+
 async def charted() -> int:
     async with client() as http:
         return (await http.get("/api/stats/detections/timeline?span=all")).json()["total_count"]
@@ -1068,6 +1086,33 @@ class TestSealedDays:
         assert await all_time("Pine Siskin") == ONCE
 
     @pytest.mark.asyncio
+    async def test_a_visit_across_midnight_counts_as_one_visit(self, feeder):
+        midnight = days_ago(37) - 12 * 60
+        await store("before", "Pine Siskin", minutes_ago=midnight + 0.25, held=True)
+        await store("after", "Pine Siskin", minutes_ago=midnight - 0.25, held=True)
+        # Something on each day for the cleanup to remove, so that it seals both.
+        await store("finch-before", "House Finch", minutes_ago=midnight + 90)
+        await store("finch-after", "House Finch", minutes_ago=midnight - 90)
+        assert await clean_up_older_than(30) == 2
+        await decide("before", "Pine Siskin")
+        await decide("after", "Pine Siskin")
+        assert await all_time("Pine Siskin") == (2, 2, 2, 1)
+
+    @pytest.mark.asyncio
+    async def test_a_capture_that_is_still_counted_keeps_its_visit(self, feeder):
+        """The ordinary half of a visit is cleaned up; taking the decided half back leaves that one counted."""
+        await store("ordinary", "Pine Siskin", minutes_ago=days_ago(37) + 0.5)
+        await store("waiting", "Pine Siskin", minutes_ago=days_ago(37), held=True)
+        await store("finch-that-day", "House Finch", minutes_ago=days_ago(37) + 90)
+        assert await clean_up_older_than(30, species_floor=1) == 1
+        await decide("waiting", "Pine Siskin")
+        assert await all_time("Pine Siskin") == (2, 2, 2, 1)
+        assert await clean_up_older_than(30, species_floor=1) == 1
+        assert await stored("ordinary") is None
+        await hide("waiting", True)
+        assert await all_time("Pine Siskin") == ONCE
+
+    @pytest.mark.asyncio
     async def test_a_capture_added_again_after_its_day_was_sealed_is_never_counted_again(self, feeder):
         """Frigate can keep an event longer than YA-WAMF does, so a backfill brings back one already counted."""
         for _ in range(2):
@@ -1123,11 +1168,6 @@ class TestSealedDays:
     @pytest.mark.parametrize("removed_by", ["cleanup", "frigate"])
     async def test_a_decision_leaves_the_daily_counts_of_removed_captures_alone(self, feeder, removed_by):
         """The daily rollup is built from rows. Once some of a day's are gone, building it again would lose them."""
-
-        async def daily() -> int:
-            async with client() as http:
-                return (await http.get("/api/stats/detections/daily?days=90")).json()["total_count"]
-
         ago = days_ago(35 if removed_by == "cleanup" else 3)
         await store("removed", "House Finch", minutes_ago=ago)
         await store("waiting", "Pine Siskin", minutes_ago=ago, held=True)
@@ -1146,6 +1186,44 @@ class TestSealedDays:
         assert await daily() == before
         await undo("waiting", token)
         assert await daily() == before
+
+    @pytest.mark.asyncio
+    async def test_a_decision_is_added_to_the_daily_counts_of_a_day_beside_a_cleaned_up_one(self, feeder):
+        await store("removed", "House Finch", minutes_ago=days_ago(31))
+        await store("waiting", "Pine Siskin", minutes_ago=days_ago(30), held=True)
+        async with get_db() as db:
+            await db.execute("DELETE FROM species_daily_rollup")
+            await db.commit()
+        before = await daily()
+        midnight_between = days_ago(30) + 12 * 60
+        assert await clean_up_older_than(midnight_between / (24 * 60)) == 1
+        token = await decide("waiting", "Pine Siskin")
+        assert await daily() == before + 1
+        await undo("waiting", token)
+        assert await daily() == before
+
+    @pytest.mark.asyncio
+    async def test_a_cleanup_during_a_decision_does_not_lose_the_daily_counts(self, feeder, monkeypatch):
+        await store("removed", "House Finch", minutes_ago=days_ago(35))
+        await store("waiting", "Pine Siskin", minutes_ago=days_ago(35), held=True)
+        async with get_db() as db:
+            await db.execute("DELETE FROM species_daily_rollup")
+            await db.commit()
+        before = await daily()
+        check = DetectionRepository._rows_were_removed_from
+        cleaning: list[asyncio.Task[int]] = []
+
+        async def check_while_it_is_cleaned_up(repo, day):
+            removed = await check(repo, day)
+            if not cleaning:
+                cleaning.append(asyncio.create_task(clean_up_older_than(30)))
+                await asyncio.wait(cleaning, timeout=0.3)
+            return removed
+
+        monkeypatch.setattr(DetectionRepository, "_rows_were_removed_from", check_while_it_is_cleaned_up)
+        await decide("waiting", "Pine Siskin")
+        assert await cleaning[0] >= 1
+        assert await daily() == before + 1
 
     @pytest.mark.asyncio
     async def test_ordinary_retention_applies_after_the_decision_and_keeps_the_count(self, feeder):

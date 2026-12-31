@@ -24,6 +24,7 @@ def mock_deps():
         mock_get_db.return_value.__aenter__.return_value = mock_db
 
         mock_repo = MockRepo.return_value
+        mock_repo.lock_for_write = AsyncMock()
         mock_repo.update_video_classification = AsyncMock()
         mock_repo.update_primary_classification = AsyncMock(return_value=True)
         mock_repo.has_unchanged_initial_label_from = AsyncMock(return_value=False)

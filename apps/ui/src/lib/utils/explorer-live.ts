@@ -152,7 +152,9 @@ export function noteRecordChange(live: LiveChanges, change: RecordChange, view: 
     const row = shown.captures.find((capture) => capture.frigate_event === change.id);
     const inShownVisit = touchesShownVisit(shown.visits, change.at ?? change.capture?.detection_time ?? change.previous?.detection_time, (change.capture ?? change.previous)?.camera_name);
 
-    if (change.kind === 'left' && !(change.hidden && view.showHidden)) {
+    // However it is told: the page can show a capture the store did not know, and so called new.
+    const waits = change.capture !== null && waitsForOwner(change.capture);
+    if ((change.kind === 'left' && !(change.hidden && view.showHidden)) || (row && waits)) {
         if (row) return { ...withArrival(live, change.id, 'no', sequence), changed: sequence, left: new Map(live.left).set(change.id, sequence) };
         if (live.arrivals.has(change.id)) return withArrival(live, change.id, 'no', sequence);
         return inShownVisit ? { ...live, sequence, changed: sequence } : live;
@@ -165,6 +167,10 @@ export function noteRecordChange(live: LiveChanges, change: RecordChange, view: 
         const merged = withLiveFields(row, change.capture);
         const leaves = liveFit(row, view) !== 'no' && liveFit(merged, view) === 'no';
         const regroups = shown.visits.length > 0 && namesAnotherSpecies(row, merged);
+        // Released where it stood covered, it is shown again if it still belongs.
+        if (live.left.has(change.id) && waitsForOwner(row) && liveFit(merged, view) !== 'no') {
+            return { ...live, sequence, changed: sequence, left: new Map([...live.left].filter(([id]) => id !== change.id)) };
+        }
         return leaves || regroups ? { ...live, sequence, changed: sequence } : live;
     }
     // Hiding a record brings it into the hidden list, the one case `left` reaches here.

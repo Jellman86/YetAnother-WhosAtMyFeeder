@@ -402,6 +402,9 @@ async def test_detection_service_persists_model_id_and_skips_fallbacks(monkeypat
         def __init__(self, _db):
             pass
 
+        async def lock_for_write(self):
+            return None
+
         async def get_by_frigate_event(self, _event_id):
             return None
 

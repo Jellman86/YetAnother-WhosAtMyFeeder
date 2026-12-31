@@ -6945,7 +6945,12 @@ class DetectionRepository:
         rollup it has: built again from the rows left, it would forget the captures removed.
         """
         latest = await self.get_latest_rollup_date()
-        if latest is None or day > latest or await self._rows_were_removed_from(day):
+        if latest is None or day > latest:
+            return
+        # Held from the check to the rebuild, so no cleanup can remove rows in between.
+        await self.lock_for_write()
+        if await self._rows_were_removed_from(day):
+            await self.db.rollback()
             return
         await self.db.execute("DELETE FROM species_daily_rollup WHERE rollup_date = ?", (day.isoformat(),))
         await self.upsert_daily_rollups(day, day)
@@ -6954,11 +6959,13 @@ class DetectionRepository:
     async def _rows_were_removed_from(self, day: date) -> bool:
         if not await self._table_exists("daily_totals_days"):
             return False
-        # A rollup day is a UTC day, and a sealed day is a local one that can start up to 14 hours either side.
+        # A rollup day is a UTC day, so in most zones it reaches into two of the local days that are sealed.
+        zone, start = instance_timezone(), datetime(day.year, day.month, day.day)
+        first, last = (local_date(moment, zone=zone) for moment in (start, start + timedelta(days=1, microseconds=-1)))
         async with self.db.execute(
-            """SELECT EXISTS (SELECT 1 FROM daily_totals_days WHERE day BETWEEN date(?, '-1 day') AND date(?, '+1 day'))
+            """SELECT EXISTS (SELECT 1 FROM daily_totals_days WHERE day BETWEEN ? AND ?)
                    OR EXISTS (SELECT 1 FROM lost_captures WHERE date(detection_time) = ?)""",
-            (day.isoformat(),) * 3,
+            (str(first), str(last), day.isoformat()),
         ) as cursor:
             row = await cursor.fetchone()
         return bool(row and row[0])

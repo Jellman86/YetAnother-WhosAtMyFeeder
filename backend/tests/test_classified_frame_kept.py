@@ -156,7 +156,7 @@ async def test_a_record_frigate_still_holds_keeps_frigates_snapshot_as_before(fr
 async def test_a_garden_photo_recorded_missing_before_this_fix_is_recovered_once_from_yawamfs_copy(frigate):  # noqa: F811
     await chicken_record()
     frigate.gone()
-    capture_id = await garden_domestic_service.move_detection(EVENT)
+    capture_id = (await garden_domestic_service.move_detection(EVENT)).capture_id
     async with get_db() as db:
         repo = GardenRepository(db)
         capture = await repo.get(capture_id)
@@ -181,7 +181,7 @@ async def test_a_capture_whose_bird_record_holds_no_copy_is_looked_at_once_and_s
     await chicken_record()
     await cache_module.media_cache.delete_cached_media(EVENT)
     frigate.gone()
-    capture_id = await garden_domestic_service.move_detection(EVENT)
+    capture_id = (await garden_domestic_service.move_detection(EVENT)).capture_id
     async with get_db() as db:
         repo = GardenRepository(db)
         await repo.save_kept_media(
@@ -389,7 +389,7 @@ async def _moved_record_with_only_its_record_photo() -> str:
         )
         await db.commit()
     assert await cache_module.media_cache.cache_snapshot(EVENT, CLASSIFIED, source="frigate_recording_frame")
-    return await garden_domestic_service.move_detection(EVENT)
+    return (await garden_domestic_service.move_detection(EVENT)).capture_id
 
 
 @pytest.mark.asyncio
@@ -445,7 +445,7 @@ async def test_a_moved_capture_with_an_unusable_event_id_settles_and_never_holds
             (unusable, CAMERA),
         )
         await db.commit()
-    capture_id = await garden_domestic_service.move_detection(unusable)
+    capture_id = (await garden_domestic_service.move_detection(unusable)).capture_id
     await garden_media_cache.collect_one()
     record = await kept(capture_id)
     assert (record.photo_state, record.photo_source) == ("missing", "classified_frame")

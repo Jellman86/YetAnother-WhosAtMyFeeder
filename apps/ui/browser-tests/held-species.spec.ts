@@ -244,6 +244,24 @@ test('a waiting capture opened by its link says it is not in the history yet, un
     await expect(record.getByRole('button', { name: 'Open iNaturalist submission' })).toBeVisible();
 });
 
+for (const show of ['captures', 'visits']) {
+    test(`a waiting capture confirmed over a list of ${show} joins the list beneath it`, async ({ page }) => {
+        const server = await feeder(page);
+        server.waiting = true;
+        await page.goto(`/events?show=${show}&event=${FINCH_ID}`);
+        const record = page.getByRole('dialog');
+        await expect(record.locator('[data-record-waiting]')).toBeVisible(READY);
+        const reads: string[] = [];
+        page.on('request', (request) => {
+            // The page's own list is read 24 at a time; the shared recent history also reads events.
+            const url = new URL(request.url());
+            if (url.pathname === (show === 'visits' ? '/api/visits' : '/api/events') && url.searchParams.get('limit') === '24') reads.push(url.search);
+        });
+        await record.getByRole('button', { name: 'Confirm Purple Finch', exact: true }).click();
+        await expect.poll(() => reads.length, { timeout: 5000 }).toBeGreaterThan(0);
+    });
+}
+
 test('a species saved twice in the list is shown once and leaves with one click', async ({ page }) => {
     const server = await feeder(page);
     server.held = [finchNames, finchNames];
@@ -288,6 +306,14 @@ test('a capture listed in Explorer gives way to a note when the clip check finds
     await page.waitForTimeout(1000);
     expect(await page.locator('[data-detection-card]').count()).toBe(cardsBefore);
     expect(reads).toEqual([]);
+    // Confirmed in another tab, it is back where it was, under the name the owner gave it.
+    await page.evaluate((capture) => (window as unknown as { __emitStream: (payload: unknown) => number }).__emitStream({
+        type: 'detection_updated',
+        data: { ...capture, timestamp: capture.detection_time, camera: capture.camera_name, display_name: 'Purple Finch', held_for_review: false, manual_tagged: true }
+    }), listed);
+    await expect(note).toHaveCount(0);
+    await expect(first).toBeVisible();
+    await expect(first).toContainText('Purple Finch');
 });
 
 for (const theme of ['light', 'dark'] as const) {

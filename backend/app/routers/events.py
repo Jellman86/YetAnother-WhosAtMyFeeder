@@ -1802,18 +1802,15 @@ async def move_event_to_garden(event_id: str, auth: AuthContext = Depends(requir
     """
     from app.services.garden_domestic_service import garden_domestic_service
 
-    async with get_db() as db:
-        before = await DetectionRepository(db).get_by_frigate_event(event_id)
-    capture_id = await garden_domestic_service.move_detection(event_id)
+    moved = await garden_domestic_service.move_detection(event_id)
     invalidate_review_queue_cache()
     async with get_db() as db:
         detection = await DetectionRepository(db).get_by_frigate_event(event_id)
     if detection:
-        was_held = before is not None and bool(before.held_for_review)
-        payload = _detection_updated_payload(detection, overrides={"was_held": was_held})
+        payload = _detection_updated_payload(detection, overrides={"was_held": moved.was_held})
         await broadcaster.broadcast({"type": "detection_updated", "data": payload})
-    log.info("Detection moved to Garden", event_id=event_id, capture_id=capture_id)
-    return MoveToGardenResponse(event_id=event_id, capture_id=capture_id)
+    log.info("Detection moved to Garden", event_id=event_id, capture_id=moved.capture_id)
+    return MoveToGardenResponse(event_id=event_id, capture_id=moved.capture_id)
 
 
 @router.post("/events/{event_id}/favorite", response_model=FavoriteResponse)

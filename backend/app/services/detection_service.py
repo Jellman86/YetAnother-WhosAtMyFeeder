@@ -886,6 +886,7 @@ class DetectionService:
                 taxa_id=taxa_id,
             )
 
+            await repo.lock_for_write()
             previous = await repo.get_by_frigate_event(frigate_event)
             # BirdWeather hears of a visit once: from the first save that names a species.
             birdweather_due = (

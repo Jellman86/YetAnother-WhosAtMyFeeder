@@ -1038,8 +1038,8 @@
         if (change.own) {
             const view = { groupVisits, selectionMode, speciesFilter, taxonFilter, favoritesOnly, audioConfirmedOnly, multipleSpeciesOnly, ownerConfirmedOnly, showHidden };
             if (rereadsAfterRecordChange(view)) ownEditReread.schedule();
-            // Undoing a decision can send a capture back to Needs your call, so no list holds it (#1389).
-            else if (change.capture && waitsForOwner(change.capture)) ownEditReread.schedule();
+            // A decision, or its undo, can bring a capture into the list or send it back to Needs your call (#1389).
+            else if (!selectionMode && change.capture && (waitsForOwner(change.capture) || !events.some((event) => event.frigate_event === change.id))) ownEditReread.schedule();
             return;
         }
         if (gardenOnly) return;
