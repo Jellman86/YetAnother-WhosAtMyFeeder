@@ -32,7 +32,6 @@ class LimitSweepSnapshot:
     write_generation_at_start: int
     bytes_written_at_start: int
     dir_mtimes_after: tuple[int | None, ...]
-    had_active_writes_at_sweep: bool = False
 
 
 @dataclass(frozen=True)
@@ -96,7 +95,7 @@ def decide_limit_sweep(
     cache_modified = (current_write_generation != last.write_generation_at_start) or (
         current_dir_mtimes != last.dir_mtimes_after
     )
-    if not cache_modified and not last.had_active_writes_at_sweep and not failed:
+    if not cache_modified and not failed:
         idle_interval = max(adaptive_interval, idle_interval_seconds)
         if elapsed >= idle_interval:
             return LimitSweepDecision(True, "idle_interval_elapsed", idle_interval)

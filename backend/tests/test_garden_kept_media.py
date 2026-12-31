@@ -623,3 +623,12 @@ async def test_storage_figures_include_kept_garden_media(frigate):
     assert stats["garden_count"] == 2
     assert stats["garden_size_bytes"] == size
     assert stats["total_size_bytes"] >= size
+
+
+@pytest.mark.asyncio
+async def test_kept_garden_media_counts_towards_waking_a_storage_check(frigate):
+    media = cache_module.media_cache
+    before = media.bytes_written_total
+    async with client() as http:
+        assert (await http.post(f"/api/garden/{await frigate_capture()}/confirm")).status_code == 200
+    assert media.bytes_written_total == before + len(frigate.snapshot) + len(frigate.clip)

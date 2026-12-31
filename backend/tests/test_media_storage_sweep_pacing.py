@@ -386,3 +386,31 @@ async def test_visit_owners_are_worked_out_off_the_event_loop(cache, monkeypatch
     assert [visit.event_id for visit in visits] == ["robin"]
     assert owners == {"robin": {"robin"}}
     assert threads and threading.get_ident() not in threads
+
+
+async def _in_two_chunks(data: bytes):
+    yield data[:700]
+    yield data[700:]
+
+
+CLIP = b"v" * 2000
+
+
+@pytest.mark.parametrize(
+    ("write", "expected"),
+    [
+        (lambda media: media.cache_clip("one", CLIP), 2000),
+        (lambda media: media.cache_clip_streaming("one", _in_two_chunks(CLIP)), 2000),
+        (lambda media: media.cache_recording_clip("one", CLIP), 2000),
+        (lambda media: media.cache_recording_clip_streaming("one", _in_two_chunks(CLIP)), 2000),
+        (lambda media: media.cache_preview_assets("one", b"s" * 900, '{"n": 1}'), 908),
+    ],
+    ids=["clip", "streamed clip", "full clip", "streamed full clip", "preview"],
+)
+@pytest.mark.asyncio
+async def test_every_bird_cache_write_counts_towards_waking_a_check(cache, monkeypatch, write, expected):
+    # The test bytes are not a video, so only their measured length is made up.
+    monkeypatch.setattr(cache_module, "_clip_duration_seconds", lambda _path: 12.0)
+    before = cache.write_generation, cache.bytes_written_total
+    assert await write(cache)
+    assert (cache.write_generation, cache.bytes_written_total) == (before[0] + 1, before[1] + expected)

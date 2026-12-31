@@ -72,7 +72,6 @@ def _snapshot(
     write_generation: int = 10,
     bytes_written: int = 1000,
     dir_mtimes: tuple[int | None, ...] = (1, 2, 3, 4),
-    had_active_writes: bool = False,
 ) -> LimitSweepSnapshot:
     return LimitSweepSnapshot(
         started_monotonic=started,
@@ -83,7 +82,6 @@ def _snapshot(
         write_generation_at_start=write_generation,
         bytes_written_at_start=bytes_written,
         dir_mtimes_after=dir_mtimes,
-        had_active_writes_at_sweep=had_active_writes,
     )
 
 
@@ -361,6 +359,20 @@ def test_protected_media_over_the_limit_uses_the_same_growth_floor_as_a_full_cac
     over = _snapshot(duration=24.0, max_size_mb=55 * 1024, per_species_maximum=0, total_bytes_after=cap + 3 * GIB)
     assert _decide_under_pressure(over, written=cap // 50 - 1).should_run is False
     assert _decide_under_pressure(over, written=cap // 50).should_run is True
+
+
+def test_a_busy_full_cache_waits_ten_times_the_last_sweep_before_waking_early():
+    cap = 55 * GIB
+    last = _snapshot(duration=92.0, max_size_mb=55 * 1024, per_species_maximum=0, total_bytes_after=cap - 4096)
+    # 92 s of work earns 920 s of rest, so of the five-minute ticks the fourth is the first allowed.
+    assert [
+        _decide_under_pressure(last, written=cap // 50, elapsed=tick).should_run for tick in (300, 600, 900, 1200)
+    ] == [
+        False,
+        False,
+        False,
+        True,
+    ]
 
 
 def test_the_growth_floor_is_never_below_one_mebibyte():

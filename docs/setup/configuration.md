@@ -665,12 +665,12 @@ history, are in [Maintenance](#maintenance). Telemetry, what leaves this install
     hour. A check that fails waits by the same rule.
   - **Within five minutes** when you turn a limit on or lower it.
   - **Sooner than its wait** when new files have filled the space left under the storage limit and add
-    up to at least 2% of it (never less than 1 MiB). It still starts no sooner than five minutes after
-    the last check, or ten times as long as that check took if that is longer.
+    up to at least 2% of it (never less than 1 MiB). It still rests for ten times as long as the last
+    check took, rounded up to the next five minutes.
 
   **Between checks the cache can go over its limits.** It can pass the storage limit by 2% of it (about
   1.1 GB of a 55 GB limit), plus whatever is saved before the next check may start: up to five minutes
-  of new files when a check takes 30 seconds or less, and up to 15 minutes when it takes 90
+  of new files when a check takes less than 30 seconds, and up to 20 minutes when it takes 92
   seconds. **Limit captures per species with photos and video** has no early check, so on a slow cache
   a species can stay over its number for up to an hour. Use **Clear cached files** to apply both limits
   at once.

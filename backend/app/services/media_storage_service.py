@@ -997,7 +997,6 @@ class MediaStorageService:
         from app.services.garden_media_cache import garden_media_cache
 
         media = cache_module.media_cache
-        had_active_writes = bool(self._protected_event_ids())
         scan = await asyncio.to_thread(self._scan_inventory)
         if scan.age_staged or media.set_aside_pending_count:
             await self._return_interrupted_age_cleanup()
@@ -1017,7 +1016,6 @@ class MediaStorageService:
         result["orphan_clips_deleted"] = orphan_stats["clips_deleted"]
         result["orphan_previews_deleted"] = orphan_stats["previews_deleted"]
         visits, files, owners, protected = await self._weigh_cached_visits(scan.without(deleted_event_ids))
-        had_active_writes = had_active_writes or bool(self._protected_event_ids())
         # Read when deciding, so a limit the owner raised during a long scan is the one enforced.
         max_size_mb = settings.media_cache.max_size_mb
         per_species_maximum = settings.media_cache.per_species_maximum
@@ -1101,7 +1099,6 @@ class MediaStorageService:
                 per_species_maximum=per_species_maximum,
                 total_bytes_after=total_bytes_after,
                 dir_mtimes_after=await asyncio.to_thread(self._cache_dir_mtimes),
-                had_active_writes_at_sweep=had_active_writes,
             ),
             events_scanned,
         )
