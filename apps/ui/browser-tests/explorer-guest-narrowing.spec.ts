@@ -3,8 +3,9 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 // The real App shell as a guest (#1121). When the owner hides or deletes a record, the guest's
 // live stream says only that something left the shared history. The Explorer drops what it holds
 // at once and reads again only at the scheduled history refresh, which at the default 30 requests
-// a minute comes about 8 seconds later. The record search drops its answer and searches again only
-// when the guest asks. A new capture discards nothing.
+// a minute comes about 11 seconds later. The record search drops its answer and searches again only
+// when the guest asks. A new capture discards nothing: the scheduled refresh checks the page while it
+// stays in view (#1390), unless the stream dropped and may have missed a removal.
 
 const environment = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
 // Where the review screenshots go; unset in CI, which then runs no screenshot step.
@@ -81,7 +82,7 @@ interface GuestOptions {
 async function installStream(page: Page): Promise<void> {
     await page.addInitScript(() => {
         type Listener = (event: MessageEvent) => void;
-        const streams: Array<{ onmessage: Listener | null }> = [];
+        const streams: Array<{ onmessage: Listener | null; onerror: ((event: Event) => void) | null }> = [];
         class FakeEventSource extends EventTarget {
             onopen: ((event: Event) => void) | null = null;
             onmessage: Listener | null = null;
@@ -98,6 +99,10 @@ async function installStream(page: Page): Promise<void> {
         }
         Object.assign(window, {
             EventSource: FakeEventSource,
+            __dropStream: () => {
+                streams.at(-1)?.onerror?.(new Event('error'));
+                return streams.length;
+            },
             __emitStream: (payload: unknown) => {
                 for (const stream of streams) stream.onmessage?.(new MessageEvent('message', { data: JSON.stringify(payload) }));
                 return streams.length;
@@ -188,6 +193,14 @@ async function streamOpen(page: Page): Promise<void> {
     await expect.poll(() => page.evaluate(() => (window as unknown as { __emitStream: (payload: unknown) => number }).__emitStream({ type: 'heartbeat' }))).toBeGreaterThan(0);
 }
 
+/** The live stream drops, history moves on meanwhile, and the app connects again by itself. */
+async function reconnect(page: Page, meanwhile: () => void): Promise<void> {
+    const streams = await page.evaluate(() => (window as unknown as { __dropStream: () => number }).__dropStream());
+    meanwhile();
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __emitStream: (payload: unknown) => number }).__emitStream({ type: 'heartbeat' })), { timeout: 10_000 }).toBeGreaterThan(streams);
+    await emit(page, 'connected');
+}
+
 test('a hidden record leaves the guest Explorer at once, and the list is read again at the scheduled refresh', async ({ page }) => {
     const guest = await openGuestExplorer(page);
     await expect(results(page)).toHaveAttribute('data-explorer-results', 'results');
@@ -242,6 +255,96 @@ test('new captures arriving while the list is read discard nothing, and the page
     await guest.held[0].fulfill({ json: visitsOf(dunnock, robin) });
     await expect(results(page)).toHaveAttribute('data-explorer-results', 'results', { timeout: 2_000 });
     await expect(results(page).getByText('Dunnock').first()).toBeVisible();
+});
+
+test('a scheduled refresh checks the guest page in place, takes out what is gone and offers what is new (#1390)', async ({ page }) => {
+    const guest = await openGuestExplorer(page);
+    await expect(results(page).getByText('European Robin').first()).toBeVisible();
+    await streamOpen(page);
+    await emit(page, 'connected');
+    await page.evaluate(() => {
+        const seen = { blank: 0, dimmed: 0 };
+        (window as unknown as { __seen: typeof seen }).__seen = seen;
+        new MutationObserver(() => {
+            const pane = document.querySelector('[data-explorer-results]');
+            if (pane?.getAttribute('data-explorer-results') !== 'results') seen.blank += 1;
+            if (pane?.getAttribute('data-explorer-stale') === 'true') seen.dimmed += 1;
+        }).observe(document.body, { subtree: true, childList: true, attributes: true });
+    });
+    const readsBefore = guest.visitReads;
+    guest.visits = visitsOf(visitOf('1793624290.10000-wren01', 'Troglodytes troglodytes', 'Eurasian Wren'), robin);
+    for (let i = 0; i < 10; i += 1) await emit(page, 'public_history_changed');
+
+    // The Dunnock is no longer in the answer, although nothing said so; the Wren waits to be asked for.
+    await expect(results(page).getByText('Dunnock')).toHaveCount(0, { timeout: 15_000 });
+    await expect(results(page).getByText('European Robin').first()).toBeVisible();
+    await expect(results(page).getByText('Eurasian Wren')).toHaveCount(0);
+    expect(await page.evaluate(() => (window as unknown as { __seen: unknown }).__seen)).toEqual({ blank: 0, dimmed: 0 });
+    expect(guest.visitReads).toBe(readsBefore + 1);
+    await page.locator('[data-explorer-live-updates="new"]').click();
+    await expect(results(page).getByText('Eurasian Wren').first()).toBeVisible();
+});
+
+test('after the live stream dropped, the next refresh withdraws the guest page before it reads (#1390)', async ({ page }) => {
+    const guest = await openGuestExplorer(page);
+    await expect(results(page).getByText('Dunnock').first()).toBeVisible();
+    await streamOpen(page);
+    await emit(page, 'connected');
+    await page.evaluate(async () => {
+        const path = '/src/lib/stores/detections.svelte.ts';
+        const mod: { detectionsStore: { setConnected: (value: boolean) => void } } = await import(/* @vite-ignore */ path);
+        mod.detectionsStore.setConnected(false);
+    });
+    await emit(page, 'connected');
+    // The read is held: what may have been removed while nobody could say so is not on the page meanwhile.
+    guest.visits = null;
+    await emit(page, 'public_history_changed');
+    await expect.poll(() => guest.held.length, { timeout: 15_000 }).toBe(1);
+    await expect(results(page)).toHaveAttribute('data-explorer-results', 'first-load');
+    await expect(results(page).getByText('Dunnock')).toHaveCount(0);
+    await guest.held[0].fulfill({ json: visitsOf(robin) });
+    await expect(results(page).getByText('European Robin').first()).toBeVisible();
+});
+
+test('a guest who missed a hide while disconnected no longer sees the record after reconnecting (#1390)', async ({ page }) => {
+    const guest = await openGuestExplorer(page);
+    await expect(results(page).getByText('Dunnock').first()).toBeVisible();
+    await streamOpen(page);
+    await emit(page, 'connected');
+    const readsBefore = guest.visitReads;
+    await reconnect(page, () => { guest.visits = visitsOf(robin); });
+    // The stream says nothing more: what was missed is asked for at the scheduled refresh.
+    await expect(results(page).getByText('Dunnock')).toHaveCount(0, { timeout: 15_000 });
+    await expect(results(page).getByText('European Robin').first()).toBeVisible();
+    expect(guest.visitReads).toBe(readsBefore + 1);
+});
+
+test('the first connection asks a guest page for nothing (#1390)', async ({ page }) => {
+    const guest = await openGuestExplorer(page, { cap: 120 });
+    await expect(results(page).getByText('Dunnock').first()).toBeVisible();
+    await streamOpen(page);
+    const readsBefore = guest.visitReads;
+    await emit(page, 'connected');
+    await page.waitForTimeout(3_500);
+    expect(guest.visitReads).toBe(readsBefore);
+});
+
+test('an owner is offered a fresh list after the live stream was away (#1390)', async ({ page }) => {
+    const guest = await openGuestExplorer(page, { owner: true });
+    await expect(results(page).getByText('Dunnock').first()).toBeVisible();
+    await streamOpen(page);
+    await emit(page, 'connected');
+    const offer = page.locator('[data-explorer-live-updates]');
+    await expect(offer).toHaveCount(0);
+    const readsBefore = guest.visitReads;
+    await reconnect(page, () => { guest.visits = visitsOf(robin); });
+    await expect(offer).toHaveText('Refresh list');
+    // Said, not done: the list stays as it was read until its owner asks.
+    await expect(results(page).getByText('Dunnock').first()).toBeVisible();
+    expect(guest.visitReads).toBe(readsBefore);
+    await offer.click();
+    await expect(results(page).getByText('Dunnock')).toHaveCount(0);
+    await expect(offer).toHaveCount(0);
 });
 
 const searchCleared = 'These results were cleared because the shared history changed. Press Enter to search again.';
@@ -356,6 +459,21 @@ test('Garden captures leave the guest Explorer at once on a narrowing', async ({
     await emit(page, 'public_history_narrowed');
     await expect(page.locator('[data-garden-card]')).toHaveCount(0, { timeout: 2_000 });
     await expect(results(page)).toHaveAttribute('data-explorer-results', 'first-load');
+});
+
+test('an open Garden record is checked at each scheduled refresh, and closes once it is no longer shared (#1390)', async ({ page }) => {
+    const guest = await openGuestExplorer(page, { garden: true, cap: 100, path: `/events?garden_capture=${GARDEN_ID}` });
+    const record = page.getByRole('dialog');
+    await expect(record).toBeVisible();
+    await streamOpen(page);
+    const opened = guest.captureReads;
+    await emit(page, 'public_history_changed');
+    await expect.poll(() => guest.captureReads, { timeout: 10_000 }).toBe(opened + 1);
+    await expect(record).toBeVisible();
+    guest.capture = { status: 404, json: { detail: 'Not found' } };
+    guest.gardenVisits = gardenVisitsOf();
+    await emit(page, 'public_history_changed');
+    await expect(record).toHaveCount(0, { timeout: 10_000 });
 });
 
 test('a Garden link still being read when records leave the history is dropped for good', async ({ page }) => {

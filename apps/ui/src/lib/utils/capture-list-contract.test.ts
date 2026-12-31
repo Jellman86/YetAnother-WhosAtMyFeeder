@@ -74,7 +74,7 @@ const birdAdapter: Adapter<Detection> = {
         const list = new VisitCaptureList(() => ({ visit, window }));
         return { list, changeMembership: () => { visit = { ...visit, capture_count: visit.capture_count + 1 }; } };
     },
-    invalidateHistory: () => { detectionsStore.mutationVersion += 1; }
+    invalidateHistory: () => detectionsStore.markPublicHistoryNarrowed()
 };
 
 function garden(id: string): GardenCapture {
@@ -270,6 +270,132 @@ describe.each([birdAdapter, gardenAdapter] as Adapter<unknown>[])('$name paged c
         adapter.read.mockResolvedValueOnce(page('public', 1, 1));
         await list.load(true);
         expect(shown(list)).toEqual(ids(1, 'public'));
+    });
+});
+
+describe('an open bird visit while captures arrive (#1390)', () => {
+    const open = async (count = 20, total = 25) => {
+        fetchVisitCaptures.mockResolvedValueOnce({ captures: ids(count, 'p1').map(bird), total });
+        const { list } = birdAdapter.create();
+        await list.load(true);
+        const stop = (list as InstanceType<typeof VisitCaptureList>).follow();
+        return { list, stop, shown: () => list.captures.map((capture) => capture.frigate_event) };
+    };
+
+    it('neither blanks nor reads again for a capture it does not show', async () => {
+        const { list, stop } = await open();
+        detectionsStore.addDetection(bird('another'));
+        detectionsStore.removeDetection('gone-elsewhere');
+        expect([list.loaded, list.captures.length]).toEqual([true, 20]);
+        expect(fetchVisitCaptures).toHaveBeenCalledTimes(1);
+        stop();
+    });
+
+    it('swaps a changed capture in without blanking, over every page it holds', async () => {
+        const { list, stop, shown } = await open();
+        fetchVisitCaptures.mockResolvedValueOnce({ captures: ids(5, 'p2').map(bird), total: 25 });
+        await list.load();
+        const first = deferred<unknown>();
+        fetchVisitCaptures.mockReturnValueOnce(first.promise)
+            .mockResolvedValueOnce({ captures: ids(5, 'p2').map(bird), total: 25 });
+        detectionsStore.updateDetection({ ...bird('p1-3'), score: 0.99 }, { fromSse: true });
+        expect([list.loaded, list.loading, list.captures.length]).toEqual([true, false, 25]);
+        first.resolve({ captures: ids(20, 'p1').map((id) => ({ ...bird(id), score: 0.99 })), total: 25 });
+        await vi.waitFor(() => expect(list.captures[3].score).toBe(0.99));
+        expect(shown()).toEqual([...ids(20, 'p1'), ...ids(5, 'p2')]);
+        stop();
+    });
+
+    it('takes a hidden or deleted capture off at once, even when the read after it fails', async () => {
+        const { list, stop, shown } = await open(3, 3);
+        fetchVisitCaptures.mockRejectedValueOnce(new Error('offline'));
+        detectionsStore.removeDetection('p1-1');
+        expect(shown()).toEqual(['p1-0', 'p1-2']);
+        expect(list.total).toBe(2);
+        await vi.waitFor(() => expect(fetchVisitCaptures).toHaveBeenCalledTimes(2));
+        expect([list.failed, list.loaded]).toEqual([false, true]);
+        stop();
+    });
+
+    it('does not bring a deleted capture back from a read that was already running', async () => {
+        const { list, stop, shown } = await open(3, 3);
+        const running = deferred<unknown>();
+        fetchVisitCaptures.mockReturnValueOnce(running.promise).mockRejectedValueOnce(new Error('offline'));
+        detectionsStore.updateDetection({ ...bird('p1-0'), score: 0.99 }, { fromSse: true });
+        detectionsStore.removeDetection('p1-1');
+        expect(shown()).toEqual(['p1-0', 'p1-2']);
+        // Asked for before the delete, so it still holds the record; and the read after it fails.
+        running.resolve({ captures: ids(3, 'p1').map((id) => ({ ...bird(id), score: 0.99 })), total: 3 });
+        await vi.waitFor(() => expect(fetchVisitCaptures).toHaveBeenCalledTimes(3));
+        expect(shown()).toEqual(['p1-0', 'p1-2']);
+        expect([list.captures[0].score, list.total]).toEqual([0.99, 2]);
+        stop();
+    });
+
+    it('does not bring one back from the page the reader asked for either', async () => {
+        const { list, stop, shown } = await open();
+        const next = deferred<unknown>();
+        fetchVisitCaptures.mockReturnValueOnce(next.promise).mockRejectedValueOnce(new Error('offline'));
+        const reading = list.load();
+        detectionsStore.removeDetection('p1-1');
+        next.resolve({ captures: ids(5, 'p2').map(bird), total: 25 });
+        await reading;
+        expect(shown()).toEqual([...ids(20, 'p1').filter((id) => id !== 'p1-1'), ...ids(5, 'p2')]);
+        expect(list.total).toBe(24);
+        stop();
+    });
+
+    it('does not show one that was deleted before the page holding it arrived', async () => {
+        const first = deferred<unknown>();
+        fetchVisitCaptures.mockReturnValueOnce(first.promise);
+        const { list } = birdAdapter.create();
+        const stop = (list as InstanceType<typeof VisitCaptureList>).follow();
+        const reading = list.load(true);
+        detectionsStore.removeDetection('p1-1');
+        first.resolve({ captures: ids(3, 'p1').map(bird), total: 3 });
+        await reading;
+        expect([list.captures.map((capture) => capture.frigate_event), list.total]).toEqual([['p1-0', 'p1-2'], 2]);
+        // Neither shown nor being read: nothing is asked for.
+        detectionsStore.removeDetection('p1-1');
+        expect(fetchVisitCaptures).toHaveBeenCalledTimes(1);
+        stop();
+    });
+
+    it('keeps an owner’s captures when a background read fails, and withdraws a visitor’s', async () => {
+        const owner = await open(3, 3);
+        fetchVisitCaptures.mockRejectedValueOnce(new Error('offline'));
+        await owner.list.refresh();
+        expect([owner.list.failed, owner.list.captures.length]).toEqual([false, 3]);
+        owner.stop();
+
+        authStore.isAuthenticated = false;
+        const visitor = await open(3, 3);
+        fetchVisitCaptures.mockRejectedValueOnce(new Error('offline'));
+        await visitor.list.refresh();
+        // One of them may no longer be shared, so none is shown until the visitor tries again.
+        expect([visitor.list.failed, visitor.list.loaded, visitor.list.captures.length]).toEqual([true, false, 0]);
+        fetchVisitCaptures.mockResolvedValueOnce({ captures: ids(2, 'p1').map(bird), total: 2 });
+        await visitor.list.load();
+        expect([visitor.list.failed, visitor.shown()]).toEqual([false, ids(2, 'p1')]);
+        visitor.stop();
+    });
+
+    it('lets the reader’s own page come first and refreshes after it', async () => {
+        const { list, stop } = await open();
+        const refresh = deferred<unknown>();
+        fetchVisitCaptures.mockReturnValueOnce(refresh.promise);
+        detectionsStore.updateDetection({ ...bird('p1-3'), score: 0.99 }, { fromSse: true });
+        const { signal } = birdAdapter.request(fetchVisitCaptures.mock.calls[1]);
+        fetchVisitCaptures.mockResolvedValueOnce({ captures: ids(5, 'p2').map(bird), total: 25 })
+            .mockResolvedValueOnce({ captures: ids(20, 'p1').map(bird), total: 25 })
+            .mockResolvedValueOnce({ captures: ids(5, 'p2').map(bird), total: 25 });
+        await list.load();
+        expect(signal.aborted).toBe(true);
+        expect(list.captures.length).toBe(25);
+        refresh.reject(new DOMException('Aborted', 'AbortError'));
+        await vi.waitFor(() => expect(fetchVisitCaptures).toHaveBeenCalledTimes(5));
+        expect([list.loaded, list.captures.length]).toEqual([true, 25]);
+        stop();
     });
 });
 

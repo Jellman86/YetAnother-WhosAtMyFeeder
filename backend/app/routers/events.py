@@ -16,7 +16,7 @@ import structlog
 from PIL import Image
 
 from app.utils.diagnostic_redaction import safe_error_message
-from app.database import get_db
+from app.database import get_db, interrupt_if_cancelled
 from app.models import DetectionListItemResponse, DetectionResponse
 from app.repositories.detection_repository import DetectionRepository, Detection as StoredDetection
 from app.repositories.detection_repository import REVIEW_QUEUE_MAX_NEW_SPECIES_DAYS
@@ -87,6 +87,7 @@ from app.utils.public_access import (
     public_events_window,
 )
 from app.utils.calendar_day import CalendarDay, calendar_window, clamp_window, local_date, today_so_far
+from app.utils.client_disconnect import run_while_connected
 from app.utils.timezone import calendar_timezone
 from app.utils.api_datetime import ExactInstant, serialize_api_datetime, utc_naive_datetime, utc_naive_now
 from app.utils.canonical_species import (
@@ -976,21 +977,25 @@ async def get_event_filters(
     flags = [Facet.TOTAL, Facet.FAVOURITES, Facet.VIDEO]
     if auth.is_owner or settings.public_access.show_audio:
         flags.append(Facet.AUDIO)
-    async with get_db() as db:
-        repo = ExplorerFacetRepository(db)
-        if auth.is_owner and (only_hidden or await repo.has_hidden_detections()):
-            flags.append(Facet.HIDDEN)
-        facets = [
-            FacetCount(
-                facet_scope(scope, Facet.SPECIES),
-                by="species",
-                options={option.value: _option_filter(option.value) for option in options.species},
-            ),
-            *(FacetCount(facet_scope(scope, flag)) for flag in flags),
-        ]
-        if not hide_camera_names:
-            facets.append(FacetCount(facet_scope(scope, Facet.CAMERA), by="camera"))
-        counts = await repo.facet_counts(facets, visits=visits, gap_seconds=gap_seconds)
+
+    async def count_facets() -> list[dict[str, int]]:
+        async with get_db() as db, interrupt_if_cancelled(db):
+            repo = ExplorerFacetRepository(db)
+            if auth.is_owner and (only_hidden or await repo.has_hidden_detections()):
+                flags.append(Facet.HIDDEN)
+            facets = [
+                FacetCount(
+                    facet_scope(scope, Facet.SPECIES),
+                    by="species",
+                    options={option.value: _option_filter(option.value) for option in options.species},
+                ),
+                *(FacetCount(facet_scope(scope, flag)) for flag in flags),
+            ]
+            if not hide_camera_names:
+                facets.append(FacetCount(facet_scope(scope, Facet.CAMERA), by="camera"))
+            return await repo.facet_counts(facets, visits=visits, gap_seconds=gap_seconds)
+
+    counts = await run_while_connected(request, count_facets())
     species_counts = counts[0]
     totals = {flag.value: tallies.get("", 0) for flag, tallies in zip(flags, counts[1 : 1 + len(flags)], strict=True)}
     camera_counts = {} if hide_camera_names else {name: n for name, n in sorted(counts[-1].items()) if name}
@@ -1580,60 +1585,59 @@ async def get_events_count(
 
     species_ids = await bird_taxon_members(taxon) if taxon else None
 
-    async with get_db() as db:
-        repo = DetectionRepository(db)
+    species_name, taxa_id = parse_species_filter(species)
+    species_name, species_aliases = resolve_species_display_filter_aliases(species_name, taxa_id)
+    capture_filters = {
+        "species": species_name,
+        "species_any": species_aliases,
+        "taxa_id": taxa_id,
+        "camera": camera,
+        "favorite_only": favorites,
+        "audio_confirmed_only": audio_confirmed_only,
+        "public_audio_evidence": not auth.is_owner,
+        "multiple_species_only": multiple_species_only and auth.is_owner,
+        "owner_confirmed_only": owner_confirmed_only and auth.is_owner,
+        "species_ids": species_ids,
+    }
 
-        species_name, taxa_id = parse_species_filter(species)
-        species_name, species_aliases = resolve_species_display_filter_aliases(species_name, taxa_id)
-
-        capture_filters = {
-            "species": species_name,
-            "species_any": species_aliases,
-            "taxa_id": taxa_id,
-            "camera": camera,
-            "favorite_only": favorites,
-            "audio_confirmed_only": audio_confirmed_only,
-            "public_audio_evidence": not auth.is_owner,
-            "multiple_species_only": multiple_species_only and auth.is_owner,
-            "owner_confirmed_only": owner_confirmed_only and auth.is_owner,
-            "species_ids": species_ids,
-        }
-        visit_count: int | None = None
-        if with_visit_count and (only_hidden or not include_hidden):
-            count, visit_count = await VisitRepository(db).capture_and_visit_counts(
-                start=start_datetime,
-                end=end_datetime,
-                hidden_only=only_hidden,
-                gap_seconds=settings.visits.gap_seconds,
-                **capture_filters,
-            )
-        else:
-            count = await repo.get_count(
+    async def read_counts() -> tuple[int, int | None]:
+        async with get_db() as db, interrupt_if_cancelled(db):
+            if with_visit_count and (only_hidden or not include_hidden):
+                return await VisitRepository(db).capture_and_visit_counts(
+                    start=start_datetime,
+                    end=end_datetime,
+                    hidden_only=only_hidden,
+                    gap_seconds=settings.visits.gap_seconds,
+                    **capture_filters,
+                )
+            count = await DetectionRepository(db).get_count(
                 start_date=start_datetime,
                 end_date=end_datetime,
                 include_hidden=include_hidden,
                 hidden_only=only_hidden,
                 **capture_filters,
             )
+            return count, None
 
-        # Determine if any filters are applied
-        filtered = any(
-            [
-                start_date,
-                end_date,
-                start_time,
-                end_time,
-                species,
-                camera,
-                favorites,
-                audio_confirmed_only,
-                only_hidden,
-                taxon,
-                owner_confirmed_only and auth.is_owner,
-            ]
-        )
+    count, visit_count = await run_while_connected(request, read_counts())
+    # Determine if any filters are applied
+    filtered = any(
+        [
+            start_date,
+            end_date,
+            start_time,
+            end_time,
+            species,
+            camera,
+            favorites,
+            audio_confirmed_only,
+            only_hidden,
+            taxon,
+            owner_confirmed_only and auth.is_owner,
+        ]
+    )
 
-        return EventsCountResponse(count=count, filtered=filtered, visit_count=visit_count)
+    return EventsCountResponse(count=count, filtered=filtered, visit_count=visit_count)
 
 
 @router.delete("/events/{event_id}", response_model=DeleteEventResponse)

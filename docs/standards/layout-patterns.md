@@ -874,6 +874,34 @@ The Explorer follows the same rule through one tested decision, `explorerPane()`
 never an empty state and its count reads "Count unavailable", earlier results stay dimmed under the
 alert, and a refetch dims what it replaces with `aria-busy` until the new page arrives.
 
+**Live activity never moves a list someone is reading (#1390).** Dimming, `aria-busy`, paging and
+reordering belong to the reader's own actions. What arrives by itself follows these rules, decided
+in `utils/explorer-live.ts`:
+
+- A capture the current filters cannot match asks for nothing and says nothing.
+- A capture that may match is offered in words by `ExplorerLiveNotice`: "Show new captures", beside
+  the count, or on a phone in the gap under it, so it moves nothing. It gives no number, because none
+  has been measured, and it leads to the first page, where new captures are. Page 1 is not added to by itself either: a card
+  put at the front moves every other card, and on a busy feeder the reads never end. Only an empty
+  first page fills by itself, as there is nothing on it to keep still.
+- A change to a capture on screen is drawn where the capture is. A finished clip check reads its one
+  record. If the change may alter the order or the filter's answer, the notice offers "Refresh list".
+- A capture hidden or deleted elsewhere leaves its place and its focus to `DepartedRecord`, and
+  leaves the selection, so nothing gone can be read, opened or acted on and no card shifts.
+- A background read (`utils/background-refresh.ts`) waits for the reader's own read, the Garden
+  captures of the page they turned to included, and is cancelled by it, never the other way round.
+  Another background read never cancels it: it finishes, then runs once more, so a slow server still
+  answers during a burst. Counts still being read are cancelled when the page turns.
+- A visitor's stream names no captures, so at each scheduled refresh their page is read again where
+  it is, without dimming. A narrowing still withdraws everything at once, before anything is read.
+- A row leaves the screen only when the answer covers its place without it
+  (`utils/rows-in-place.ts`). A visitor's birds are read in the list as it stood when the page was
+  read, so new captures cannot push them out of the answer; otherwise the neighbouring rows are read
+  too, three reads at most. If that settles nothing, a visitor's page is withdrawn and read in full,
+  and an owner keeps the rows and is offered "Refresh list".
+- A gap in the live stream may have hidden any change. An owner is offered "Refresh list" once it is
+  back, and a visitor's page is withdrawn and read again at the next scheduled refresh.
+
 Pure logic lives in `apps/ui/src/lib/utils/`: `visit-grouping.ts` (summary adapters, fixture grouping, the desk window and
 threshold-aware review decisions), `review-queue.ts` (queue selection in the server's order), `review-session.ts` (the walkthrough, where a skip moves past the capture and leaves it deferred on the server for next time),
 `dashboard-cameras.ts` (configured-camera scope and visit counts), `camera-watch.ts` (each camera's

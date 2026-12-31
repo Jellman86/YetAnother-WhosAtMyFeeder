@@ -246,7 +246,10 @@ test('under Owner confirmed, a change to a capture re-reads the capture list and
     await expect.poll(() => reads.filter(url => url.pathname === '/api/events/count').length).toBeGreaterThan(0);
     for (const url of reads) expect(url.searchParams.get('owner_confirmed_only')).toBe('true');
     const before = reads.length;
-    await page.getByRole('button', { name: 'Dunnock detected at birdcam', exact: true }).click();
+    const captureCard = page.getByRole('button', { name: 'Dunnock detected at birdcam', exact: true });
+    // The visit's card is still leaving for a moment after the capture's own card has come.
+    await expect(captureCard).toHaveCount(1);
+    await captureCard.click();
     const dialog = page.getByRole('dialog');
     await dialog.getByRole('button', { name: 'Add favourite', exact: true }).click();
     await expect(dialog.getByRole('button', { name: 'Remove favourite', exact: true })).toBeVisible();

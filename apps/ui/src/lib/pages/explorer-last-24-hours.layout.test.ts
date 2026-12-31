@@ -83,7 +83,7 @@ describe('an open Garden record pages in the window it was opened in (#1098)', (
     });
 
     it('moves the group id and its scope together when a Garden refresh rebinds the open record', () => {
-        const rebind = 'openedGardenGroup = { ...openedGardenGroup, id: refreshed.id, captureCount: refreshed.capture_count };\n                        openedGardenScope = gardenCaptureScope();';
+        const rebind = 'openedGardenGroup = { ...openedGardenGroup, id: refreshed.id, captureCount: refreshed.capture_count };\n            openedGardenScope = gardenCaptureScope();';
         expect(eventsSource).toContain(rebind);
         expect(eventsSource).toContain('openedGardenScope = current ? gardenCaptureScope() : null;');
         // Closing or dismissing the record lets go of its scope.

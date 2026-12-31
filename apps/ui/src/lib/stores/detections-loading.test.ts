@@ -503,6 +503,30 @@ describe('a narrowing of what a visitor may see', () => {
         expect(store.publicHistoryVersion).toBe(3);
     });
 
+    it('is assumed at the first refresh after the live stream dropped, which may have missed one (#1390)', async () => {
+        const { DetectionsStore } = await import('./detections.svelte');
+        const store = new DetectionsStore();
+        fetchEvents.mockResolvedValue([]);
+        fetchEventsCount.mockResolvedValue({ count: 0 });
+
+        // The first connection breaks nothing: the page is only just reading.
+        store.setConnected(true);
+        await store.refreshPublicHistory();
+        expect(store.publicNarrowingEpoch).toBe(0);
+
+        store.setConnected(false);
+        await store.refreshPublicHistory();
+        expect(store.publicNarrowingEpoch).toBe(1);
+        // Still down, so another may be missed before it is back.
+        store.setConnected(true);
+        await store.refreshPublicHistory();
+        expect(store.publicNarrowingEpoch).toBe(2);
+        await store.refreshPublicHistory();
+        expect(store.publicNarrowingEpoch).toBe(2);
+        // Each of them still ended by telling the page to read again.
+        expect(store.publicHistoryVersion).toBe(4);
+    });
+
     it('waits for the trailing refresh when records leave during the scheduled history read', async () => {
         const { DetectionsStore } = await import('./detections.svelte');
         const store = new DetectionsStore();

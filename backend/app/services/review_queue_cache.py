@@ -15,19 +15,28 @@ _monotonic = time.monotonic
 class _Flight:
     """One in-flight computation and the callers still waiting for it."""
 
-    def __init__(self, generation: int) -> None:
+    def __init__(self, generation: int, key: tuple[Any, ...]) -> None:
         self.generation = generation
+        self.key = key
         self.waiters = 0
+        #: Its turn has come: it holds the gate and is computing.
+        self.computing = False
         self.task: asyncio.Task[Any] | None = None
 
 
 class ReviewQueueCache:
     """Bounded short-TTL cache with single-flight coalescing and generation-safe invalidation.
 
-    At most one computation runs at a time. A computation superseded by an
-    invalidation is cancelled once nobody is waiting for it, so a burst of
-    edits cannot leave several database reads running after their callers
-    have gone.
+    At most one computation runs at a time: two long history reads side by side
+    take about twice as long as the same two in turn, so running them together
+    helps neither caller. A computation nobody is waiting for is cancelled when
+    an invalidation has superseded it, so a burst of edits cannot leave several
+    database reads running after their callers have gone, or when another read
+    is waiting for its turn, so a page somebody asked for never queues behind
+    one the browser gave up on (#1390). A read under way gives way only once:
+    two pages slower than their browsers' patience would otherwise stop each
+    other for ever. Otherwise it is finished and kept: a browser that timed out
+    finds the answer when it asks again.
     """
 
     def __init__(
@@ -40,6 +49,10 @@ class ReviewQueueCache:
         self._max_entries = max(1, int(max_entries))
         self._entries: dict[tuple[Any, ...], tuple[float, Any]] = {}
         self._in_flight: dict[tuple[int, tuple[Any, ...]], _Flight] = {}
+        #: Every computation not finished yet, superseded ones included.
+        self._unfinished: set[_Flight] = set()
+        #: Reads stopped to let another have its turn, and not answered since.
+        self._gave_way: set[tuple[Any, ...]] = set()
         self._generation = 0
         self._compute_gate = asyncio.Semaphore(1)
         self._active_computes = 0
@@ -62,14 +75,31 @@ class ReviewQueueCache:
             oldest_key = next(iter(self._entries))
             self._entries.pop(oldest_key, None)
         self._entries[key] = (now, value)
+        self._gave_way.discard(key)
 
     def _cancel_if_abandoned(self, flight: _Flight) -> None:
         task = flight.task
         if flight.waiters > 0 or task is None or task.done():
             return
         if flight.generation == self._generation:
-            return
+            if not self._turn_wanted():
+                return
+            # One that has not started loses no work, so only a read under way is spared a second time.
+            if flight.computing:
+                if flight.key in self._gave_way:
+                    return
+                if len(self._gave_way) >= self._max_entries:
+                    self._gave_way.clear()
+                self._gave_way.add(flight.key)
+        # Out of reach first: a new caller must not join a computation that is stopping.
+        for flight_key, joinable in list(self._in_flight.items()):
+            if joinable is flight:
+                del self._in_flight[flight_key]
         task.cancel()
+
+    def _turn_wanted(self) -> bool:
+        """Whether somebody is waiting for a computation that has not had its turn."""
+        return any(flight.waiters > 0 and not flight.computing for flight in self._unfinished)
 
     async def get_or_compute(
         self,
@@ -85,14 +115,16 @@ class ReviewQueueCache:
         flight_key = (generation, key)
         flight = self._in_flight.get(flight_key)
         if flight is None or flight.task is None or flight.task.done():
-            flight = _Flight(generation)
+            flight = _Flight(generation, key)
             self._in_flight[flight_key] = flight
+            self._unfinished.add(flight)
 
             async def _run_single_flight() -> T:
                 try:
                     # One computation per cache holds the gate, and the database
                     # connection is taken only inside ``compute``.
                     async with self._compute_gate:
+                        flight.computing = True
                         self._active_computes += 1
                         self.max_active_computes = max(self.max_active_computes, self._active_computes)
                         try:
@@ -109,13 +141,16 @@ class ReviewQueueCache:
             task: asyncio.Task[T] = asyncio.create_task(_run_single_flight())
             flight.task = task
 
-            def _consume_exception(done_task: asyncio.Task[T]) -> None:
+            def _finished(done_task: asyncio.Task[T], finished: _Flight = flight) -> None:
+                self._unfinished.discard(finished)
                 if not done_task.cancelled():
                     done_task.exception()
 
-            task.add_done_callback(_consume_exception)
+            task.add_done_callback(_finished)
 
         flight.waiters += 1
+        for other in list(self._unfinished):
+            self._cancel_if_abandoned(other)
         try:
             # Shield so a disconnected leader does not cancel the shared compute for coalesced waiters.
             return await asyncio.shield(flight.task)
@@ -127,6 +162,7 @@ class ReviewQueueCache:
         """Drop cached entries and stop computations nobody is waiting for."""
         self._generation += 1
         self._entries.clear()
+        self._gave_way.clear()
         abandoned = list(self._in_flight.values())
         self._in_flight.clear()
         for flight in abandoned:

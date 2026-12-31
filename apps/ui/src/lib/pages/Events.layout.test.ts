@@ -117,8 +117,15 @@ describe('Explorer page layout', () => {
         expect(detectionSyncSource).toContain('asText(d.ai_analysis_timestamp)');
     });
 
-    it('refreshes filter metadata after delete and hide mutations', () => {
-        expect(eventsSource).toContain('await refreshEventMetadata(true);');
+    it('reads the list, its counts and the hidden count once after a delete or a hide', () => {
+        const refresh = eventsSource.slice(eventsSource.indexOf('async function refreshCurrentEventsPage('), eventsSource.indexOf('function scheduleEventMetadataRefresh('));
+        expect(refresh).toContain('facetRefreshRequested = true;');
+        expect(refresh).toContain('void loadHiddenCount();');
+        expect(refresh).toContain('await loadEvents();');
+        for (const [from, to] of [['onDeleteSuccess={async', 'onHideSuccess={async'], ['onHideSuccess={async', '{#if selectedGarden'], ['async function handleBulkDelete(', 'async function handleBulkReclassify(']]) {
+            const handler = eventsSource.slice(eventsSource.indexOf(from), eventsSource.indexOf(to, eventsSource.indexOf(from)));
+            expect(handler, from).toContain('await refreshCurrentEventsPage();');
+        }
     });
 
     it('wires modal delete and hide success back into page refresh logic', () => {
@@ -185,7 +192,7 @@ describe('Explorer page layout', () => {
 });
 
 it('withdraws stale guest rows and choices before reloading public history', () => {
-    expect(eventsSource).toContain('events = [];\n        pageVisits = [];\n        totalCount = 0;\n        otherCount = null;\n        loading = true;');
+    expect(eventsSource).toContain('events = [];\n        pageVisits = [];\n        totalCount = 0;\n        otherCount = null;\n        gardenLoadGeneration += 1;\n        gardenItems = null;\n        serverGardenVisits = [];\n        lateGarden = null;\n        loading = true;');
     expect(eventsSource).toContain('void refreshCurrentEventsPage(version);');
     expect(eventsSource).toContain('const filters = await eventMetadataRefresh.load(forceRefresh, explorerFacetOptions(choice, window), () => read.generation === facetGeneration);');
     // Answers read before the visitor's history changed are never shown.

@@ -146,8 +146,9 @@ describe('one load asks each question once', () => {
         expect(dashboardSource).toContain('if (available === readGardenAvailable || awaitingSettings) return;');
     });
 
-    it('reads Garden again on a live-stream reconnect only, not on the first connect', () => {
-        expect(appSource).toContain('if (authStore.hasOwnerAccess && liveStreamConnectedBefore) gardenHistory.invalidate();');
+    it('catches up only after a gap in the live stream, not on the first connect', () => {
+        expect(appSource).toMatch(/if \(liveStreamMissedChanges\) \{\s+liveStreamMissedChanges = false;\s+if \(authStore\.hasOwnerAccess\) \{\s+gardenHistory\.invalidate\(\);/);
+        expect(appSource).toMatch(/function scheduleReconnect\(\) \{\s+liveStreamMissedChanges = true;/);
     });
 });
 

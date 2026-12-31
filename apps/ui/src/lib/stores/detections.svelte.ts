@@ -69,6 +69,23 @@ export interface ReclassificationProgress {
     fallbackReason?: string | null;
 }
 
+/** One record's change, told as it happens to whatever shows a list of records. */
+export interface RecordChange {
+    /** `left`: it was hidden or deleted, so the ordinary lists no longer hold it. */
+    kind: 'arrived' | 'updated' | 'left';
+    id: string;
+    /** The record as it is known now; null when only its leaving is. */
+    capture: Partial<Detection> | null;
+    /** The record as this browser knew it before, or null when it did not. */
+    previous: Partial<Detection> | null;
+    /** When it was captured, where the change said so. */
+    at: string | null;
+    /** It left by being hidden, so the hidden list holds it. */
+    hidden: boolean;
+    /** Made on this page, rather than heard over the live stream. */
+    own: boolean;
+}
+
 // Svelte 5 shared state
 export class DetectionsStore {
     detections = $state<Detection[]>([]);
@@ -101,6 +118,13 @@ export class DetectionsStore {
      * before an access change cannot match a later count.
      */
     publicNarrowingEpoch = $state(0);
+    /**
+     * Advanced when an owner's live stream comes back after a gap. Records may have been added, changed
+     * or removed meanwhile, and nothing will say which, so lists on screen offer to be read again.
+     */
+    missedChanges = $state(0);
+    /** The live stream, which alone tells a visitor of a narrowing, dropped since their history was last read. */
+    private mayHaveMissedNarrowing = false;
     patchMap = $state<Map<string, Partial<Detection>>>(new Map());
     /**
      * The last record the server moved to Garden after an identification named a bird the owner
@@ -135,6 +159,27 @@ export class DetectionsStore {
 
     private markMutated() {
         this.mutationVersion += 1;
+    }
+
+    private readonly recordListeners = new Set<(change: RecordChange) => void>();
+
+    /**
+     * Hears every record change as it happens; returns the call that stops it. `mutationVersion`
+     * says only that something changed, so a list of one species reread itself for every other (#1390).
+     */
+    onRecordChange(listener: (change: RecordChange) => void): () => void {
+        this.recordListeners.add(listener);
+        return () => this.recordListeners.delete(listener);
+    }
+
+    private tell(change: RecordChange): void {
+        for (const listener of [...this.recordListeners]) listener(change);
+    }
+
+    private knownRecord(eventId: string): Partial<Detection> | null {
+        const row = this.detections.find((detection) => detection.frigate_event === eventId);
+        const patch = this.patchMap.get(eventId);
+        return row || patch ? { ...row, ...patch } : null;
     }
 
     private rememberPatch(updated: Partial<Detection>) {
@@ -220,6 +265,11 @@ export class DetectionsStore {
         this.publicNarrowingEpoch += 1;
     }
 
+    /** The owner's live stream was away: what it would have told is lost. */
+    markChangesMissed(): void {
+        this.missedChanges += 1;
+    }
+
     private clearHistory(): void {
         const hadHistory = this.detections.length > 0 || this.totalToday > 0 || this.patchMap.size > 0;
         this.detections = [];
@@ -234,6 +284,11 @@ export class DetectionsStore {
      * page does not show it reads it only for live announcements (`includeList`).
      */
     async refreshPublicHistory({ includeList = false }: { includeList?: boolean } = {}): Promise<void> {
+        // Whatever is held may have been withdrawn while nobody could say so: it goes before the read.
+        if (this.mayHaveMissedNarrowing) {
+            this.markPublicHistoryNarrowed();
+            this.mayHaveMissedNarrowing = !this.connected;
+        }
         const epoch = this.publicNarrowingEpoch;
         // A notification during an existing fetch must cause a new fetch after it,
         // rather than joining a response that predates an owner visibility change.
@@ -367,6 +422,20 @@ export class DetectionsStore {
             logger.warn('Skipping invalid detection payload without event id', { detection });
             return;
         }
+        const previous = this.knownRecord(detection.frigate_event);
+        this.insert(detection);
+        this.tell({
+            kind: previous ? 'updated' : 'arrived',
+            id: detection.frigate_event,
+            capture: this.knownRecord(detection.frigate_event),
+            previous,
+            at: detection.detection_time ?? null,
+            hidden: false,
+            own: false
+        });
+    }
+
+    private insert(detection: Detection) {
         this.rememberPatch(detection);
         if (!this.detections.find(d => d.frigate_event === detection.frigate_event)) {
             this.detections = [detection, ...this.detections].slice(0, this.MAX_ITEMS);
@@ -381,6 +450,22 @@ export class DetectionsStore {
     }
 
     updateDetection(updated: Detection, options?: { fromSse?: boolean; movedToGarden?: boolean }) {
+        const previous = this.knownRecord(updated.frigate_event);
+        const applied = this.applyUpdate(updated, options);
+        const left = applied.is_hidden === true;
+        this.tell({
+            kind: left ? 'left' : 'updated',
+            id: updated.frigate_event,
+            capture: { ...previous, ...this.knownRecord(updated.frigate_event), ...(left ? applied : {}) },
+            previous,
+            at: applied.detection_time ?? previous?.detection_time ?? null,
+            hidden: left,
+            own: options?.fromSse !== true
+        });
+    }
+
+    /** Applies an update to what is held, and answers with it as it was applied. */
+    private applyUpdate(updated: Detection, options?: { fromSse?: boolean; movedToGarden?: boolean }): Detection {
         let effectiveUpdate = updated;
         const activeLanguage = requestLanguage();
         if (options?.fromSse && activeLanguage && activeLanguage !== 'en') {
@@ -400,14 +485,14 @@ export class DetectionsStore {
         this.rememberPatch(effectiveUpdate);
         if (effectiveUpdate.is_hidden) {
             if (options?.movedToGarden) this.movedToGarden = effectiveUpdate;
-            this.removeDetection(effectiveUpdate.frigate_event, effectiveUpdate.detection_time);
-            return;
+            this.forget(effectiveUpdate.frigate_event, effectiveUpdate.detection_time);
+            return effectiveUpdate;
         }
         if (this.movedToGarden?.frigate_event === effectiveUpdate.frigate_event) this.movedToGarden = null;
 
         const index = this.detections.findIndex(d => d.frigate_event === effectiveUpdate.frigate_event);
         const definedEntries = liveDetectionEntries(effectiveUpdate);
-        if (definedEntries.length === 0) return;
+        if (definedEntries.length === 0) return effectiveUpdate;
         const definedPatch = Object.fromEntries(definedEntries) as Partial<Detection>;
         if (index !== -1) {
             // Preserve existing fields when SSE payloads omit optional values.
@@ -415,15 +500,23 @@ export class DetectionsStore {
             const changed = definedEntries.some(
                 ([key, value]) => existing[key as keyof Detection] !== value
             );
-            if (!changed) return;
+            if (!changed) return effectiveUpdate;
             this.detections[index] = { ...existing, ...definedPatch };
             this.markMutated();
-        } else if (!effectiveUpdate.is_hidden) {
-            this.addDetection(definedPatch as Detection);
+        } else {
+            this.insert(definedPatch as Detection);
         }
+        return effectiveUpdate;
     }
 
     removeDetection(eventId: string, detectionDate?: string) {
+        const previous = this.knownRecord(eventId);
+        this.forget(eventId, detectionDate);
+        if (!eventId) return;
+        this.tell({ kind: 'left', id: eventId, capture: null, previous, at: detectionDate ?? previous?.detection_time ?? null, hidden: false, own: false });
+    }
+
+    private forget(eventId: string, detectionDate?: string) {
         if (eventId) {
             const next = new Map(this.patchMap);
             next.delete(eventId);
@@ -451,6 +544,7 @@ export class DetectionsStore {
     }
 
     setConnected(status: boolean) {
+        if (this.connected && !status) this.mayHaveMissedNarrowing = true;
         this.connected = status;
     }
 

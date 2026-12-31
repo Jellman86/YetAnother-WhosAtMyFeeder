@@ -4,12 +4,13 @@ import sqlite3
 import tempfile
 import asyncio
 import time
+import weakref
 import aiosqlite
 import structlog
 from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
-from contextlib import asynccontextmanager, contextmanager, closing
+from contextlib import asynccontextmanager, contextmanager, closing, suppress
 from contextvars import ContextVar
 from collections.abc import Callable, Coroutine
 from types import CodeType
@@ -499,6 +500,8 @@ class DatabasePool:
         self._initialized = False
         # Counts closings, so work that began before one can tell.
         self._closings = 0
+        # Connections being closed now, so a second closer joins the first.
+        self._closing_now: dict[aiosqlite.Connection, asyncio.Task[None]] = {}
         self._lock = asyncio.Lock()
         self._acquire_count = 0
         self._slow_acquire_count = 0
@@ -645,10 +648,15 @@ class DatabasePool:
             try:
                 # Rollback any uncommitted transactions
                 await conn.rollback()
+                if conn in _interrupted_connections:
+                    await conn.execute_fetchall("SELECT 1")
+                    _interrupted_connections.discard(conn)
             except Exception as e:
                 if conn in self._all_connections:
-                    # Connection is corrupt, create a new one
-                    log.warning("Discarding corrupt connection", error=str(e))
+                    if conn in _interrupted_connections:
+                        log.info("Replacing a connection its cancelled read left interrupted")
+                    else:
+                        log.warning("Discarding corrupt connection", error=str(e))
                     closings = self._closings
                     self._all_connections.discard(conn)
                     await self._close_quietly(conn)
@@ -665,10 +673,23 @@ class DatabasePool:
                 return
         await self._close_quietly(conn)
 
-    @staticmethod
-    async def _close_quietly(conn: aiosqlite.Connection) -> None:
+    async def _close(self, conn: aiosqlite.Connection) -> None:
+        """Close a connection once, however many callers ask while it is closing.
+
+        A connection's worker thread ends with its first close. A second close queued meanwhile is
+        never answered, so a read returning its connection as the pool closed could leave shutdown
+        waiting for ever.
+        """
+        closing = self._closing_now.get(conn)
+        if closing is None:
+            closing = asyncio.create_task(conn.close())
+            self._closing_now[conn] = closing
+            closing.add_done_callback(lambda _: self._closing_now.pop(conn, None))
+        await asyncio.shield(closing)
+
+    async def _close_quietly(self, conn: aiosqlite.Connection) -> None:
         try:
-            await conn.close()
+            await self._close(conn)
         except Exception:
             pass
 
@@ -686,7 +707,7 @@ class DatabasePool:
                 self._pool.get_nowait()
             for conn in closing:
                 try:
-                    await conn.close()
+                    await self._close(conn)
                 except Exception as e:
                     log.warning("Error closing connection", error=str(e))
 
@@ -1063,6 +1084,31 @@ def pooled_connection_held() -> bool:
     starves every other caller (#300, #392).
     """
     return _acquire_depth.get() > 0
+
+
+# Connections interrupted since they were last shown to work. An interrupt stays in force until every
+# statement on its connection has ended. A read cancelled just as SQLite answered leaves its answer
+# unread, and until that is collected everything run there fails, the next task's save included.
+_interrupted_connections: weakref.WeakSet[aiosqlite.Connection] = weakref.WeakSet()
+
+
+@asynccontextmanager
+async def interrupt_if_cancelled(db: aiosqlite.Connection):
+    """Stop the running query when the task reading it is cancelled. For reads only.
+
+    Cancelling a task only stops it waiting: SQLite works the query to its end on the connection's
+    own thread, and the connection is not back in the pool until it has. Left running, a long
+    history read nobody wants slows every read beside it (#1390). Never wrap a write in this: an
+    interrupted write is rolled back.
+    """
+    try:
+        yield
+    except asyncio.CancelledError:
+        _interrupted_connections.add(db)
+        # A pool that closed meanwhile has closed the connection too, and has nothing left to stop.
+        with suppress(ValueError, sqlite3.Error):
+            await db.interrupt()
+        raise
 
 
 @asynccontextmanager

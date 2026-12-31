@@ -43,7 +43,7 @@
     import ExplorerSearch from '../components/ExplorerSearch.svelte';
     import { explorerSearchChoice, taxonAppliesTo, type SearchOption, type TaxonChoice } from '../utils/explorer-search';
     import { fetchTaxonLineage } from '../api/taxonomy';
-    import { detectionsStore } from '../stores/detections.svelte';
+    import { detectionsStore, type RecordChange } from '../stores/detections.svelte';
     import { explorerViewStore } from '../stores/explorer_view.svelte';
     import { explorerFiltersStore } from '../stores/explorer_filters.svelte';
     import { settingsStore } from '../stores/settings.svelte';
@@ -74,6 +74,7 @@
     import ReclassificationOverlay from '../components/ReclassificationOverlay.svelte';
     import { toLocalYMD } from '../utils/date-only';
     import { getErrorMessage } from '../utils/error-handling';
+    import { logger } from '../utils/logger';
     import { feederSpeciesEmptyNote, speciesPickerHeading, speciesPickerNames } from '../utils/species-picker';
     import { explanation } from '../utils/explanation';
     import { explorerCountMessage, explorerPane, measuredFigure } from '../utils/explorer-results';
@@ -91,6 +92,11 @@
         type ExplorerFacetRead
     } from '../utils/explorer-facets';
     import ExplorerPlaceholders from '../components/ExplorerPlaceholders.svelte';
+    import ExplorerLiveNotice from '../components/ExplorerLiveNotice.svelte';
+    import DepartedRecord from '../components/DepartedRecord.svelte';
+    import { afterRead, forgetArrivals, liveNotice, liveView, NO_LIVE_CHANGES, noteNewEntries, noteRecordChange, noteUnknownChange, type LiveChanges } from '../utils/explorer-live';
+    import { createBackgroundRefresh, createReadsUnderWay, type BackgroundRefresh } from '../utils/background-refresh';
+    import { cameSince, capturePlace, findRowsAgain, gardenVisitPlace, PlacesUnknown, visitPlace, windowAsRead, type RowsRequest } from '../utils/rows-in-place';
 
     import { birdNames } from '../naming';
     import { rereadWhenNamesChange } from '../i18n/api-language.svelte';
@@ -169,6 +175,8 @@
     let heardLoadGeneration = 0;
     let gardenItems = $state.raw<GardenCapture[] | null>(null);
     let serverGardenVisits = $state.raw<GardenServerVisit[]>([]);
+    /** Every visit the last Garden read listed, those waiting to be shown included. */
+    let gardenAnswer: readonly GardenServerVisit[] = [];
     let gardenCaptureTotal = $state(0);
     // Camera candidates held back until their automatic check decides; only the owner is told.
     let gardenAwaitingCheck = $state(0);
@@ -215,9 +223,17 @@
     );
 
     let eventsSyncFrame: number | null = null;
-    let reclassifyCompletionRefreshTimeout: number | null = null;
     let eventMetadataRefreshTimeout: number | null = null;
     const eventsLoad = createLatestRequest();
+    /** What happened since the list on screen was read. It is told to its reader, never read by itself (#1390). */
+    let live = $state.raw<LiveChanges>(NO_LIVE_CHANGES);
+    let listReadAt = 0;
+    /** The filters `live` was judged against. */
+    let liveChoice = '';
+    /** The reader's Garden reads: those of a page of visits are still under way once it has loaded. */
+    const readerGardenReads = createReadsUnderWay();
+    /** A visitor's rows were withdrawn, and no read has begun since. */
+    let guestRowsWithdrawn = false;
     // Only the newest species read fills the bulk picker: a typed search that answers after the
     // field was cleared would otherwise sit under "Seen at this feeder" (#1175).
     const bulkSpeciesSearch = createLatestRequest();
@@ -269,6 +285,17 @@
         // A link naming a species by its name reads the value its option offers, once the options are known.
         if (availableSpecies.length) normaliseSpeciesFilter();
         const load = eventsLoad.begin();
+        // Anything the page was reading for itself, or had queued, is answered by this read.
+        cancelBackgroundReads();
+        guestRowsWithdrawn = false;
+        const choice = JSON.stringify([subjects, gardenReview, explorerFacetKey(facetChoice)]);
+        if (choice !== liveChoice) live = forgetArrivals(live);
+        liveChoice = choice;
+        const asked = { since: live.sequence, at: Date.now() };
+        const settleNews = (shown: string[]): void => {
+            live = afterRead(live, { since: asked.since, firstPage: currentPage === 1, shown: new Set(shown) });
+            listReadAt = asked.at;
+        };
         loading = true;
         error = null;
         // Whether Garden can be read is an owner setting. Reading before it is known sent a Garden
@@ -347,7 +374,7 @@
                 previousVisit = null;
                 totalCount = page.total;
                 otherCount = null;
-                serverGardenVisits = page.visits;
+                gardenAnswer = serverGardenVisits = page.visits;
                 gardenItems = page.visits.map((visit) => visit.representative);
                 gardenCamerasSeen = seenGardenCameras(gardenCamerasSeen, gardenItems);
                 gardenCaptureTotal = page.capture_total;
@@ -355,6 +382,7 @@
                 gardenTotal = page.total;
                 gardenFailed = false;
                 measured = true;
+                settleNews(page.visits.map((visit) => visit.id));
                 void loadHeard();
                 return;
             }
@@ -424,7 +452,7 @@
             if (!load.isCurrent()) return;
             // Days without a bird can still hold Garden visits, so that read is asked before they are judged.
             const gardenOfEmptyDays = nextTotal === 0 && rememberedDaysAlone()
-                ? readGarden({ visits: nextVisits, previous: nextPrevious, total: nextTotal, window: range })
+                ? readerGardenReads.track(readGarden({ visits: nextVisits, previous: nextPrevious, total: nextTotal, window: range }))
                 : null;
             const gardenInTime = gardenOfEmptyDays && await withinFirstPaint(gardenOfEmptyDays);
             const found = gardenOfEmptyDays ? gardenVisitsFound(gardenInTime) : nextTotal;
@@ -440,7 +468,7 @@
             if (waitForGarden) {
                 lateGarden = null;
                 const gardenRead = gardenOfEmptyDays
-                    ?? readGarden({ visits: nextVisits, previous: nextPrevious, total: nextTotal, window: range });
+                    ?? readerGardenReads.track(readGarden({ visits: nextVisits, previous: nextPrevious, total: nextTotal, window: range }));
                 // A read already waited for is not given a second wait.
                 const inTime = gardenOfEmptyDays ? gardenInTime : await withinFirstPaint(gardenRead);
                 if (!load.isCurrent()) return;
@@ -463,6 +491,7 @@
             countUnit = nextUnit;
             if (!settingsKnownForRead) settingsGardenFallback = omittedGarden ? 'omitted' : 'none';
             measured = true;
+            settleNews(newEvents.map((event) => event.frigate_event));
             void pairRead?.then((pair) => {
                 if (!pair || !load.isCurrent()) return;
                 totalCount = pair.count;
@@ -479,7 +508,8 @@
                     pendingEventId = null;
                     clearEventVideoDeepLinkParams();
                 } else {
-                    await loadDeepLinkedEvent(pendingEventId);
+                    // Read beside the list, which is ready: it neither dims nor waits for the record.
+                    void loadDeepLinkedEvent(pendingEventId);
                 }
             }
         } catch (e) {
@@ -574,10 +604,11 @@
         facetRefreshRequested = false;
         const again = !explorerFacetReadNeeded(facetRead, explorerFacetKey(choice), explorerFacetWindowKey(window));
         // The last counts read stay in view through any number of rereads of the same filters and window.
-        const shown = facetRead?.status === 'current' || facetRead?.status === 'updating';
-        const read = beginFacetRead(choice, window, again && !force && shown ? 'updating' : 'pending');
+        const read = beginFacetRead(choice, window, again && !force && facetsShown() ? 'updating' : 'pending');
         return () => void finishFacetRead(read, choice, window, force);
     }
+
+    const facetsShown = (): boolean => facetRead?.status === 'current' || facetRead?.status === 'updating';
 
     /** Refresh options: the counts read at once, waiting in placeholders. */
     async function readFacetCounts(choice: ExplorerFacetChoice, window: ExplorerWindow['request'], forceRefresh: boolean): Promise<void> {
@@ -615,6 +646,21 @@
             currentPage = 1;
             void loadEvents();
         }
+    }
+
+    /**
+     * A visitor's shared history changed: no count or option asked for before now is shown, whenever it
+     * arrives. The last ones read stay in view, marked as updating, until `rereadFacetCounts` answers.
+     */
+    function outdateFacetCounts(): void {
+        facetGeneration += 1;
+        eventMetadataRefresh.invalidate();
+        if (facetRead) facetRead = { ...facetRead, status: facetsShown() ? 'updating' : 'pending' };
+    }
+
+    async function rereadFacetCounts(window: ExplorerWindow['request']): Promise<void> {
+        if (!resultsChoice || gardenOnly) return;
+        await finishFacetRead(beginFacetRead(resultsChoice, window, facetsShown() ? 'updating' : 'pending'), resultsChoice, window, false);
     }
 
     /** A link may name a species by its name; the filter keeps the value its option offers. */
@@ -926,12 +972,12 @@
         }, 300);
     });
 
-    function applyStoreUpdatesToEventList() {
-        if (!events.length) return;
+    /** Draws what is newly known of a row where the row is; nothing is read and nothing moves. */
+    function mergeIntoRows(patchOf: (event: Detection) => Partial<Detection> | undefined): void {
         let changed = false;
         const unconfirmed = new Set(unconfirmedSinceVisitRead);
         const nextEvents = events.map((event) => {
-            const merged = withLiveFields(event, detectionsStore.getDetectionPatch(event.frigate_event));
+            const merged = withLiveFields(event, patchOf(event));
             if (merged === event) return event;
             changed = true;
             if (mayHaveLostConfirmation(event, merged)) unconfirmed.add(event.frigate_event);
@@ -941,6 +987,11 @@
             events = nextEvents;
             if (unconfirmed.size !== unconfirmedSinceVisitRead.size) unconfirmedSinceVisitRead = unconfirmed;
         }
+    }
+
+    function applyStoreUpdatesToEventList() {
+        if (!events.length) return;
+        mergeIntoRows((event) => detectionsStore.getDetectionPatch(event.frigate_event));
     }
 
     function scheduleEventListSync() {
@@ -955,20 +1006,260 @@
         });
     }
 
-    function scheduleReclassifyCompletionRefresh() {
-        if (typeof window === 'undefined') {
-            void loadEvents();
+    /** The owner's own edit may move its record, so the list is read again, as after any action of theirs. */
+    const ownEditReread = createBackgroundRefresh({ delayMs: 700, busy: readerReads, run: () => loadEvents() });
+    // These two read the same rows, so one waits for the other.
+    const placeRefresh: BackgroundRefresh = createBackgroundRefresh({ delayMs: 350, busy: () => readerReads() || gardenRefresh.running, run: refreshInPlace });
+    const gardenRefresh: BackgroundRefresh = createBackgroundRefresh({ delayMs: 350, busy: () => readerReads() || placeRefresh.running, run: refreshGarden });
+    const facetRefresh = createBackgroundRefresh({
+        delayMs: 350, busy: readerReads,
+        run: () => rereadFacetCounts(explorerReadWindow(datePreset, { start: customStartDate, end: customEndDate }, new Date()).request)
+    });
+    /** Rows whose clip check finished, each to be read by itself. */
+    const settledRows = new Set<string>();
+    const settledRowsRead = createBackgroundRefresh({ delayMs: 700, busy: readerReads, run: readSettledRows });
+
+    /** Whether something its reader asked for is being read, the Garden captures of a page they turned to included. */
+    function readerReads(): boolean {
+        return loading || readerGardenReads.any;
+    }
+
+    /** The reader's own read answers what these would have, but not for a Garden record that is open. */
+    function cancelBackgroundReads(): void {
+        ownEditReread.cancel();
+        placeRefresh.cancel();
+        facetRefresh.cancel();
+        gardenRefresh.giveWay();
+    }
+
+    /** One record changed somewhere: weighed against the list on screen, which stays as it is. */
+    function noteLiveChange(change: RecordChange): void {
+        if (change.own) {
+            const view = { groupVisits, selectionMode, speciesFilter, taxonFilter, favoritesOnly, audioConfirmedOnly, multipleSpeciesOnly, ownerConfirmedOnly, showHidden };
+            if (rereadsAfterRecordChange(view)) ownEditReread.schedule();
             return;
         }
-        if (reclassifyCompletionRefreshTimeout !== null) return;
-        reclassifyCompletionRefreshTimeout = window.setTimeout(() => {
-            reclassifyCompletionRefreshTimeout = null;
-            if (loading) {
-                scheduleReclassifyCompletionRefresh();
+        if (gardenOnly) return;
+        const view = liveView({
+            window: explorerReadWindow(datePreset, { start: customStartDate, end: customEndDate }, new Date()),
+            datePreset, speciesFilter, speciesNames, taxonFilter, cameraFilter, favoritesOnly, audioConfirmedOnly, multipleSpeciesOnly, ownerConfirmedOnly, showHidden
+        });
+        live = noteRecordChange(live, change, view, {
+            captures: events, visits: pageVisits, readAt: listReadAt,
+            page: { sort: sortOrder, first: currentPage === 1, full: events.length >= pageSize }
+        });
+        // A record that is gone cannot be acted on, so it is no longer among those selected.
+        if (live.left.has(change.id) && selectedEventIds.includes(change.id)) selectedEventIds = selectedEventIds.filter((id) => id !== change.id);
+        // With nothing on screen to keep still, the first match is shown without being asked for.
+        if (measured && events.length === 0 && currentPage === 1 && liveNotice(live) === 'new') placeRefresh.schedule();
+    }
+
+    // The live stream is outside Svelte, and each change is weighed once, as it happens.
+    $effect(() => untrack(() => detectionsStore.onRecordChange(noteLiveChange)));
+
+    // What changed while the owner's live stream was away was never told, so nothing on screen is
+    // known to be out of date, and nothing is known to be right either: the list is offered again.
+    let handledMissedChanges = detectionsStore.missedChanges;
+    $effect(() => {
+        const missed = detectionsStore.missedChanges;
+        if (missed === handledMissedChanges) return;
+        handledMissedChanges = missed;
+        untrack(() => {
+            // Garden animals alone are read again by themselves, with the rest of Garden.
+            if (!gardenOnly) live = noteUnknownChange(live);
+        });
+    });
+
+    async function readSettledRows(): Promise<void> {
+        const ids = [...settledRows];
+        settledRows.clear();
+        for (const id of ids) {
+            const row = events.find((event) => event.frigate_event === id);
+            // The page may have turned, or closed, while an earlier one was read.
+            if (!row || explorerPath === null) continue;
+            try {
+                const [capture] = await fetchEvents({ eventId: id, includeHidden: true, limit: 1, fields: 'list', requestKey: null });
+                const hidden = capture?.is_hidden === true;
+                noteLiveChange({ kind: capture && !hidden ? 'updated' : 'left', id, capture: capture ?? null, previous: row, at: row.detection_time, hidden, own: false });
+                if (capture) mergeIntoRows((event) => (event.frigate_event === id ? capture : undefined));
+            } catch (failure) {
+                live = noteUnknownChange(live);
+                logger.warn('Could not read a record after its clip check', { id, failure });
+            }
+        }
+    }
+
+    /** The most rows one read of the page's own may bring: the server's cap for a visitor, a light read for the owner. */
+    const refreshReadLimit = (): number => (authStore.isGuest ? 50 : 200);
+
+    /**
+     * Reads what is on screen again without dimming it, for a change that did not say what changed:
+     * each row keeps its place, one that is gone goes at once, and new ones wait for the reader.
+     */
+    async function refreshInPlace(signal: AbortSignal): Promise<void> {
+        const narrowedSince = guestNarrowingWatch();
+        const outdated = (): boolean => signal.aborted || narrowedSince();
+        try {
+            if (gardenOnly) return await refreshGardenRows(signal, outdated);
+            const idsOfNew = await refreshBirdRows(signal, outdated);
+            if (outdated()) return;
+            // A visitor's refresh names nothing, so an option may name what has since been renamed or withdrawn.
+            if (authStore.isGuest) facetRefresh.schedule();
+            if (gardenInTimeline) await refreshTimelineGarden(signal);
+            // What has gone did not wait for this, and nothing on screen depends on it: failing, it is asked next time.
+            if (outdated() || !idsOfNew || liveNotice(live) === 'new') return;
+            const ids = await idsOfNew().catch((failure: unknown) => {
+                if (!outdated()) logger.warn('Could not tell whether new captures have arrived', { failure });
+                return [];
+            });
+            if (!outdated()) live = noteNewEntries(live, ids);
+        } catch (failure) {
+            if (outdated()) return;
+            // What a visitor sees could not be confirmed, so it is withdrawn and read again in full.
+            if (authStore.isGuest) {
+                discardGuestRows();
+                void refreshCurrentEventsPage();
                 return;
             }
-            void loadEvents();
-        }, 700);
+            live = noteUnknownChange(live);
+            logger.warn('Could not refresh the list in place', { failure });
+        }
+    }
+
+    /**
+     * The visits or captures on screen, read again in the list as it stood when it was read. Returns
+     * what reads the ids of any that have come since.
+     */
+    async function refreshBirdRows(signal: AbortSignal, outdated: () => boolean): Promise<(() => Promise<string[]>) | null> {
+        const now = explorerReadWindow(datePreset, { start: customStartDate, end: customEndDate }, new Date());
+        const filters = {
+            species: speciesFilter || undefined, camera: cameraFilter || undefined, taxon: taxonFilter ?? undefined,
+            sort: sortOrder, onlyHidden: showHidden, favoritesOnly, audioConfirmedOnly, multipleSpeciesOnly, ownerConfirmedOnly, signal
+        };
+        const page = { start: (currentPage - 1) * pageSize, size: pageSize };
+        const place = { page, limit: refreshReadLimit() };
+        const asRead = (newest: number[]) => windowAsRead(shownWindow.current, listReadAt, Math.max(0, ...newest));
+        const readVisits = async (window: ExplorerWindow['request'], part: RowsRequest) => {
+            const answer = await fetchVisits({ ...filters, ...window, ...part });
+            return { rows: answer.visits, total: answer.total, captures: answer.capture_total };
+        };
+        const readCaptures = async (window: ExplorerWindow['request'], part: RowsRequest) => ({
+            rows: await fetchEvents({ ...filters, ...window, ...part, fields: 'list', requestKey: null })
+        });
+        const grouped = groupVisits && !selectionMode;
+        // With nothing on screen to keep still, whatever the page holds now is simply read.
+        if (events.length === 0) {
+            const found = await (grouped ? readVisits : readCaptures)(now.request, { offset: page.start, limit: 1 });
+            if (!outdated() && found.rows.length > 0) await loadEvents();
+            return null;
+        }
+        if (!grouped) {
+            const newestAt = (event: Detection): number => Date.parse(event.detection_time);
+            const window = asRead(events.map(newestAt));
+            const { kept, added } = await findRowsAgain({
+                ...place, shown: events, id: (event) => event.frigate_event, place: (event) => capturePlace(event, sortOrder)
+            }, (part) => readCaptures(window.request, part));
+            if (outdated()) return null;
+            events = kept;
+            live = noteNewEntries(live, added.map((event) => event.frigate_event));
+            return async () => (await cameSince(window.end, now, newestAt, readCaptures)).map((event) => event.frigate_event);
+        }
+        const newestAt = (visit: DetectionVisit): number => Date.parse(visit.latest.detection_time);
+        const window = asRead(pageVisits.map(newestAt));
+        const { kept, added, answer } = await findRowsAgain({
+            ...place, shown: pageVisits, id: (visit) => visit.visit_id, place: (visit) => visitPlace(visit, sortOrder)
+        }, (part) => readVisits(window.request, part));
+        if (outdated()) return null;
+        if (kept.length < pageVisits.length) {
+            totalCount = answer.total;
+            otherCount = measuredFigure(answer.captures);
+        }
+        pageVisits = kept;
+        events = kept.map((visit) => visit.representative);
+        live = noteNewEntries(live, added.map((visit) => visit.visit_id));
+        return async () => (await cameSince(window.end, now, newestAt, readVisits)).map((visit) => visit.visit_id);
+    }
+
+    /** The Garden view's rows. An animal still being seen grows where it is, so its list is read as it is now. */
+    async function refreshGardenRows(signal: AbortSignal, outdated: () => boolean): Promise<void> {
+        const scope = gardenReadScope(explorerReadWindow(datePreset, { start: customStartDate, end: customEndDate }, new Date()));
+        const readVisits = async (part: RowsRequest) => {
+            const answer = await fetchGardenVisits({ ...scope, status: gardenReview, ...part }, signal);
+            return { rows: answer.visits, total: answer.total };
+        };
+        const page = { start: (currentPage - 1) * effectivePageSize, size: effectivePageSize };
+        if (serverGardenVisits.length === 0) {
+            const found = await readVisits({ offset: page.start, limit: 1 });
+            if (!outdated() && found.rows.length > 0) await loadEvents();
+            return;
+        }
+        const { kept, added, read, answer } = await findRowsAgain({
+            shown: serverGardenVisits, id: (visit) => visit.id, place: (visit) => gardenVisitPlace(visit, sortOrder), page, limit: refreshReadLimit()
+        }, readVisits);
+        if (outdated()) return;
+        gardenAnswer = read;
+        if (kept.length < serverGardenVisits.length) totalCount = gardenTotal = answer.total;
+        serverGardenVisits = kept;
+        gardenItems = kept.map((visit) => visit.representative);
+        live = noteNewEntries(live, added.map((visit) => visit.id));
+    }
+
+    /** Garden captures between the visits on screen, read again where they are. */
+    async function refreshTimelineGarden(signal: AbortSignal): Promise<void> {
+        const anchor = { visits: pageVisits, previous: previousVisit, total: totalCount, window: shownWindow.current };
+        const limit = refreshReadLimit();
+        const first = await readGarden(anchor, { offset: 0, limit }, signal);
+        if (signal.aborted) return;
+        if (lateGarden) return holdGarden(first);
+        if (first.kind !== 'page') return applyGarden(first);
+        const shown = gardenItems === null ? [] : serverGardenVisits;
+        const unlisted = gardenItems === null ? 0 : gardenTotal - shown.length;
+        let answered: GardenRead | null = first;
+        const { kept, added, read, answer } = await findRowsAgain({
+            shown, id: (visit) => visit.id, place: (visit) => gardenVisitPlace(visit, sortOrder), page: { start: 0, size: unlisted > 0 ? shown.length : Infinity }, limit
+        }, async (part) => {
+            const next = answered ?? await readGarden(anchor, part, signal);
+            answered = null;
+            if (next.kind !== 'page') throw new PlacesUnknown();
+            return { rows: next.page.visits, total: next.page.total, next };
+        });
+        if (signal.aborted) return;
+        applyGarden({ ...answer.next, page: { ...answer.next.page, visits: kept, total: kept.length + unlisted } });
+        gardenAnswer = read;
+        live = noteNewEntries(live, added.map((visit) => visit.id));
+    }
+
+    /** Garden history changed: what is on screen follows, and so does a Garden record that is open. */
+    async function refreshGarden(signal: AbortSignal): Promise<void> {
+        if (gardenOnly) await refreshInPlace(signal);
+        else if (gardenInTimeline) await refreshTimelineGarden(signal).catch((failure: unknown) => {
+            if (signal.aborted) return;
+            live = noteUnknownChange(live);
+            logger.warn('Could not refresh the Garden captures in place', { failure });
+        });
+        if (signal.aborted || !selectedGarden || gardenFailed) return;
+        const refreshed = findRefreshedGardenVisit(gardenAnswer, openedGardenGroup);
+        if (refreshed && openedGardenGroup) {
+            // The refreshed id belongs to the Garden read just applied, so its window comes with it.
+            openedGardenGroup = { ...openedGardenGroup, id: refreshed.id, captureCount: refreshed.capture_count };
+            openedGardenScope = gardenCaptureScope();
+            await loadGardenCapturePage(gardenGroupOffset, false);
+            return;
+        }
+        // A species correction can change the visit ID. Re-read this
+        // capture before closing it; a revoked capture is still removed.
+        const selected = selectedGarden;
+        const generation = ++gardenGroupGeneration;
+        try {
+            const current = await fetchGardenCaptureAtTime(selected, gardenOnly ? gardenReview : 'reviewable');
+            if (generation !== gardenGroupGeneration || selectedGarden?.id !== selected.id) return;
+            selectedGarden = current;
+            openedGardenGroup = current ? { id: current.id, kind: 'visit', captureCount: 1, items: [current] } : null;
+            openedGardenScope = current ? gardenCaptureScope() : null;
+            gardenGroupOffset = 0;
+        } catch (failure) {
+            if (generation === gardenGroupGeneration) gardenGroupError = failure instanceof Error ? failure.message : $_('garden.save_error');
+        }
     }
 
     let handledGardenHistoryVersion = gardenHistory.version;
@@ -976,62 +1267,27 @@
         const version = gardenHistory.version;
         if (version === handledGardenHistoryVersion) return;
         handledGardenHistoryVersion = version;
-        return untrack(() => {
-            if (!gardenAvailable || (!gardenOnly && !gardenInTimeline)) return;
-            // Coalesce bursts, and cancel a queued refresh when this page unmounts.
-            const timer = setTimeout(async () => {
-                if (gardenOnly) await loadEvents();
-                else await loadGarden();
-                if (selectedGarden && !gardenFailed) {
-                    const refreshed = findRefreshedGardenVisit(serverGardenVisits, openedGardenGroup);
-                    if (refreshed && openedGardenGroup) {
-                        // The refreshed id belongs to the Garden read just applied, so its window comes with it.
-                        openedGardenGroup = { ...openedGardenGroup, id: refreshed.id, captureCount: refreshed.capture_count };
-                        openedGardenScope = gardenCaptureScope();
-                        await loadGardenCapturePage(gardenGroupOffset, false);
-                    } else {
-                        // A species correction can change the visit ID. Re-read this
-                        // capture before closing it; a revoked capture is still removed.
-                        const selected = selectedGarden;
-                        const generation = ++gardenGroupGeneration;
-                        try {
-                            const current = await fetchGardenCaptureAtTime(selected, gardenOnly ? gardenReview : 'reviewable');
-                            if (generation !== gardenGroupGeneration || selectedGarden?.id !== selected.id) return;
-                            selectedGarden = current;
-                            openedGardenGroup = current ? { id: current.id, kind: 'visit', captureCount: 1, items: [current] } : null;
-                            openedGardenScope = current ? gardenCaptureScope() : null;
-                            gardenGroupOffset = 0;
-                        } catch (failure) {
-                            if (generation === gardenGroupGeneration) gardenGroupError = failure instanceof Error ? failure.message : $_('garden.save_error');
-                        }
-                    }
-                }
-            }, 350);
-            return () => clearTimeout(timer);
-        });
-    });
-
-    let handledVisitMutationVersion = detectionsStore.mutationVersion;
-    $effect(() => {
-        const version = detectionsStore.mutationVersion;
-        if (version === handledVisitMutationVersion) return;
-        handledVisitMutationVersion = version;
         untrack(() => {
-            const view = { groupVisits, selectionMode, speciesFilter, taxonFilter, favoritesOnly, audioConfirmedOnly, multipleSpeciesOnly, ownerConfirmedOnly, showHidden };
-            if (rereadsAfterRecordChange(view)) scheduleReclassifyCompletionRefresh();
+            if (gardenAvailable && (gardenOnly || gardenInTimeline)) gardenRefresh.schedule();
         });
     });
 
     /**
-     * What a visitor may see has changed: no bird result or count asked for before now is shown,
-     * whenever it arrives, and the page waits in its loading state for the read that replaces it.
+     * What a visitor may see has changed, or could not be confirmed: no row or count asked for before
+     * now is shown, whenever it arrives, and the page waits in its loading state for the read that replaces it.
      */
     function discardGuestRows(): void {
         eventsLoad.supersede();
+        cancelBackgroundReads();
+        live = forgetArrivals(live);
         events = [];
         pageVisits = [];
         totalCount = 0;
         otherCount = null;
+        gardenLoadGeneration += 1;
+        gardenItems = null;
+        serverGardenVisits = [];
+        lateGarden = null;
         loading = true;
         measured = false;
         error = null;
@@ -1069,17 +1325,35 @@
         }
     }
 
-    /** Records left a visitor's history: the Garden captures and pending reads may hold them too. */
+    /** Records left a visitor's history: reads still pending may name them too. */
     function discardGuestNarrowedAnswers(): void {
         discardGuestRows();
-        gardenLoadGeneration += 1;
-        gardenItems = null;
-        serverGardenVisits = [];
+        guestRowsWithdrawn = true;
         gardenCamerasSeen = [];
-        lateGarden = null;
         // A searched record still being read for opening may be the one just hidden.
         cancelSearchedRecordRead();
         dropPendingLinks();
+    }
+
+    /** A visitor's open Garden record is read again, as an open bird record is, and closes unless it is still shared. */
+    async function recheckGuestGardenRecord(): Promise<void> {
+        const open = selectedGarden;
+        if (!open) return;
+        const stillOpen = (): boolean => selectedGarden?.id === open.id;
+        try {
+            const current = await fetchGardenCapture(open.id);
+            if (!stillOpen()) return;
+            selectedGarden = current;
+        } catch {
+            if (stillOpen()) closeGardenRecord();
+            return;
+        }
+        const group = openedGardenGroup;
+        // A page of the visit being read for its reader is as new as one read now.
+        if (!group || (group.captureCount ?? 1) < 2 || gardenGroupLoading) return;
+        await loadGardenCapturePage(gardenGroupOffset, false);
+        // The others of its visit could not be confirmed, so the record goes on without them.
+        if (gardenGroupError && openedGardenGroup === group && selectedGarden) openedGardenGroup = { ...group, captureCount: 1, items: [selectedGarden] };
     }
 
     let handledPublicHistoryVersion = detectionsStore.publicHistoryVersion;
@@ -1088,6 +1362,15 @@
         if (version <= handledPublicHistoryVersion || !authStore.isGuest) return;
         handledPublicHistoryVersion = version;
         if (version > 0 && authStore.isGuest) untrack(() => {
+            void recheckGuestGardenRecord();
+            // Nothing was withdrawn, so records only arrived or changed: what is on screen stays in view
+            // while it is checked. After a narrowing the page is already empty and is read in full.
+            if (!guestRowsWithdrawn) {
+                // Counts this refresh is reading itself are as new as its rows, and are left to land.
+                if (!facetRefresh.running) outdateFacetCounts();
+                placeRefresh.schedule();
+                return;
+            }
             discardGuestRows();
             void refreshCurrentEventsPage(version);
         });
@@ -1126,7 +1409,6 @@
 
         let nextHandled = handledVisibleReclassifyCompletions;
         let handledChanged = false;
-        let shouldRefresh = false;
 
         for (const event of events) {
             const progress = detectionsStore.getReclassificationProgress(event.frigate_event);
@@ -1140,7 +1422,8 @@
                 handledChanged = true;
             }
             nextHandled[event.frigate_event] = completedAt;
-            shouldRefresh = true;
+            settledRows.add(event.frigate_event);
+            settledRowsRead.schedule();
         }
 
         const handledKeys = Object.keys(nextHandled);
@@ -1160,13 +1443,6 @@
         if (handledChanged) {
             handledVisibleReclassifyCompletions = nextHandled;
         }
-        if (shouldRefresh) {
-            // Batch completions can evict SSE update patches from the recent detections list.
-            // A debounced reload ensures Explorer cards converge to backend truth.
-            scheduleReclassifyCompletionRefresh();
-            // Keep species/camera filter options in sync after batch/manual reclassification updates.
-            scheduleEventMetadataRefresh();
-        }
     });
 
     onDestroy(() => {
@@ -1180,10 +1456,9 @@
             window.cancelAnimationFrame(eventsSyncFrame);
             eventsSyncFrame = null;
         }
-        if (reclassifyCompletionRefreshTimeout !== null && typeof window !== 'undefined') {
-            window.clearTimeout(reclassifyCompletionRefreshTimeout);
-            reclassifyCompletionRefreshTimeout = null;
-        }
+        cancelBackgroundReads();
+        gardenRefresh.cancel();
+        settledRowsRead.cancel();
         if (eventMetadataRefreshTimeout !== null && typeof window !== 'undefined') {
             window.clearTimeout(eventMetadataRefreshTimeout);
             eventMetadataRefreshTimeout = null;
@@ -1552,7 +1827,7 @@
                 }));
             }
             selectedEventIds = [];
-            await refreshEventMetadata(true);
+            await refreshCurrentEventsPage();
         } catch (e) {
             const message = getErrorMessage(e);
             toastStore.error($_('events.bulk_delete_failed', {
@@ -1823,7 +2098,7 @@
         | { state: 'failed' };
     let lateGarden = $state.raw<LateGarden | null>(null);
 
-    async function readGarden(page: GardenAnchorPage): Promise<GardenRead> {
+    async function readGarden(page: GardenAnchorPage, part: RowsRequest = { offset: 0, limit: GARDEN_WINDOW_LIMIT }, signal?: AbortSignal): Promise<GardenRead> {
         if (gardenOnly) return { kind: 'superseded' };
         const generation = ++gardenLoadGeneration;
         if (!gardenInTimeline) return { kind: 'off' };
@@ -1848,8 +2123,8 @@
                 camera: cameraFilter || undefined,
                 taxon: taxonFilter ?? undefined,
                 order: sort,
-                limit: GARDEN_WINDOW_LIMIT
-            });
+                ...part
+            }, signal);
             return generation === gardenLoadGeneration ? { kind: 'page', page: timeline, window: page.window } : { kind: 'superseded' };
         } catch (e) {
             if (generation !== gardenLoadGeneration) return { kind: 'superseded' };
@@ -1883,7 +2158,7 @@
             gardenFailed = true;
         } else {
             shownGardenWindow.publish(read.window);
-            serverGardenVisits = read.page.visits;
+            gardenAnswer = serverGardenVisits = read.page.visits;
             gardenItems = read.page.visits.map((visit) => visit.representative);
             gardenCamerasSeen = seenGardenCameras(gardenCamerasSeen, gardenItems);
             gardenCaptureTotal = read.page.capture_total;
@@ -1916,7 +2191,10 @@
     }
 
     async function loadGarden(page: GardenAnchorPage = { visits: pageVisits, previous: previousVisit, total: totalCount, window: shownWindow.current }): Promise<void> {
-        const read = await readGarden(page);
+        // Asked for by its reader, so a background read of the same captures stands aside.
+        placeRefresh.giveWay();
+        gardenRefresh.giveWay();
+        const read = await readerGardenReads.track(readGarden(page));
         // Once the visits have been shown without their captures, later reads feed the held row too.
         if (lateGarden) holdGarden(read);
         else applyGarden(read);
@@ -1925,6 +2203,11 @@
     async function retryLateGarden(): Promise<void> {
         lateGarden = { state: 'reading' };
         await loadGarden();
+    }
+
+    function gardenReadScope(range: ExplorerWindow): { start: string | null; end?: string; camera?: string; taxon?: number; order: 'oldest' | 'newest' } {
+        return { start: range.start?.toISOString() ?? null, end: range.end?.toISOString(), camera: cameraFilter || undefined,
+            taxon: taxonFilter ?? undefined, order: sortOrder === 'oldest' ? 'oldest' : 'newest' };
     }
 
     type OpenedGardenScope = { start: string | null; end?: string; camera?: string; taxon?: number; status: GardenReview };
@@ -1966,7 +2249,7 @@
         openedGardenScope = openedGardenGroup ? gardenCaptureScope() : null;
         gardenGroupOffset = Math.floor(index / 128) * 128;
         gardenGroupError = null;
-        if (openedGardenGroup) void loadGardenCapturePage(index, false);
+        if (openedGardenGroup) void readerGardenReads.track(loadGardenCapturePage(index, false));
     }
 
     function setSubjects(next: ExplorerSubjects): void {
@@ -2251,6 +2534,8 @@
     const multiSelectAvailable = $derived(authStore.hasOwnerAccess && !gardenOnly);
     const pane = $derived(explorerPane({ loading, failed: error !== null, measured, entries: entries.length, filtered: hasActiveExplorerFilters }));
     const countMessage = $derived(explorerCountMessage(countUnit, totalCount, otherCount));
+    /** Told once the list has been read and while nothing else is being read for its reader. */
+    const liveNews = $derived(loading || error !== null || !measured ? 'none' : liveNotice(live));
     const showAwaitingCheck = $derived(pane.count === 'measured' && gardenAwaitingCheck > 0 && authStore.hasOwnerAccess);
     const showGardenOnPage = $derived(pane.count === 'measured' && gardenInTimeline && gardenItems !== null && shownGarden.length > 0);
     const showHeardOnPage = $derived(pane.count === 'measured' && heardActive && heardGroups !== null);
@@ -2364,7 +2649,7 @@
              search and moved the whole page. It follows the search in reading order; a desktop
              shows it beneath the header row, a phone above the search.
              A count is stated only once measured; paging moves focus here so the new page is announced. -->
-        <div class="basis-full lg:order-last" data-explorer-count-line>
+        <div class="relative basis-full lg:order-last lg:flex lg:items-center lg:gap-3" data-explorer-count-line>
             <div
                 bind:this={countElement}
                 class="w-fit max-w-full rounded-sm text-sm text-muted focus:outline-hidden focus-visible:ring-2 focus-visible:ring-focus"
@@ -2403,6 +2688,8 @@
                     </span>
                 {/if}
             </div>
+            <!-- New captures belong on the first page; anything else is read again where the reader is. -->
+            <ExplorerLiveNotice news={liveNews} firstPage={currentPage === 1} onshow={() => handlePageChange(liveNews === 'new' ? 1 : currentPage)} />
         </div>
         {#if wideExplorer.current}
             <div class="flex flex-wrap items-center gap-2" data-explorer-controls>
@@ -2839,7 +3126,9 @@
                     {:else}
                         {@const event = entry.event}
                         {@const visit = entry.visit}
-                        <div class="*:data-detection-row:border-b-0" data-explorer-visit={visit?.visit_id}>
+                        {@const departed = live.left.has(event.frigate_event)}
+                        <div class="relative" data-explorer-visit={visit?.visit_id}>
+                        <div class="*:data-detection-row:border-b-0 {departed ? 'invisible' : ''}" inert={departed}>
                         <DetectionRow
                             detection={event}
                             onclick={() => openCaptureOfVisit(event, visit)}
@@ -2853,6 +3142,8 @@
                             hideProgress={selectedEvent?.frigate_event === event.frigate_event}
                         />
                         {#if visit}<VisitCaptures {visit} window={captureWindow} onselect={(capture) => openCaptureOfVisit(capture, visit)} onplay={playClip} />{/if}
+                        </div>
+                        {#if departed}<DepartedRecord row />{/if}
                         </div>
                     {/if}
                 {/each}
@@ -2876,10 +3167,12 @@
                     {@const event = entry.event}
                     {@const visit = entry.visit}
                     <!-- The card is the one outline; a visit's captures sit inside it, not in a second box. -->
-                    <div class="min-w-0" data-explorer-visit={visit?.visit_id}>
+                    {@const departed = live.left.has(event.frigate_event)}
+                    <div class="relative min-w-0" data-explorer-visit={visit?.visit_id}>
                     {#snippet captures()}
                         {#if visit}<VisitCaptures floating {visit} window={captureWindow} onselect={(capture) => openCaptureOfVisit(capture, visit)} onplay={playClip} />{/if}
                     {/snippet}
+                    <div class="h-full {departed ? 'invisible' : ''}" inert={departed}>
                     <DetectionCard
                         detection={event}
                         {index}
@@ -2898,6 +3191,8 @@
                         onopenCapture={(capture) => openCaptureOfVisit(capture, visit)}
                         matchedCalls={entry.matchedCalls}
                     />
+                    </div>
+                    {#if departed}<DepartedRecord />{/if}
                     </div>
                     {/if}
                 {/each}
@@ -2934,8 +3229,7 @@
         events = events.filter((event) => event.frigate_event !== deletedEventId);
         detectionsStore.removeDetection(deletedEventId, detectionTime);
         selectedEvent = null;
-        await refreshEventMetadata(true);
-        await loadEvents();
+        await refreshCurrentEventsPage();
     }}
     onHideSuccess={async (hiddenEventId: string, detectionTime: string | undefined, isHidden: boolean) => {
         if (isHidden) {
@@ -2954,8 +3248,7 @@
             hiddenCount = Math.max(0, hiddenCount - 1);
         }
         selectedEvent = null;
-        await refreshEventMetadata(true);
-        await loadEvents();
+        await refreshCurrentEventsPage();
     }}
 />
 {#if selectedGarden && gardenAvailable}
@@ -2970,7 +3263,7 @@
                     groupOffset={gardenGroupOffset}
                     groupLoading={gardenGroupLoading}
                     groupError={gardenGroupError}
-                    onpage={(index) => void loadGardenCapturePage(index)}
+                    onpage={(index) => void readerGardenReads.track(loadGardenCapturePage(index))}
                     onclose={closeGardenRecord}
                     onchanged={gardenChanged}
                     onselect={(capture) => (selectedGarden = capture)}

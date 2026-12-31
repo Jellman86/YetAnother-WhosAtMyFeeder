@@ -49,8 +49,8 @@ describe('the Owner confirmed filter in the Explorer', () => {
         expect(enGarden.explorer.bird_filters_ignored).toContain('Owner confirmed');
     });
 
-    it('re-reads a filtered capture list after a record changes, through the shared rule', () => {
-        expect(eventsSource).toContain('if (rereadsAfterRecordChange(view)) scheduleReclassifyCompletionRefresh();');
+    it('re-reads a filtered capture list after the owner changes a record, through the shared rule', () => {
+        expect(eventsSource).toContain('if (rereadsAfterRecordChange(view)) ownEditReread.schedule();');
         expect(eventsSource).toContain('multipleSpeciesOnly, ownerConfirmedOnly, showHidden };');
     });
 

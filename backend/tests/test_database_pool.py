@@ -827,3 +827,30 @@ async def test_a_cancelled_request_still_returns_its_connection(tmp_path, monkey
         assert pool._pool.qsize() == 2
         assert not pool._checked_out
     await pool.close_all()
+
+
+@pytest.mark.asyncio
+async def test_the_pool_closes_while_cancelled_reads_are_returning_their_connections(tmp_path):
+    """A read handing its connection back and the closing pool both close it; neither may wait for ever (#1390)."""
+    pool = DatabasePool(str(tmp_path / "pool-close-race.db"), pool_size=5)
+    await pool.initialize()
+    # Long enough that every query is still running when the pool begins to close.
+    slow = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000000) SELECT COUNT(*) FROM n"
+
+    async def read():
+        connection = await pool.acquire(label="test:read")
+        try:
+            await connection.execute_fetchall(slow)
+        finally:
+            await pool.release(connection)
+
+    reads = [asyncio.create_task(read()) for _ in range(5)]
+    await asyncio.sleep(0.05)
+    for task in reads:
+        task.cancel()
+    await asyncio.sleep(0)
+
+    async with asyncio.timeout(20):
+        await pool.close_all()
+        await asyncio.gather(*reads, return_exceptions=True)
+    assert pool._all_connections == set()
