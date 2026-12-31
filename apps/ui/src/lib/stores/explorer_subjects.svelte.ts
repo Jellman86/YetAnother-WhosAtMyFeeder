@@ -20,14 +20,21 @@ function readStored(): ExplorerSubjects {
 }
 
 class ExplorerSubjectsStore {
-    private chosen = $state<ExplorerSubjects>(readStored());
+    private chosen = readStored();
+    private shown = $state<ExplorerSubjects>(this.chosen);
 
     get value(): ExplorerSubjects {
-        return this.chosen;
+        return this.shown;
+    }
+
+    /** Opens an address: what it names is shown for that view only, and one that names nothing shows this browser's choice. */
+    open(linked: ExplorerSubjects | null): void {
+        this.shown = linked ?? this.chosen;
     }
 
     set(next: ExplorerSubjects): void {
         this.chosen = next;
+        this.shown = next;
         try {
             if (next === 'all') localStorage.removeItem(STORAGE_KEY);
             else localStorage.setItem(STORAGE_KEY, next);

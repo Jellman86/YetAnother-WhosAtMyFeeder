@@ -51,7 +51,7 @@
   "unknown_bird_actions": "Not identified to species. Run the model again on its photo or clip, or open it in Explorer to rename it.",
   "daily_totals_time_of_day": "Time of day counts stored captures only, because a daily total has no time.",
   "visits_custom": "Visits, custom range",
-  "view_all_in_explorer": "View all visits in Explorer",
+  "view_all_in_explorer": "View visits in Explorer",
   "view_today_in_explorer": "View today's visits in Explorer",
   "view_day_in_explorer": "View visits from the last 24 hours in Explorer",
   "view_week_in_explorer": "View visits from the last 7 days in Explorer",

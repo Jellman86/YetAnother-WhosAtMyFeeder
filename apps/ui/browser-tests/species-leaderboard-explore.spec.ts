@@ -283,7 +283,7 @@ test('Leaderboard species modal links straight to Explorer with species and acti
         ['Last 24 hours', 'View visits from the last 24 hours in Explorer', '24h'],
         ['Last 7 days', 'View visits from the last 7 days in Explorer', 'week'],
         ['Last 30 days', 'View visits from the last 30 days in Explorer', 'month'],
-        ['All time', 'View all visits in Explorer', null]
+        ['All time', 'View visits in Explorer', null]
     ];
 
     for (const [buttonLabel, expectedLinkText, expectedDate] of spanChecks) {
@@ -351,6 +351,42 @@ test('Leaderboard species modal links straight to Explorer with species and acti
     ).toBe(true);
 });
 
+test('a click meant for a new tab leaves the dialog and the Leaderboard as they are', async ({ page, context }) => {
+    await replayFeeder(page, 'light');
+    await mockSpeciesStatsAndExplorer(page);
+    await page.goto('/species');
+    const dialog = await openFirstRankedSpecies(page);
+    const opened = context.waitForEvent('page');
+    await dialog.locator('[data-species-view-in-explorer]').click({ modifiers: ['ControlOrMeta'] });
+    const tab = await opened;
+    expect(new URL(tab.url()).pathname).toBe('/events');
+    await tab.close();
+    await expect(dialog).toBeVisible();
+    expect(new URL(page.url()).pathname).toBe('/species');
+});
+
+for (const kept of ['garden', null] as const) {
+    test(`the link shows birds without changing a browser kept on ${kept ?? 'both'}`, async ({ page }) => {
+        await replayFeeder(page, 'light');
+        await mockSpeciesStatsAndExplorer(page);
+        await page.addInitScript((choice) => {
+            if (choice) localStorage.setItem('yawamf:explorer-subjects', choice);
+        }, kept);
+        await page.goto('/species');
+        const dialog = await openFirstRankedSpecies(page);
+        const species = await birdNamedBy(dialog);
+        await dialog.locator('[data-species-view-in-explorer]').click();
+        await expect(chosenSpecies(page, species)).toBeVisible(READY);
+        expect(await page.evaluate(() => localStorage.getItem('yawamf:explorer-subjects'))).toBe(kept);
+
+        // Explorer opened from the menu, with no filter in its address, is back on that choice.
+        await page.getByRole('button', { name: 'Dashboard', exact: true }).first().click();
+        await page.getByRole('button', { name: 'Explorer', exact: true }).first().click();
+        const name = kept === 'garden' ? 'Garden animals' : 'Both';
+        await expect(page.getByRole('button', { name, exact: true, pressed: true })).toBeVisible(READY);
+    });
+}
+
 test('omits the Explorer link for a species with no visits here', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
     await replayFeeder(page, 'light');
@@ -385,7 +421,7 @@ test('species details opened from Explorer list every visit of that species in p
     await speciesDetails.click();
 
     const link = page.locator('[data-species-view-in-explorer]');
-    await expect(link).toHaveText('View all visits in Explorer', READY);
+    await expect(link).toHaveText('View visits in Explorer', READY);
     const species = new URLSearchParams(((await link.getAttribute('href')) ?? '').split('?')[1] ?? '').get('species');
     if (!species) throw new Error('The link names no species');
 

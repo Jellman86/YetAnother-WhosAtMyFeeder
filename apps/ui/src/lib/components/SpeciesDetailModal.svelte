@@ -646,7 +646,7 @@
                 default: 'View visits from {start} to {end} in Explorer'
             });
         }
-        return $_('species_detail.view_all_in_explorer', { default: 'View all visits in Explorer' });
+        return $_('species_detail.view_all_in_explorer', { default: 'View visits in Explorer' });
     });
 
     function handleExplorerLinkClick(event: MouseEvent): void {
@@ -661,10 +661,12 @@
         navigate(path);
     }
 
+    /** Every Unknown bird, whatever period this was opened from: the button names none. */
     function handleOpenExplorer() {
-        if (!explorerLink) return;
-        if (onNavigate) leaveForExplorer(explorerLink.path, onNavigate);
-        else window.location.assign(toAppPath(explorerLink.path));
+        const everyVisit = explorerSpeciesFilter ? buildSpeciesExplorerLink({ speciesFilter: explorerSpeciesFilter }) : null;
+        if (!everyVisit) return;
+        if (onNavigate) leaveForExplorer(everyVisit.path, onNavigate);
+        else window.location.assign(toAppPath(everyVisit.path));
     }
 
     async function handleReclassify(strategy: 'snapshot' | 'video') {

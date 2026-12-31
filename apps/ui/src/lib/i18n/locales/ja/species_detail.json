@@ -51,7 +51,7 @@
   "unknown_bird_actions": "種まで識別されていません。写真またはクリップでモデルを再実行するか、エクスプローラーで開いて名前を変更してください。",
   "daily_totals_time_of_day": "日別の合計には時刻がないため、時間帯は保存済みのキャプチャだけを数えます。",
   "visits_custom": "訪問数（カスタム期間）",
-  "view_all_in_explorer": "エクスプローラーですべての訪問を見る",
+  "view_all_in_explorer": "エクスプローラーで訪問を見る",
   "view_today_in_explorer": "エクスプローラーで今日の訪問を見る",
   "view_day_in_explorer": "エクスプローラーで過去24時間の訪問を見る",
   "view_week_in_explorer": "エクスプローラーで過去7日間の訪問を見る",
