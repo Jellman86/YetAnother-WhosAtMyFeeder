@@ -4,6 +4,8 @@
     "detection_body": "{species} rilevato su {camera} con confidenza del {confidence}%",
     "audio_confirmed": "🎤 Audio Confermato da BirdNET-Go",
     "view_detection": "Vedi il rilevamento",
+    "held_title": "Richiede una tua decisione: {species}?",
+    "held_body": "Questa cattura di {camera} potrebbe essere {species} (confidenza {confidence}%). Resta fuori dalla cronologia finché non decidi.",
     "garden_title": "Animale del giardino: {name}",
     "garden_body": "Avvistato: {camera} · {timestamp}\n{source}",
     "garden_automatic": "Identificato automaticamente",
@@ -59,6 +61,7 @@
       "undo_unavailable": "Questa decisione non può più essere annullata. Correggi la cattura decidendo di nuovo."
     },
     "species": {
+      "hold_needs_species": "Uccello sconosciuto non è una specie, quindi non può essere trattenuto per la revisione.",
       "unknown_bird": "Uccello Sconosciuto",
       "species_not_found": "Specie non trovata"
     },
@@ -115,6 +118,7 @@
       "oauth_failed": "OAuth iNaturalist fallito: {error}",
       "not_connected": "Account iNaturalist non connesso",
       "event_missing": "Rilevamento non trovato per l’invio",
+      "held_for_review": "Questa cattura attende una tua decisione. Confermala o scegli un’altra specie, poi inviala.",
       "submit_failed": "Invio a iNaturalist fallito: {error}"
     }
   }

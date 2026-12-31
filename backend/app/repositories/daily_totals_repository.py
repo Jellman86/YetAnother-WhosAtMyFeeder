@@ -15,6 +15,8 @@ twice. The contract:
 - Hiding, relabelling or deleting a capture by hand is the owner correcting the record. On a live
   day it changes the counts. A day is sealed as soon as an age cleanup starts removing its
   captures, and from then on a correction to one still stored on it does not change its totals.
+- The exception is a capture that was waiting for the owner when its day was sealed, because it was
+  in no total. ``sealed_day_repository`` keeps the day's totals in step with it.
 - A day is complete only if it began after tracking started, the instant the migration recorded.
 - Deleting all history deletes all of this with it.
 """
@@ -42,6 +44,13 @@ _VISIT_LOOKBACK = timedelta(days=1)
 # Days sealed per transaction, so a first cleanup over a long history does not hold the write
 # lock, and with it ingest, for the whole run. Each day is still written whole.
 SEAL_BATCH_DAYS = 7
+# What a total or a lost capture keeps of the bird, beside its key. The taxonomy join can repeat a
+# capture, so each is read as an aggregate.
+IDENTITY_SQL = """MAX(d.species_id),
+    COALESCE(MAX(d.taxa_id), MAX(tc.taxa_id)),
+    COALESCE(MAX(d.scientific_name), MAX(tc.scientific_name)),
+    COALESCE(MAX(d.common_name), MAX(tc.common_name)),
+    MAX(d.display_name)"""
 _NOT_STORED_AGAIN = "NOT EXISTS (SELECT 1 FROM detections d WHERE d.frigate_event = lost_captures.frigate_event)"
 
 
@@ -85,7 +94,7 @@ class SealedDay:
     complete: bool
 
 
-def _day_bounds(day: date, zone: tzinfo) -> tuple[datetime, datetime]:
+def day_bounds(day: date, zone: tzinfo) -> tuple[datetime, datetime]:
     return local_midnight_utc(day, zone), local_midnight_utc(day + timedelta(days=1), zone)
 
 
@@ -347,15 +356,13 @@ class DailyTotalsRepository(DetectionRepository):
     ) -> bool:
         """Delete a capture Frigate no longer has, keeping its count in the same transaction.
 
-        Returns whether the row was deleted. A favourite kept by ``preserve_favorites`` records
-        nothing, a hidden capture counted for nothing and records nothing, and a capture on an
-        already sealed day is inside that day's total already.
+        Returns whether the row was deleted. A capture held for review, or a favourite kept by
+        ``preserve_favorites``, stays and records nothing. A hidden capture counted for nothing and
+        records nothing, and a capture on an already sealed day is inside that day's total already.
         """
-        keep_favourite = (
-            " AND NOT EXISTS (SELECT 1 FROM detection_favorites f WHERE f.detection_id = d.id)"
-            if preserve_favorites
-            else ""
-        )
+        kept = " AND COALESCE(d.held_for_review, 0) = 0"
+        if preserve_favorites:
+            kept += " AND NOT EXISTS (SELECT 1 FROM detection_favorites f WHERE f.detection_id = d.id)"
         await self.db.execute("BEGIN IMMEDIATE")
         try:
             async with self.db.execute(
@@ -369,18 +376,13 @@ class DailyTotalsRepository(DetectionRepository):
                     f"""INSERT OR IGNORE INTO lost_captures
                         (frigate_event, detection_time, species_key, species_id, taxa_id, scientific_name,
                          common_name, display_name, lost_at)
-                    SELECT d.frigate_event, MAX(d.detection_time), MAX({key_sql}), MAX(d.species_id),
-                        COALESCE(MAX(d.taxa_id), MAX(tc.taxa_id)),
-                        COALESCE(MAX(d.scientific_name), MAX(tc.scientific_name)),
-                        COALESCE(MAX(d.common_name), MAX(tc.common_name)), MAX(d.display_name), ?
+                    SELECT d.frigate_event, MAX(d.detection_time), MAX({key_sql}), {IDENTITY_SQL}, ?
                     FROM detections d {self._taxonomy_join_sql()}
-                    WHERE d.frigate_event = ? AND (d.is_hidden = 0 OR d.is_hidden IS NULL){keep_favourite}
+                    WHERE d.frigate_event = ? AND (d.is_hidden = 0 OR d.is_hidden IS NULL){kept}
                     GROUP BY d.frigate_event""",
                     (_stamp(now), frigate_event),
                 )
-            await self.db.execute(
-                f"DELETE FROM detections AS d WHERE d.frigate_event = ?{keep_favourite}", (frigate_event,)
-            )
+            await self.db.execute(f"DELETE FROM detections AS d WHERE d.frigate_event = ?{kept}", (frigate_event,))
             deleted = await self._last_statement_changes() > 0
             if not deleted:
                 await self.db.rollback()
@@ -415,6 +417,7 @@ class DailyTotalsRepository(DetectionRepository):
                         (day.isoformat(), _stamp(now), 1 if complete else 0),
                     )
                     await self._write_day_totals(day, zone)
+                    await self._record_waiting_captures(day, zone)
                     sealed += 1
                 await self.db.commit()
             except BaseException:
@@ -423,22 +426,17 @@ class DailyTotalsRepository(DetectionRepository):
         return sealed
 
     async def _write_day_totals(self, day: date, zone: tzinfo) -> None:
-        start, end = _day_bounds(day, zone)
+        start, end = day_bounds(day, zone)
         capture_bounds, capture_params = utc_window_conditions("d.detection_time", start, end, end_inclusive=False)
         lost_bounds, lost_params = utc_window_conditions("detection_time", start, end, end_inclusive=False)
         key_sql = self._canonical_key_sql()
         join_sql = self._taxonomy_join_sql()
         async with self.db.execute(
-            f"""SELECT {key_sql} AS species_key,
-                    MAX(d.species_id),
-                    COALESCE(MAX(d.taxa_id), MAX(tc.taxa_id)),
-                    COALESCE(MAX(d.scientific_name), MAX(tc.scientific_name)),
-                    COALESCE(MAX(d.common_name), MAX(tc.common_name)),
-                    MAX(d.display_name),
-                    COUNT(DISTINCT d.id)
+            f"""SELECT {key_sql} AS species_key, {IDENTITY_SQL}, COUNT(DISTINCT d.id)
                 FROM detections d {join_sql}
                 WHERE {" AND ".join(capture_bounds)}
                     AND (d.is_hidden = 0 OR d.is_hidden IS NULL)
+                    AND COALESCE(d.held_for_review, 0) = 0
                 GROUP BY species_key""",
             capture_params,
         ) as cursor:
@@ -457,7 +455,7 @@ class DailyTotalsRepository(DetectionRepository):
                 counted[key][5] += int(fields[5])
             else:
                 counted[key] = list(fields)
-        visits = await self._visits_opened_by_key(key_sql, join_sql, start, end) if rows else {}
+        visits = await self._visits_opened_by_key(start, end) if rows else {}
         for key, (species_id, taxa_id, scientific, common, display, capture_count) in counted.items():
             visit_count = visits.get(key, 0)
             if visit_count > capture_count:
@@ -483,9 +481,21 @@ class DailyTotalsRepository(DetectionRepository):
         # Folded into the day's total, the lost captures' own records have done their job.
         await self.db.execute(f"DELETE FROM lost_captures WHERE {' AND '.join(lost_bounds)}", lost_params)
 
-    async def _visits_opened_by_key(
-        self, key_sql: str, join_sql: str, start: datetime, end: datetime
-    ) -> dict[str, int]:
+    async def _record_waiting_captures(self, day: date, zone: tzinfo) -> None:
+        """Note the captures the day's totals leave out until the owner decides on them (#1389).
+
+        After the instance's time zone changes, a day can reach back over one already sealed. A capture
+        on both is counted on the first.
+        """
+        bounds, params = utc_window_conditions("d.detection_time", *day_bounds(day, zone), end_inclusive=False)
+        await self.db.execute(
+            f"""INSERT OR IGNORE INTO sealed_day_captures (detection_id, day, species_key)
+                SELECT d.id, ?, NULL FROM detections d
+                WHERE d.held_for_review = 1 AND {" AND ".join(bounds)}""",
+            [day.isoformat(), *params],
+        )
+
+    async def _visits_opened_by_key(self, start: datetime, end: datetime) -> dict[str, int]:
         from app.repositories.visit_repository import VisitRepository
 
         cte, params = await VisitRepository(self.db).grouping_cte(
@@ -493,8 +503,8 @@ class DailyTotalsRepository(DetectionRepository):
         )
         instant = stored_utc_sql("d.detection_time")
         async with self.db.execute(
-            f"""WITH {cte} SELECT {key_sql} AS key, COUNT(DISTINCT d.visit_id)
-                FROM visit_members d {join_sql}
+            f"""WITH {cte} SELECT {self._canonical_key_sql()} AS key, COUNT(DISTINCT d.visit_id)
+                FROM visit_members d {self._taxonomy_join_sql()}
                 WHERE d.visit_position = 1 AND {instant} >= ?
                 GROUP BY key""",
             [*params, _stamp(start)],
@@ -507,7 +517,7 @@ class DailyTotalsRepository(DetectionRepository):
         """Canonical keys of visible stored captures in ``[start, end)`` outside the sealed ranges."""
         conditions, params = utc_window_conditions("d.detection_time", start, end, end_inclusive=False)
         live_sql, live_params = utc_outside_ranges_sql("d.detection_time", exclude)
-        conditions.extend(["(d.is_hidden = 0 OR d.is_hidden IS NULL)", live_sql])
+        conditions.extend(["(d.is_hidden = 0 OR d.is_hidden IS NULL)", "COALESCE(d.held_for_review, 0) = 0", live_sql])
         params.extend(live_params)
         async with self.db.execute(
             f"""SELECT DISTINCT {self._canonical_key_sql()} FROM detections d {self._taxonomy_join_sql()}

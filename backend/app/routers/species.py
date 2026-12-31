@@ -48,6 +48,8 @@ from app.services.detection_presenter import (
     summary_detection_fields,
 )
 from app.services.taxonomy.taxonomy_service import taxonomy_service
+from app.services.broadcaster import broadcaster
+from app.services.held_species import is_held_species, set_species_held, species_named
 from app.services.i18n_service import i18n_service
 from app.services.classifier_service import get_classifier
 from app.services.ebird_service import ebird_service
@@ -77,7 +79,7 @@ from app.utils.species_aliases import (
     split_species_alias_parts as _split_species_alias_parts,
 )
 from app.utils.blocked_species import is_blocked_species
-from app.utils.canonical_species import should_hide_species_label
+from app.utils.canonical_species import should_hide_species_label, unknown_species_labels
 from app.utils.api_datetime import serialize_api_datetime
 from app.utils.language import get_user_language
 from app.utils.enrichment import get_effective_enrichment_settings
@@ -1816,6 +1818,45 @@ async def get_species_stats(
             totals_through=covered.totals_through, complete_from=covered.complete_from, partial=covered.partial
         ),
     )
+
+
+class SpeciesHoldState(BaseModel):
+    """Whether new captures named as this species wait for the owner (#1389)."""
+
+    held_for_review: bool = Field(
+        description="New captures named as this species wait in Needs your call and stay out of every "
+        "published view until the owner decides. Captures already stored keep the state they have."
+    )
+
+
+@router.get("/species/{species_name}/hold-for-review", response_model=SpeciesHoldState)
+async def get_species_hold(
+    species_name: str, request: Request, _auth: AuthContext = Depends(require_owner)
+) -> SpeciesHoldState:
+    """Whether a species is always held for review. Any name or synonym of the species finds it. Owner only."""
+    species = await species_named(species_name, get_user_language(request))
+    return SpeciesHoldState(held_for_review=await is_held_species(species))
+
+
+@router.put("/species/{species_name}/hold-for-review", response_model=SpeciesHoldState)
+async def set_species_hold(
+    species_name: str, body: SpeciesHoldState, request: Request, auth: AuthContext = Depends(require_owner)
+) -> SpeciesHoldState:
+    """Always hold a species for review, or stop. Owner only.
+
+    Only new captures follow the change. Captures in history stay there, and captures already held
+    stay in Needs your call for a decision.
+    """
+    lang = get_user_language(request)
+    if should_hide_species_label(species_name, extra_unknown_labels=unknown_species_labels()):
+        raise HTTPException(422, i18n_service.translate("errors.species.hold_needs_species", lang))
+    if await set_species_held(await species_named(species_name, lang), body.held_for_review):
+        # The notice a Settings save sends, so another open page knows its copy of the list is stale.
+        await broadcaster.broadcast(
+            {"type": "settings_updated", "data": {"changed_fields": ["held_species"], "updated_by": auth.username}}
+        )
+        log.info("Species hold changed", species=species_name, held_for_review=body.held_for_review)
+    return body
 
 
 class SpeciesCacheClearResponse(BaseModel):

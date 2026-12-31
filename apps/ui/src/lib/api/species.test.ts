@@ -10,7 +10,7 @@ vi.mock('./core', () => ({
     handleResponse: vi.fn()
 }));
 
-import { exportEbirdCsv, fetchEbirdNearby, fetchEbirdNotable, fetchSpeciesInfo } from './species';
+import { exportEbirdCsv, fetchEbirdNearby, fetchEbirdNotable, fetchSpeciesHold, fetchSpeciesInfo, setSpeciesHold } from './species';
 
 it('binds Garden references to the scientific identity rather than a name-only bird search', async () => {
     apiFetchMock.mockReset();
@@ -19,6 +19,18 @@ it('binds Garden references to the scientific identity rather than a name-only b
     expect(apiFetchMock).toHaveBeenCalledWith('/api/species/Domestic%20Dog/info?scientific_name=Canis+familiaris', {
         signal: controller.signal, timeoutMs: 15_000, waitForLanguageApart: expect.any(Function)
     });
+});
+
+it('reads and saves whether a species is held under the name shown, whatever is in it (#1389)', async () => {
+    apiFetchMock.mockReset();
+    await fetchSpeciesHold('Finch / Siskin');
+    await setSpeciesHold('Finch / Siskin', true);
+    expect(apiFetchMock.mock.calls).toEqual([
+        ['/api/species/Finch%20%2F%20Siskin/hold-for-review'],
+        ['/api/species/Finch%20%2F%20Siskin/hold-for-review', {
+            method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: '{"held_for_review":true}'
+        }]
+    ]);
 });
 
 describe('fetchEbirdNearby', () => {

@@ -47,6 +47,7 @@ async def apply_missing_policy(
     if behavior == "delete":
         # Check the owner's keep decision in the DELETE itself. A stale read followed by
         # file cleanup would destroy a favourite accepted while that cleanup was awaiting.
+        # A capture held for review stays too: it waits until the owner decides (#1389).
         # The capture's count is kept as its own record, in the same transaction as the delete,
         # so its day stays live and correctable (#949).
         deleted = await DailyTotalsRepository(repo.db).delete_lost_capture(
@@ -54,10 +55,10 @@ async def apply_missing_policy(
         )
         if not deleted:
             detection = await repo.get_by_frigate_event(frigate_event)
-            if detection is None or not detection.is_favorite:
+            if detection is None or not (detection.is_favorite or detection.held_for_review):
                 return {"deleted_count": 0, "marked_missing_count": 0, "kept_count": 0}
             behavior = context["behavior"] = "mark_missing"
-            context["favorite_kept"] = True
+            context["favorite_kept" if detection.is_favorite else "held_for_review_kept"] = True
 
     if behavior == "delete":
         if delete_cached_media:

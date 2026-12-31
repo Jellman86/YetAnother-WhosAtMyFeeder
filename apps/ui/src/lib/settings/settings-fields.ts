@@ -52,6 +52,8 @@ const EXACT_FIELD_PARTS: Readonly<Record<string, SettingsPart>> = {
     secondary_model_idle_unload_seconds: 'models',
     blocked_labels: 'detection',
     blocked_species: 'detection',
+    held_species: 'detection',
+    notify_on_held_species: 'detection',
     camera_audio_mapping: 'birdnet',
     trusted_proxy_hosts: 'security',
     notification_language: 'rules',

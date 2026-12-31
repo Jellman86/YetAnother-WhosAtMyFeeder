@@ -456,6 +456,18 @@ when the detection was first saved, or `null` when nothing was measured. It is a
 measurement, never derived, and is not rewritten later. Live `detection` and
 `detection_updated` stream events carry the same field.
 
+#### Captures held for review
+
+`held_for_review` is `true` on a capture of a species the owner always holds for review, until the
+owner confirms, renames or hides it. Such a capture is left out of every list, count, facet, export
+and statistic in this document, for owners and guests, except `GET /api/events/review-queue`, the
+owner's `unresolved_count`, and an owner's request for that one capture by its `event_id`. A guest's
+request for it answers `404`, as for a hidden capture. Live `detection` and `detection_updated`
+events carry the field on the owner's stream, so an open page can take the capture out of its lists;
+guests receive no name or detail of it. Cleanup and the missing-media policy do not delete it, and it
+cannot be sent to iNaturalist (`409`). The species are chosen with
+`PUT /api/species/{species_name}/hold-for-review` or `held_species` in `POST /api/settings`.
+
 - `GET /api/explorer/search?q=` searches species, genera, families and orders with
   visible history. It matches scientific names, common names in the reader's language
   and English, and owner name overrides. Matching ignores case, accents and name
@@ -558,14 +570,16 @@ current behaviour.
   one item until reviewed.
 - `GET /api/events/review-queue` (owner): everything waiting on a person, for the dashboard's
   **Needs your call**: visible, undecided detections with no species or a score below the naming
-  threshold in the window, plus each new species' latest sighting. `window=rolling` (the default) is
+  threshold in the window, plus each new species' latest sighting, plus every capture
+  [held for review](#captures-held-for-review) whatever its age. `window=rolling` (the default) is
   the last `window_hours` (default 24); `window=today` runs from local midnight (in the zone chosen
   as in [Calendar days](#calendar-days-and-today)) to now. The captures counted are the ones
   `GET /api/stats/daily-summary` counts as `unresolved_count` for the same `window`, over the same
   half-open interval, and `window_start` and `window_end` name the window used. A new species waits
   whenever it was first seen in the last `window_days` and before `window_end` (a sighting at or
   after it is the next read's), in either window, and counts once when it is also a capture waiting
-  in the window. Lists the first `limit` (default 12, up to 500), each with its `reason`, and
+  in the window. Lists the first `limit` (default 12, up to 500), each with its `reason`
+  (`unknown_species`, `low_score`, `new_species` or `always_review`), and
   `total` counts everything however many were listed. `unresolved_count` counts captures waiting
   in the window and `additional_new_species_count` counts the remaining new-species entries. Both
   counts come from the same reading and ignore the list limit. `max_sightings`, `window_days`
@@ -1418,6 +1432,12 @@ Notes:
   catalogue ties to it: records, the Leaderboard, calls heard and eBird reports
 - `DELETE /api/species/common-name-override?scientific_name=...` (owner; each language names the species
   by its original name again)
+- `GET /api/species/{species_name}/hold-for-review` (owner): `{"held_for_review": true}` when new
+  captures of the species wait in Needs your call. Any name or synonym of the species finds it.
+- `PUT /api/species/{species_name}/hold-for-review` (owner; body `{"held_for_review": true}` or
+  `false`): always hold the species, or stop. Answers with the saved state, and repeating it changes
+  nothing. It applies to new captures: captures in history stay there, and captures already held stay
+  in the queue. **Unknown bird** answers `422`.
 - `DELETE /api/species/{species_name}/cache` (owner)
 - `GET /api/leaderboard/species` (per species: window and previous-window counts, confirmed and
   call-matched detections in the window; `history_start` and `previous_window_complete` say whether
@@ -1439,7 +1459,9 @@ Notes:
   `window_avg_confidence` is null for a species known only from daily totals. `history_start`
   reaches back to the first sealed day or the oldest lost capture when either is older than every
   stored capture. A capture corrected or added after its day was sealed does not change that day's
-  counts, here or in `GET /api/species`.
+  counts, here or in `GET /api/species`. One that was
+  [held for review](#captures-held-for-review) is the exception: it was not in the total, so the
+  owner's decision adds it, and undoing the decision takes it out.
 - Leaderboard periods. `GET /api/leaderboard/species`, `GET /api/audio/species`,
   `GET /api/leaderboard/portraits`, `GET /api/stats/detections/timeline` and
   `GET /api/stats/detections/activity-heatmap` take the same `span`: `today` (local midnight to
@@ -1601,11 +1623,14 @@ stores it (parentheses included when the source writes them), or null when unrec
   A legacy group label is grouped like a species by the visit rule, so naming one of its captures
   can split its visit instead, and a record added by hand stays its own visit even once named. `unresolved_count` counts visible undecided captures inside
   the same effective window (unknown species or scored below the naming threshold, excluding manually
-  tagged captures) for both owners and guests, respecting a guest's shared history cutoff.
+  tagged captures) for both owners and guests, respecting a guest's shared history cutoff. For the
+  owner it also counts every capture held for review, whatever its age.
   `total_count` and `hourly_distribution` still count frames.
   The hour buckets of `hourly_visits` and `hourly_distribution` are hours in the same zone as
   `window=today` (see [Calendar days and `today`](#calendar-days-and-today)).
-- `GET /api/stats/detections/daily`
+- `GET /api/stats/detections/daily` A day that has lost captures, to cleanup or because Frigate
+  dropped the event, keeps the count it had: a held capture decided later is not added to it here,
+  though the Leaderboard and the timeline count it.
 - `GET /api/stats/detections/timeline` With day or month buckets, sealed days are counted from
   their daily totals (and compare lines from each species' totals, matched by catalogue
   identity), and `span=all` starts at the first sealed day (or the oldest capture Frigate lost) when that is older than every stored
@@ -1877,7 +1902,9 @@ entries added or removed since are applied to the list saved now, so a block mad
 species**, its **Undo**, or another tab after the client read the list is kept. Case changes and
 different names for the same taxon ID do not add another block. A removal takes off the entry
 the client originally read. Settings sends a blocked list only when the owner edited it, each with
-its base, so a save of other settings leaves both lists alone. Empty or redacted secrets retain
+its base, so a save of other settings leaves both lists alone. `held_species`, the species always
+held for review, takes the same entries and works the same way with `held_species_base`.
+`notify_on_held_species` (default `false`) lets a held capture send an alert. Empty or redacted secrets retain
 the saved value; they do not clear it. A provider or execution-mode change reloads
 the classifier, as does a saved-coordinate change. Invalid requests are rejected
 before changing any settings, including public-access controls. Every refusal a form save can
@@ -2059,11 +2086,12 @@ return 422. It does not reclassify saved detections or wait indefinitely for an 
   the scheduled cleanup runs (on start, then every 24 hours). The optional `retention_days` query
   parameter (0 to 36500) previews another window without changing anything:
   `preview_detections_to_cleanup` is how many detections that window would delete, counted with the
-  cleanup's own rule (hidden detections count; favourites and the per-species floor are kept), and
+  cleanup's own rule (hidden detections count; favourites, the per-species floor and captures held
+  for review are kept), and
   `preview_retention_days` echoes the window. Both are `null` without the parameter.
 - `POST /api/maintenance/cleanup` (owner): runs the scheduled age cleanup now: deletes detections
-  older than `retention_days` (favourites and the per-species floor are kept) and BirdNET-Go audio
-  older than the same cutoff. Each day is sealed into daily totals before its captures are deleted,
+  older than `retention_days` (favourites, the per-species floor and captures held for review are
+  kept) and BirdNET-Go audio older than the same cutoff. Each day is sealed into daily totals before its captures are deleted,
   so species stats and the detection timeline keep counting it. If sealing fails nothing is deleted and the answer is
   `503`. With `retention_days` at 0 (unlimited) it answers `status: "skipped"`.
 - `POST /api/maintenance/favorites/clear` (owner)
@@ -2397,7 +2425,9 @@ history, hidden-event, and camera-privacy restrictions as the paginated event li
   - `GET /api/inaturalist/oauth/callback`
   - `DELETE /api/inaturalist/oauth/disconnect`
   - `POST /api/inaturalist/draft`
-  - `POST /api/inaturalist/submit`
+  - `POST /api/inaturalist/submit`: both answer `409` for a capture
+    [held for review](#captures-held-for-review), and nothing is sent. Confirm it or give it another
+    species first.
   - `GET /api/inaturalist/seasonality`
 - Location:
   - `GET /api/location/reverse-geocode`: resolves `lat` and `lon` to a state, country, and place

@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>New Bird Detection</title>
+    <title>{% if needs_review %}{{ headline }}{% else %}New Bird Detection{% endif %}</title>
     <style>
         body {
             font-family: {{ font_family | default("-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif") }};
@@ -128,7 +128,7 @@
     <div class="container">
         <div class="header">
             <div class="bird-emoji">🐦</div>
-            <h1>New Bird Detection!</h1>
+            <h1>{% if needs_review %}{{ headline }}{% else %}New Bird Detection!{% endif %}</h1>
         </div>
 
         <div class="content">
@@ -138,6 +138,10 @@
                 <span class="audio-badge">♪ Audio Confirmed</span>
                 {% endif %}
             </div>
+
+            {% if needs_review %}
+            <p>{{ notice }}</p>
+            {% endif %}
 
             {% if has_image %}
             <img src="cid:bird_snapshot" alt="{{ species }}" class="detection-image">

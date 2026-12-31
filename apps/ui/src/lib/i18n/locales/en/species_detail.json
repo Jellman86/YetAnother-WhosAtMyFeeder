@@ -57,5 +57,11 @@
   "view_week_in_explorer": "View visits from the last 7 days in Explorer",
   "view_month_in_explorer": "View visits from the last 30 days in Explorer",
   "view_custom_day_in_explorer": "View visits on {date} in Explorer",
-  "view_custom_range_in_explorer": "View visits from {start} to {end} in Explorer"
+  "view_custom_range_in_explorer": "View visits from {start} to {end} in Explorer",
+  "hold_label": "Always hold for review",
+  "hold_on": "Each new capture waits in Needs your call and stays out of your history until you decide. If you turn this off, captures already waiting still need your decision.",
+  "hold_off": "If you turn this on, each new capture waits in Needs your call and stays out of your history until you decide. Captures already in your history stay there.",
+  "hold_save_failed": "Nothing changed: the choice was not saved. Check the connection, then try again.",
+  "hold_read_failed": "Could not read whether this species is held for review.",
+  "hold_reading": "Reading whether this species is held for review…"
 }

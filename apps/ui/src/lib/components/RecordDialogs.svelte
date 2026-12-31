@@ -92,10 +92,17 @@
     $effect(() => {
         const current = record;
         if (!current) return;
-        const updated = detectionsStore.detections.find((d) => d.frigate_event === current.frigate_event);
+        const updated = detectionsStore.detections.find((d) => d.frigate_event === current.frigate_event)
+            ?? waitingUpdate(current.frigate_event);
         const next = withLiveFields(current, updated);
         if (next !== current) record = next;
     });
+
+    /** What is known of a capture that waits in Needs your call, which the store's list leaves out (#1389). */
+    function waitingUpdate(eventId: string): Partial<Detection> | undefined {
+        const patch = detectionsStore.getDetectionPatch(eventId);
+        return patch?.held_for_review ? patch : undefined;
+    }
 
     // An identification can name a bird the owner keeps, and the server then moves the record to
     // Garden while it is open here. The record stays open, now as a hidden one, and says so.

@@ -166,7 +166,8 @@
     "place": "Place",
     "notes": "Notes",
     "submit": "Submit to iNaturalist",
-    "submitting": "Submitting…"
+    "submitting": "Submitting…",
+    "decide_first": "To submit this capture to iNaturalist, confirm it or pick another species first."
   },
   "review_in_explorer": "Review in Explorer",
   "review_in_explorer_hint": "Open Explorer to go through Unknown bird visits and name them.",
@@ -552,6 +553,7 @@
   },
   "identified_by_owner": "Identified by the owner",
   "moved_to_garden": "Moved to Garden. The bird record is hidden; show it again from Hidden to restore it.",
+  "waiting_for_you": "You asked to check this species. This capture stays out of your history until you confirm it or pick another species.",
   "move_to_garden_failed": "This record could not be moved to Garden. Try again; if it keeps failing, open Health.",
   "domestic_bird_declared": "This is a {bird}, a domestic bird you keep. Move it to Garden to record it as a Garden animal. This bird record is hidden, not deleted.",
   "move_to_garden": "Move to Garden",

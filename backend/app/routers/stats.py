@@ -853,6 +853,7 @@ async def get_daily_summary(
                 window_start=start_dt,
                 window_end=end_dt,
                 threshold=settings.classification.threshold,
+                include_held=auth.is_owner,
             )
 
         # Release the pooled DB connection before any off-loop local reference lookup for rows without taxa_id.

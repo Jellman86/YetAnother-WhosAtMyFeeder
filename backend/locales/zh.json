@@ -4,6 +4,8 @@
     "detection_body": "在 {camera} 检测到 {species}，置信度 {confidence}%",
     "audio_confirmed": "🎤 已通过 BirdNET-Go 音频确认",
     "view_detection": "查看检测",
+    "held_title": "需要你确认：{species}？",
+    "held_body": "{camera} 的这张捕获可能是 {species}（置信度 {confidence}%）。在你决定之前，它不会进入历史记录。",
     "garden_title": "花园动物：{name}",
     "garden_body": "发现于：{camera} · {timestamp}\n{source}",
     "garden_automatic": "自动识别",
@@ -59,6 +61,7 @@
       "undo_unavailable": "此决定已无法撤销。请重新决定以更正这条记录。"
     },
     "species": {
+      "hold_needs_species": "“未知鸟类”不是物种，无法保留待确认。",
       "unknown_bird": "未知鸟类",
       "species_not_found": "未找到物种"
     },
@@ -115,6 +118,7 @@
       "oauth_failed": "iNaturalist OAuth 失败：{error}",
       "not_connected": "iNaturalist 账号未连接",
       "event_missing": "未找到可提交的检测",
+      "held_for_review": "这次拍摄正在等待你的决定。请先确认它或选择其他物种，然后再提交。",
       "submit_failed": "提交到 iNaturalist 失败：{error}"
     }
   }

@@ -166,7 +166,8 @@
     "place": "地点",
     "notes": "备注",
     "submit": "提交到 iNaturalist",
-    "submitting": "提交中…"
+    "submitting": "提交中…",
+    "decide_first": "要将这次拍摄提交到 iNaturalist，请先确认它或选择其他物种。"
   },
   "review_in_explorer": "在探索中查看",
   "review_in_explorer_hint": "打开探索器以查看并标记未知检测。",
@@ -552,6 +553,7 @@
   },
   "identified_by_owner": "由所有者识别",
   "moved_to_garden": "已移至花园。该鸟类记录已隐藏；在“已隐藏”中重新显示即可恢复。",
+  "waiting_for_you": "你要求确认这个物种。在你确认或选择其他物种之前，这次拍摄不会进入历史记录。",
   "move_to_garden_failed": "无法将此记录移至花园。请重试；如果仍然失败，请打开“运行状况”。",
   "domestic_bird_declared": "这是您饲养的家禽（{bird}）。将其移至花园即可记录为花园动物。此鸟类记录会被隐藏，而不是删除。",
   "move_to_garden": "移至花园",

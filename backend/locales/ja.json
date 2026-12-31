@@ -4,6 +4,8 @@
     "detection_body": "{camera}で{confidence}%の信頼度で{species}が検出されました",
     "audio_confirmed": "🎤 BirdNET-Goによる音声確認済み",
     "view_detection": "検出を見る",
+    "held_title": "確認が必要です：{species}？",
+    "held_body": "{camera}のこのキャプチャは{species}の可能性があります（信頼度{confidence}%）。判断するまで履歴には表示されません。",
     "garden_title": "庭の動物: {name}",
     "garden_body": "目撃: {camera} · {timestamp}\n{source}",
     "garden_automatic": "自動で名前を付与",
@@ -59,6 +61,7 @@
       "undo_unavailable": "この判定はもう元に戻せません。もう一度判定してキャプチャを修正してください。"
     },
     "species": {
+      "hold_needs_species": "「不明な鳥」は種ではないため、確認待ちにできません。",
       "unknown_bird": "不明な鳥",
       "species_not_found": "種が見つかりません"
     },
@@ -115,6 +118,7 @@
       "oauth_failed": "iNaturalist OAuthに失敗しました: {error}",
       "not_connected": "iNaturalistアカウントが接続されていません",
       "event_missing": "送信する検出が見つかりませんでした",
+      "held_for_review": "この撮影はあなたの判断を待っています。確認するか別の種を選んでから送信してください。",
       "submit_failed": "iNaturalistへの送信に失敗しました: {error}"
     }
   }

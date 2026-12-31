@@ -32,6 +32,12 @@ describe('an open record follows the live store', () => {
         expect(withLiveFields(record, { snapshot_reading: reading })).not.toBe(record);
     });
 
+    it('notices a capture that starts or stops waiting for the owner', () => {
+        const waiting = withLiveFields(record, { held_for_review: true });
+        expect(waiting.held_for_review).toBe(true);
+        expect(withLiveFields(waiting, { held_for_review: false }).held_for_review).toBe(false);
+    });
+
     it('notices an owner species choice even when the name stays the same', () => {
         expect(withLiveFields(record, { classification_input: { source: 'owner_species_choice' } })).not.toBe(record);
     });

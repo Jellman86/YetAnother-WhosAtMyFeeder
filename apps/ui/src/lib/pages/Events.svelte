@@ -70,6 +70,7 @@
     import type { RecordVideo } from '../components/record-video';
     import { canWatchRecordVideo, recordingClipsOn } from '../utils/record-access';
     import { withLiveFields } from '../utils/detection-sync';
+    import { waitsForOwner } from '../utils/held-capture';
     import { fetchFullVisitAndReport } from '../utils/full-visit-fetch';
     import ReclassificationOverlay from '../components/ReclassificationOverlay.svelte';
     import { toLocalYMD } from '../utils/date-only';
@@ -1037,6 +1038,8 @@
         if (change.own) {
             const view = { groupVisits, selectionMode, speciesFilter, taxonFilter, favoritesOnly, audioConfirmedOnly, multipleSpeciesOnly, ownerConfirmedOnly, showHidden };
             if (rereadsAfterRecordChange(view)) ownEditReread.schedule();
+            // A decision, or its undo, can bring a capture into the list or send it back to Needs your call (#1389).
+            else if (!selectionMode && change.capture && (waitsForOwner(change.capture) || !events.some((event) => event.frigate_event === change.id))) ownEditReread.schedule();
             return;
         }
         if (gardenOnly) return;
@@ -1080,7 +1083,7 @@
             try {
                 const [capture] = await fetchEvents({ eventId: id, includeHidden: true, limit: 1, fields: 'list', requestKey: null });
                 const hidden = capture?.is_hidden === true;
-                noteLiveChange({ kind: capture && !hidden ? 'updated' : 'left', id, capture: capture ?? null, previous: row, at: row.detection_time, hidden, own: false });
+                noteLiveChange({ kind: capture && !hidden && !waitsForOwner(capture) ? 'updated' : 'left', id, capture: capture ?? null, previous: row, at: row.detection_time, hidden, own: false });
                 if (capture) mergeIntoRows((event) => (event.frigate_event === id ? capture : undefined));
             } catch (failure) {
                 live = noteUnknownChange(live);
@@ -3143,7 +3146,7 @@
                         />
                         {#if visit}<VisitCaptures {visit} window={captureWindow} onselect={(capture) => openCaptureOfVisit(capture, visit)} onplay={playClip} />{/if}
                         </div>
-                        {#if departed}<DepartedRecord row />{/if}
+                        {#if departed}<DepartedRecord row waiting={waitsForOwner(event)} />{/if}
                         </div>
                     {/if}
                 {/each}
@@ -3192,7 +3195,7 @@
                         matchedCalls={entry.matchedCalls}
                     />
                     </div>
-                    {#if departed}<DepartedRecord />{/if}
+                    {#if departed}<DepartedRecord waiting={waitsForOwner(event)} />{/if}
                     </div>
                     {/if}
                 {/each}

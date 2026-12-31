@@ -1092,7 +1092,12 @@ async def require_event_access(event_id: str, auth: AuthContext, lang: str, medi
 
     if garden_seen is not None:
         seen_at = datetime.fromisoformat(garden_seen)
-    elif not detection or detection.is_hidden or not detection.detection_time:
+    elif (
+        not detection
+        or detection.is_hidden
+        or getattr(detection, "held_for_review", False)
+        or not detection.detection_time
+    ):
         raise HTTPException(status_code=404, detail=i18n_service.translate("errors.proxy.event_not_found", lang))
     else:
         seen_at = detection.detection_time

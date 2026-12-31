@@ -35,6 +35,7 @@ DECISION_COLUMNS: tuple[str, ...] = (
     "audio_score",
     "manual_tagged",
     "is_hidden",
+    "held_for_review",
     "video_result_blocked",
     "video_classification_status",
     "video_classification_label",

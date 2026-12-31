@@ -92,6 +92,9 @@ export interface Settings {
     instance_timezone?: string;
     blocked_labels: string[];
     blocked_species: BlockedSpeciesEntry[];
+    /** Species whose new captures wait in Needs your call (#1389). */
+    held_species?: BlockedSpeciesEntry[];
+    notify_on_held_species?: boolean;
     trust_frigate_sublabel: boolean;
     write_frigate_sublabel: boolean;
     display_common_names: boolean;

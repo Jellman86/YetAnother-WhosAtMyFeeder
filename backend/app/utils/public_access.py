@@ -144,7 +144,7 @@ def public_media_window(now: datetime | None = None) -> tuple[datetime, datetime
 
 
 def public_event_visible(event, now: datetime | None = None) -> bool:
-    if event is None or event.is_hidden:
+    if event is None or event.is_hidden or getattr(event, "held_for_review", False):
         return False
     stamp = utc_naive_datetime(event.detection_time)
     cutoff, end = public_events_window(now)

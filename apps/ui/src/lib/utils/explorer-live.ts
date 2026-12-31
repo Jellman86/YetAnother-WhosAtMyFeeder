@@ -3,6 +3,7 @@ import type { DetectionVisit } from '../api/visits';
 import type { RecordChange } from '../stores/detections.svelte';
 import { isUnknownBirdLabel } from '../naming';
 import { withLiveFields } from './detection-sync';
+import { waitsForOwner } from './held-capture';
 import type { ExplorerDatePreset, ExplorerWindow } from './explorer-query';
 import { capturePlace, comparePlaces, visitPlace, type ListSort } from './rows-in-place';
 import { namesAnotherSpecies } from './species-identity';
@@ -82,6 +83,7 @@ export function liveFit(capture: Partial<Detection>, view: LiveView): LiveFit {
     if ((view.start !== null && at < view.start) || (view.end !== null && at > view.end)) return 'no';
     if (view.camera && capture.camera_name !== view.camera) return 'no';
     if (view.showHidden !== Boolean(capture.is_hidden)) return 'no';
+    if (waitsForOwner(capture)) return 'no';
     if (view.favoritesOnly && !capture.is_favorite) return 'no';
     if (view.audioConfirmedOnly && !capture.audio_confirmed) return 'no';
     if (view.ownerConfirmedOnly && !capture.manual_tagged) return 'no';
@@ -106,7 +108,7 @@ export interface LiveChanges {
     arrivals: ReadonlyMap<string, { sequence: number; certain: boolean }>;
     /** The last change that may have altered which rows the list holds, or how its visits are grouped. */
     changed: number | null;
-    /** Records on screen that were hidden or deleted. */
+    /** Records on screen that were hidden or deleted, or now wait for the owner. */
     left: ReadonlyMap<string, number>;
 }
 
@@ -150,7 +152,9 @@ export function noteRecordChange(live: LiveChanges, change: RecordChange, view: 
     const row = shown.captures.find((capture) => capture.frigate_event === change.id);
     const inShownVisit = touchesShownVisit(shown.visits, change.at ?? change.capture?.detection_time ?? change.previous?.detection_time, (change.capture ?? change.previous)?.camera_name);
 
-    if (change.kind === 'left' && !(change.hidden && view.showHidden)) {
+    // However it is told: the page can show a capture the store did not know, and so called new.
+    const waits = change.capture !== null && waitsForOwner(change.capture);
+    if ((change.kind === 'left' && !(change.hidden && view.showHidden)) || (row && waits)) {
         if (row) return { ...withArrival(live, change.id, 'no', sequence), changed: sequence, left: new Map(live.left).set(change.id, sequence) };
         if (live.arrivals.has(change.id)) return withArrival(live, change.id, 'no', sequence);
         return inShownVisit ? { ...live, sequence, changed: sequence } : live;
@@ -163,6 +167,10 @@ export function noteRecordChange(live: LiveChanges, change: RecordChange, view: 
         const merged = withLiveFields(row, change.capture);
         const leaves = liveFit(row, view) !== 'no' && liveFit(merged, view) === 'no';
         const regroups = shown.visits.length > 0 && namesAnotherSpecies(row, merged);
+        // Released where it stood covered, it is shown again if it still belongs.
+        if (live.left.has(change.id) && waitsForOwner(row) && liveFit(merged, view) !== 'no') {
+            return { ...live, sequence, changed: sequence, left: new Map([...live.left].filter(([id]) => id !== change.id)) };
+        }
         return leaves || regroups ? { ...live, sequence, changed: sequence } : live;
     }
     // Hiding a record brings it into the hidden list, the one case `left` reaches here.

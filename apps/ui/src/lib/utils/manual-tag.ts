@@ -16,6 +16,7 @@ export function applyManualTagResult(detection: Detection, result: UpdateDetecti
             ? result.taxa_id
             : (identificationChanged ? null : detection.taxa_id),
         manual_tagged: result.manual_tagged,
+        held_for_review: result.manual_tagged ? false : detection.held_for_review,
         // Both manual-tag API outcomes replace the current evidence on the server.
         // Keeping the old whole-view evidence here reopens the local review queue.
         classification_input: result.manual_tagged ? { source: 'owner_species_choice' } : detection.classification_input,

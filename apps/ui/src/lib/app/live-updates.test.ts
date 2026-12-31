@@ -1,3 +1,4 @@
+import { init } from 'svelte-i18n';
 import { describe, expect, it, vi } from 'vitest';
 import type { SystemStatus } from '../api/status';
 import { LiveUpdateCoordinator, toDetection } from './live-updates';
@@ -46,7 +47,9 @@ function buildCoordinator(options?: {
     onSettingsChanged?: () => void;
     onPublicHistoryChanged?: () => void;
     onPublicHistoryNarrowed?: () => void;
+    liveAnnouncements?: boolean;
 }) {
+    const announced: string[] = [];
     const calls = {
         upsertRunning: [] as any[],
         markCompleted: [] as any[],
@@ -122,10 +125,10 @@ function buildCoordinator(options?: {
             markReclassificationStrategyChanged: (...args: any[]) => calls.markReclassificationStrategyChanged.push(args)
         },
         accessibility: {
-            liveAnnouncements: false
+            liveAnnouncements: options?.liveAnnouncements ?? false
         },
         announcer: {
-            announce: () => undefined
+            announce: (message: string) => { announced.push(message); }
         },
         logger: {
             warn: (message: string, payload?: unknown) => { calls.warnings.push({ message, payload }); },
@@ -135,7 +138,7 @@ function buildCoordinator(options?: {
         nameLabel: (label) => label
     });
 
-    return { coordinator, calls, notificationItems, jobProgress };
+    return { coordinator, calls, notificationItems, jobProgress, announced };
 }
 
 function queue(pending: number, active: number): SystemStatus['analysis'] {
@@ -945,6 +948,29 @@ it('keeps current and initial classification input in owner live updates', () =>
     expect(result.initial_classification_input).toEqual(original);
 });
 
+
+describe('captures held for review (#1389)', () => {
+    const held = { frigate_event: 'finch-1', display_name: 'Purple Finch', camera: 'feeder', held_for_review: true };
+
+    it('carries the waiting state, and only where the server gave one', () => {
+        expect(toDetection(held).held_for_review).toBe(true);
+        expect(toDetection({ ...held, held_for_review: false }).held_for_review).toBe(false);
+        expect(toDetection({ frigate_event: 'robin-1' }).held_for_review).toBeUndefined();
+    });
+
+    it('passes a waiting capture to the store without announcing a bird or adding a notification', async () => {
+        await init({ fallbackLocale: 'en', initialLocale: 'en' });
+        const { coordinator, calls, announced } = buildCoordinator({ liveAnnouncements: true });
+        coordinator.handlePayload({ type: 'detection', data: held });
+        expect(calls.addDetection).toHaveLength(1);
+        expect(announced).toEqual([]);
+        expect(calls.notificationUpserts).toEqual([]);
+
+        coordinator.handlePayload({ type: 'detection', data: { ...held, frigate_event: 'robin-1', held_for_review: false } });
+        expect(announced).toHaveLength(1);
+        expect(calls.notificationUpserts).toHaveLength(1);
+    });
+});
 
 describe('private Garden live updates', () => {
     it.each([true, false])('invalidates Garden only with owner access (%s), without bird or notification changes', (owner) => {

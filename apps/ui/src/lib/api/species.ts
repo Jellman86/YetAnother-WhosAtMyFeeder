@@ -117,6 +117,23 @@ export async function clearCommonNameOverride(scientificName: string): Promise<C
     return handleResponse<CommonNameOverride>(response);
 }
 
+type SpeciesHold = paths['/api/species/{species_name}/hold-for-review']['get']['response'];
+
+/** Whether new captures of a species wait in Needs your call (#1389). Any name of the species finds it. */
+export async function fetchSpeciesHold(speciesName: string): Promise<SpeciesHold> {
+    const response = await apiFetch(`${API_BASE}/species/${encodeURIComponent(speciesName)}/hold-for-review`);
+    return handleResponse<SpeciesHold>(response);
+}
+
+export async function setSpeciesHold(speciesName: string, held: boolean): Promise<SpeciesHold> {
+    const response = await apiFetch(`${API_BASE}/species/${encodeURIComponent(speciesName)}/hold-for-review`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ held_for_review: held })
+    });
+    return handleResponse<SpeciesHold>(response);
+}
+
 export type EbirdNearbyResult = paths['/api/ebird/nearby']['get']['response'];
 export type EbirdNotableResult = paths['/api/ebird/notable']['get']['response'];
 export type EbirdObservation = EbirdNearbyResult['results'][number];

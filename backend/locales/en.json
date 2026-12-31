@@ -4,6 +4,8 @@
     "detection_body": "{species} detected on {camera} with {confidence}% confidence",
     "audio_confirmed": "🎤 Audio Confirmed by BirdNET-Go",
     "view_detection": "View detection",
+    "held_title": "Needs your call: {species}?",
+    "held_body": "This capture from {camera} may be {species} ({confidence}% sure). It stays out of your history until you decide.",
     "garden_title": "Garden animal: {name}",
     "garden_body": "Seen on {camera} at {timestamp}\n{source}",
     "garden_automatic": "Named automatically",
@@ -59,6 +61,7 @@
       "undo_unavailable": "This decision can no longer be undone. Correct the capture by deciding again."
     },
     "species": {
+      "hold_needs_species": "Unknown bird is not a species, so it cannot be held for review.",
       "unknown_bird": "Unknown Bird",
       "species_not_found": "Species not found"
     },
@@ -115,6 +118,7 @@
       "oauth_failed": "Failed to complete iNaturalist OAuth: {error}",
       "not_connected": "iNaturalist account not connected",
       "event_missing": "Detection not found for submission",
+      "held_for_review": "This capture is waiting for your decision. Confirm it or pick another species, then submit it.",
       "submit_failed": "Failed to submit to iNaturalist: {error}"
     }
   }

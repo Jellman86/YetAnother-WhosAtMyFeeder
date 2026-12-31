@@ -40,6 +40,7 @@ async def _already_rejected(
 class SpeciesBlockResult:
     capture: Detection
     blocked_list_changed: bool
+    was_held: bool = False
     undo_token: str | None = None
 
 
@@ -100,6 +101,11 @@ async def block_suggested_species(event_id: str, expected_category: str) -> Spec
                 after=after,
                 added_blocked_entry=entry if blocked_list_changed else None,
             )
-            return SpeciesBlockResult(updated, blocked_list_changed=blocked_list_changed, undo_token=token)
+            return SpeciesBlockResult(
+                updated,
+                blocked_list_changed=blocked_list_changed,
+                was_held=detection.held_for_review,
+                undo_token=token,
+            )
 
     return await run_settings_writer(write)

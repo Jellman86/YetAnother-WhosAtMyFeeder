@@ -1,8 +1,11 @@
 ======================================
-   NEW BIRD DETECTION!
+   {% if needs_review %}{{ headline }}{% else %}NEW BIRD DETECTION!{% endif %}
+
 ======================================
 
-Species: {{ species }}{% if audio_confirmed %} ♪ [Audio Confirmed]{% endif %}
+{% if needs_review %}{{ notice }}
+
+{% endif %}Species: {{ species }}{% if audio_confirmed %} ♪ [Audio Confirmed]{% endif %}
 
 Confidence: {{ confidence }}%
 Camera: {{ camera }}

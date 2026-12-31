@@ -166,7 +166,8 @@
     "place": "Lieu",
     "notes": "Notes",
     "submit": "Envoyer à iNaturalist",
-    "submitting": "Envoi…"
+    "submitting": "Envoi…",
+    "decide_first": "Pour envoyer cette capture à iNaturalist, confirmez-la d’abord ou choisissez une autre espèce."
   },
   "review_in_explorer": "Voir dans l'explorateur",
   "review_in_explorer_hint": "Ouvrez l'explorateur pour revoir et taguer les détections inconnues.",
@@ -552,6 +553,7 @@
   },
   "identified_by_owner": "Identifié par le propriétaire",
   "moved_to_garden": "Déplacé dans Jardin. La fiche d’oiseau est masquée ; affichez-la de nouveau depuis Masquées pour la restaurer.",
+  "waiting_for_you": "Vous avez demandé à vérifier cette espèce. Cette capture reste hors de votre historique jusqu’à ce que vous la confirmiez ou choisissiez une autre espèce.",
   "move_to_garden_failed": "Impossible de déplacer cet enregistrement vers Jardin. Réessayez ; si l’échec persiste, ouvrez État.",
   "domestic_bird_declared": "C’est un oiseau de type {bird}, un oiseau domestique que vous élevez. Déplacez-le dans Jardin pour l’enregistrer comme animal du jardin. Cette fiche d’oiseau est masquée, pas supprimée.",
   "move_to_garden": "Déplacer dans Jardin",

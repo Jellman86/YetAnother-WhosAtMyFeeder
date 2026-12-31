@@ -134,6 +134,9 @@ threshold"), never by colour alone.
 "Needs your call" includes the captures counted by **Unresolved** in the desk's window
 (`GET /api/events/review-queue?window=`). A new species waits beside them whenever it was first
 seen in the last fortnight. The day bar says how many new-species suggestions add to **Unresolved**.
+A capture of a species the owner always holds for review waits there whatever its age, is counted by
+**Unresolved**, and appears on no other surface until the owner decides; `waitsForOwner()` in
+`utils/held-capture.ts` is the one test for it.
 One capture can qualify in both ways and counts once. The day bar says "nothing needs your call"
 only after all sources of waiting work are clear. The panel also names the species the leaderboard's range check flags over
 the same window (`windowSpeciesChecks()` in `leaderboard/species-checks.ts`, the predicate the
@@ -886,8 +889,9 @@ in `utils/explorer-live.ts`:
   first page fills by itself, as there is nothing on it to keep still.
 - A change to a capture on screen is drawn where the capture is. A finished clip check reads its one
   record. If the change may alter the order or the filter's answer, the notice offers "Refresh list".
-- A capture hidden or deleted elsewhere leaves its place and its focus to `DepartedRecord`, and
-  leaves the selection, so nothing gone can be read, opened or acted on and no card shifts.
+- A capture hidden or deleted elsewhere, or that begins to wait in Needs your call, leaves its place
+  and its focus to `DepartedRecord`, which says which of the two it was, and leaves the selection, so
+  nothing gone can be read, opened or acted on and no card shifts.
 - A background read (`utils/background-refresh.ts`) waits for the reader's own read, the Garden
   captures of the page they turned to included, and is cancelled by it, never the other way round.
   Another background read never cancels it: it finishes, then runs once more, so a slow server still

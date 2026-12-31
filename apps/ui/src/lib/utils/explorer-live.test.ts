@@ -102,6 +102,14 @@ describe('what the page tells its reader', () => {
         expect(liveNotice(note(named))).toBe('new');
     });
 
+    it('says nothing of a capture that waits in Needs your call until it is released (#1389)', () => {
+        const waiting = capture('new', { held_for_review: true });
+        expect(liveFit(waiting, view())).toBe('no');
+        expect(liveNotice(note(arrival(waiting)))).toBe('none');
+        expect(liveNotice(note(change('updated', 'new', { capture: { ...waiting, score: 0.99 }, previous: waiting })))).toBe('none');
+        expect(liveNotice(note(change('updated', 'new', { capture: capture('new'), previous: waiting })))).toBe('new');
+    });
+
     it('stays quiet about an update to a match on another page', () => {
         const older = capture('older', { detection_time: '2026-12-30T09:00:00Z' });
         expect(liveNotice(note(change('updated', 'older', { capture: older, previous: older })))).toBe('none');
@@ -124,6 +132,21 @@ describe('what the page tells its reader', () => {
         expect(member.left.size).toBe(0);
         expect(liveNotice(member)).toBe('changed');
         expect(liveNotice(note(change('left', 'elsewhere', { at: '2026-12-01T08:00:00Z' })))).toBe('none');
+    });
+
+    it('covers a capture on screen that starts to wait, however it is told, until it is released (#1389)', () => {
+        const row = shown.captures[0];
+        const waiting = { ...row, held_for_review: true };
+        for (const kind of ['arrived', 'updated', 'left'] as const) {
+            const covered = note(change(kind, 'shown', { capture: waiting }));
+            expect([...covered.left.keys()], kind).toEqual(['shown']);
+            expect(liveNotice(covered)).toBe('changed');
+            const heldRow = shownOf([waiting]);
+            const released = note(change('updated', 'shown', { capture: { ...row, held_for_review: false, manual_tagged: true }, previous: waiting }), covered, finches, heldRow);
+            expect(released.left.size, kind).toBe(0);
+            const named = note(change('updated', 'shown', { capture: { ...row, ...chickadee, held_for_review: false }, previous: waiting }), covered, finches, heldRow);
+            expect(named.left.size, 'another bird does not belong in this list').toBe(1);
+        }
     });
 
     it('does not call a record hidden while the hidden list shows it', () => {

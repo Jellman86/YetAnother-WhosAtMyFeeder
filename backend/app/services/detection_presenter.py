@@ -521,6 +521,7 @@ def summary_detection_fields(
         "frigate_event": detection.frigate_event,
         "camera_name": "Hidden" if hides_camera_names else detection.camera_name,
         "is_hidden": detection.is_hidden,
+        "held_for_review": bool(getattr(detection, "held_for_review", False)),
         "is_favorite": detection.is_favorite,
         "frigate_score": detection.frigate_score,
         "sub_label": detection.sub_label,
@@ -827,6 +828,7 @@ async def present_detections(
                 "frigate_event_check", "not_checked"
             ),
             is_hidden=event.is_hidden,
+            held_for_review=bool(getattr(event, "held_for_review", False)) if scope.is_owner else False,
             is_favorite=event.is_favorite,
             archive_state=event.archive_state,
             frigate_score=event.frigate_score,

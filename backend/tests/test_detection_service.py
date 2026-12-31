@@ -12,6 +12,8 @@ def mock_deps():
     with (
         patch("app.services.detection_service.get_db") as mock_get_db,
         patch("app.services.detection_service.DetectionRepository") as MockRepo,
+        patch("app.services.held_species.get_db", mock_get_db),
+        patch("app.services.held_species.DetectionRepository", MockRepo),
         patch("app.services.detection_service.taxonomy_service") as mock_taxonomy,
         patch("app.services.detection_service.broadcaster") as mock_broadcaster,
         patch("app.services.detection_service.birdweather_service") as mock_birdweather,
@@ -22,6 +24,7 @@ def mock_deps():
         mock_get_db.return_value.__aenter__.return_value = mock_db
 
         mock_repo = MockRepo.return_value
+        mock_repo.lock_for_write = AsyncMock()
         mock_repo.update_video_classification = AsyncMock()
         mock_repo.update_primary_classification = AsyncMock(return_value=True)
         mock_repo.has_unchanged_initial_label_from = AsyncMock(return_value=False)
@@ -1542,7 +1545,8 @@ async def test_save_records_whether_the_first_label_was_borrowed_from_frigate(
             sub_label="Cardinalis cardinalis",
         )
 
-    assert mock_deps["repo"].upsert_if_higher_score.await_args.kwargs == {"initial_label_source": expected_source}
+    saved = mock_deps["repo"].upsert_if_higher_score.await_args.kwargs
+    assert saved["initial_label_source"] == expected_source
 
 
 async def _save_live(service, score):
@@ -1569,7 +1573,9 @@ async def test_a_live_sighting_is_reported_to_birdweather_once(mock_deps):
     await _save_live(service, 0.7)
 
     # A later frame of the same visit scoring higher updates the row; it is still one sighting.
-    mock_deps["repo"].get_by_frigate_event = AsyncMock(return_value=MagicMock(scientific_name="Prunella modularis"))
+    mock_deps["repo"].get_by_frigate_event = AsyncMock(
+        return_value=MagicMock(scientific_name="Prunella modularis", held_for_review=False)
+    )
     mock_deps["repo"].upsert_if_higher_score = AsyncMock(return_value=(False, True))
     await _save_live(service, 0.9)
 
@@ -1583,7 +1589,9 @@ async def test_a_visit_first_saved_as_unknown_is_reported_when_a_better_frame_na
     mock_deps["taxonomy"].get_names = AsyncMock(
         return_value={"scientific_name": "Prunella modularis", "common_name": "Dunnock", "taxa_id": 3}
     )
-    mock_deps["repo"].get_by_frigate_event = AsyncMock(return_value=MagicMock(scientific_name=None))
+    mock_deps["repo"].get_by_frigate_event = AsyncMock(
+        return_value=MagicMock(scientific_name=None, held_for_review=False)
+    )
     mock_deps["repo"].upsert_if_higher_score = AsyncMock(return_value=(False, True))
 
     await _save_live(service, 0.9)

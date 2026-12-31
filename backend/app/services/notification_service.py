@@ -1,6 +1,7 @@
 import structlog
 import asyncio
 import httpx
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Optional
 from collections.abc import Coroutine
@@ -36,6 +37,24 @@ def _species_filter_mode(filters: object) -> str | None:
 BIRD_TELEGRAM = TelegramOptions(icon="🐦")
 # Bird Discord embeds are teal, with every line in bold.
 BIRD_DISCORD_COLOR = 3066993
+
+
+@dataclass(frozen=True)
+class AlertWording:
+    """What an alert claims: a sighting, or a question about a capture that waits for the owner."""
+
+    needs_review: bool = False
+
+    def title(self, species: str, lang: str) -> str:
+        key = "notification.held_title" if self.needs_review else "notification.new_detection"
+        return i18n_service.translate(key, lang=lang, species=species)
+
+    def body(self, species: str, camera: str, confidence: float, lang: str) -> str:
+        key = "notification.held_body" if self.needs_review else "notification.detection_body"
+        return i18n_service.translate(key, lang=lang, species=species, camera=camera, confidence=int(confidence * 100))
+
+
+SIGHTING = AlertWording()
 
 
 class NotificationService:
@@ -136,8 +155,13 @@ class NotificationService:
         snapshot_data: Optional[bytes] = None,
         weather: Optional[str] = None,
         taxa_id: Optional[int] = None,
+        needs_review: bool = False,
     ) -> bool:
-        """Send notifications to all enabled platforms."""
+        """Send notifications to all enabled platforms.
+
+        ``needs_review`` marks a capture held for the owner: the same filters apply, but the message
+        asks for a decision instead of reporting a sighting.
+        """
 
         # Check filters
         if not await self._should_notify(
@@ -153,6 +177,7 @@ class NotificationService:
 
         lang = settings.notifications.notification_language
         display_name = common_name or species
+        wording = AlertWording(needs_review=needs_review)
         detection_url = notification_link(settings.notifications, settings.frigate.frigate_external_url, frigate_event)
         tasks: list[tuple[str, Coroutine[None, None, bool]]] = []
         channel_filter = set(channels) if channels else None
@@ -175,6 +200,7 @@ class NotificationService:
                         lang,
                         snapshot_data,
                         detection_url=detection_url,
+                        wording=wording,
                     ),
                 )
             )
@@ -193,6 +219,7 @@ class NotificationService:
                         snapshot_data,
                         lang,
                         detection_url=detection_url,
+                        wording=wording,
                     ),
                 )
             )
@@ -211,6 +238,7 @@ class NotificationService:
                         snapshot_data,
                         lang,
                         detection_url=detection_url,
+                        wording=wording,
                     ),
                 )
             )
@@ -234,6 +262,7 @@ class NotificationService:
                         lang,
                         weather,
                         detection_url=detection_url,
+                        wording=wording,
                     ),
                 )
             )
@@ -310,23 +339,16 @@ class NotificationService:
         snapshot_data: Optional[bytes],
         detection_url: Optional[str] = None,
         config: Optional[DiscordSettings] = None,
+        wording: AlertWording = SIGHTING,
     ) -> DeliveryResult:
         """Send a Discord webhook notification and answer what Discord made of it."""
         cfg = config if config is not None else settings.notifications.discord
         if not cfg.webhook_url:
             return DeliveryResult(sent=False, error_type=NOT_CONFIGURED)
 
-        title = i18n_service.translate("notification.new_detection", lang=lang, species=species)
-        lines = [
-            i18n_service.translate(
-                "notification.detection_body",
-                lang=lang,
-                species=species,
-                camera=camera,
-                confidence=int(confidence * 100),
-            )
-        ]
-        if audio_confirmed:
+        title = wording.title(species, lang)
+        lines = [wording.body(species, camera, confidence, lang)]
+        if audio_confirmed and not wording.needs_review:
             lines.append(i18n_service.translate("notification.audio_confirmed", lang=lang))
         photo = snapshot_data if cfg.include_snapshot else None
         message = NotificationMessage(
@@ -358,6 +380,7 @@ class NotificationService:
         lang: str,
         detection_url: Optional[str] = None,
         config: Optional[PushoverSettings] = None,
+        wording: AlertWording = SIGHTING,
     ) -> DeliveryResult:
         """Send a Pushover notification and answer what Pushover made of it."""
         cfg = config if config is not None else settings.notifications.pushover
@@ -365,14 +388,8 @@ class NotificationService:
             return DeliveryResult(sent=False, error_type=NOT_CONFIGURED)
 
         message = NotificationMessage(
-            title=i18n_service.translate("notification.new_detection", lang=lang, species=species),
-            body=i18n_service.translate(
-                "notification.detection_body",
-                lang=lang,
-                species=species,
-                camera=camera,
-                confidence=int(confidence * 100),
-            ),
+            title=wording.title(species, lang),
+            body=wording.body(species, camera, confidence, lang),
             link=(
                 SubjectLink(detection_url, i18n_service.translate("notification.view_detection", lang=lang))
                 if detection_url
@@ -406,15 +423,14 @@ class NotificationService:
         lang: str,
         detection_url: Optional[str] = None,
         config: Optional[TelegramSettings] = None,
+        wording: AlertWording = SIGHTING,
     ) -> DeliveryResult:
         """Send a Telegram notification and answer what Telegram made of it."""
         cfg = config if config is not None else settings.notifications.telegram
         if not cfg.bot_token or not cfg.chat_id:
             return DeliveryResult(sent=False, error_type=NOT_CONFIGURED)
 
-        sentence = i18n_service.translate(
-            "notification.detection_body", lang=lang, species=species, camera=camera, confidence=int(confidence * 100)
-        )
+        sentence = wording.body(species, camera, confidence, lang)
         # A URL button under the message is Telegram's own deep link: one tap on any client,
         # with the caption left to the detection itself.
         link = (
@@ -448,6 +464,7 @@ class NotificationService:
         lang: str,
         weather: Optional[str] = None,
         detection_url: Optional[str] = None,
+        wording: AlertWording = SIGHTING,
     ) -> bool:
         """Send email notification"""
         try:
@@ -487,7 +504,10 @@ class NotificationService:
                 "confidence": int(confidence * 100),
                 "camera": camera,
                 "timestamp": timestamp.strftime("%Y-%m-%d %H:%M:%S"),
-                "audio_confirmed": audio_confirmed,
+                "audio_confirmed": audio_confirmed and not wording.needs_review,
+                "needs_review": wording.needs_review,
+                "headline": wording.title(species, lang),
+                "notice": wording.body(species, camera, confidence, lang),
                 "has_image": snapshot_data is not None and cfg.include_snapshot,
                 # The link the owner chose, or none: never a dashboard link the other channels lack.
                 "dashboard_url": detection_url,
@@ -501,7 +521,7 @@ class NotificationService:
             plain_body = text_template.render(**template_data)
 
             # Translate subject
-            subject = i18n_service.translate("notification.new_detection", lang, species=species)
+            subject = wording.title(species, lang)
 
             # Fetch snapshot if needed
             image_data = None

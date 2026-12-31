@@ -206,8 +206,8 @@ setup wizard.
 ## Identifying birds
 
 How sure a name must be and the models that name birds come first. **More options** holds blocked
-species, the range filter, video checks, the hardware and the features still in Beta. When video
-checks have paused after repeated failures, the alert sits at the top of the section, not inside
+species, species held for review, the range filter, video checks, the hardware and the features still
+in Beta. When video checks have paused after repeated failures, the alert sits at the top of the section, not inside
 More options. An address such as `/settings/identification#beta` opens More options at that part.
 
 ### Detection
@@ -233,6 +233,10 @@ Under **More options**:
   that name, its scientific name and its taxon, so a camera label or a BirdNET-Go call in another
   language is still blocked. A name nothing could identify stays blocked as written and is shown
   as written.
+- **Always hold for review**: species whose new captures wait in **Needs your call** and stay out of
+  your history, counts and exports until you confirm them or pick another species. The same choice is
+  in each species' own view. **Send alerts for held captures** is off until you turn it on. See
+  [Always hold a species for review](../features/explorer.md#always-hold-a-species-for-review).
 - **Range filter**: optional, needs a location and an eBird key.
 - **Frigate and video** (starts closed, and opens when a save refuses a value inside it): sublabel
   trust, sublabel write-back and automatic video analysis.
@@ -281,6 +285,8 @@ closed until a different one appears. Then:
 | **Runtime report** | n/a | **Image**, **Packaged**, **Selected**, **Active**, device probes, backend, and any fallback reason. |
 | **Auto video analysis** | Disabled | Analyse the clip across multiple frames after the event ends. Frame count defaults to `15`. |
 | **Learn from my corrections** | Disabled | Use your manual corrections to re-rank future predictions for the same camera and model. |
+| **Always hold for review** | No species | Species whose new captures wait for your decision before they enter your history. Stored as `classification.held_species`. |
+| **Send alerts for held captures** | Disabled | Send an alert that asks you to check a held capture. Your notification rules still apply. Stored as `classification.notify_on_held_species`. |
 | **Range filter** | Disabled | Set aside new automatic identifications of species eBird has never recorded in your region, falling back to the model's best in-range answer. Needs a location and an eBird API key; fails open when the list is missing or stale. See [Range filter](../features/range-filter.md). |
 | **Finest region** | `County` | The finest eBird region the range filter uses. An approximate location uses a state list and a country alone uses the country list. |
 
@@ -566,7 +572,9 @@ history, are in [Maintenance](#maintenance). Telemetry, what leaves this install
   [Daily totals](../features/favourites.md#daily-totals-keep-the-counts)). Favourited
   detections stay. The optional per-species minimum also protects the newest configured
   number of detections per species and their photographs from age cleanup; its default
-  is `0`, so there is no species floor until you set one. It does not protect clips.
+  is `0`, so there is no species floor until you set one. It does not protect clips. Captures
+  [held for review](../features/favourites.md#captures-held-for-review) stay until you decide, and
+  the count under the picker leaves them out.
   **When Frigate loses a visit**, under **More options**, holds what to do when upstream media has
   gone (**When Frigate no longer has the event/media**: **Keep local data unchanged**, **Mark
   missing and keep local data** or **Delete records YA-WAMF has no photo for**) and the periodic
@@ -579,7 +587,8 @@ history, are in [Maintenance](#maintenance). Telemetry, what leaves this install
   this policy. A clip that YA-WAMF cannot load, read or decode, or an unexpected failure inside
   video analysis, leaves the record as it was, and so does a record you added by hand.
   Automatic missing-media deletion checks favourites in its final database decision. A favourite
-  accepted before that decision keeps its detection and cached photos, even if a scan is running.
+  accepted before that decision keeps its detection and cached photos, even if a scan is running. A
+  capture held for review is marked missing instead of deleted.
 - **Photos and video:** photographs, full clips and previews are YA-WAMF's own record and are
   kept until a retention or size limit removes them; Frigate may delete its copies much sooner.
   **Keep copies of Frigate's event clips** is the one choice, because Frigate already holds those.
@@ -589,7 +598,7 @@ history, are in [Maintenance](#maintenance). Telemetry, what leaves this install
   [one-time migration steps](../../MIGRATION.md#retired-media-switches).
   **Clear cached files** asks first, then deletes cached media older than the retention
   period and cached files that no longer belong to a detection. Favourites keep all their cached
-  media; each species' newest captures covered by a configured minimum keep their snapshot files (not clips);
+  media; each species' newest captures covered by a configured minimum, and captures held for review, keep their snapshot files (not clips);
   owner-confirmed captures and captures whose photograph the owner chose keep their main
   photograph, while their clips, previews and alternate frames still age out. Photo variants and
   metadata age together.

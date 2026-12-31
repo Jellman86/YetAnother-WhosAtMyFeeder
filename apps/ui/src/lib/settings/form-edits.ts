@@ -77,6 +77,7 @@ export function replayListEdits(before: BlockedLists, now: BlockedLists, onto: B
     };
     return {
         labels: replay((label: string) => label.trim(), before.labels, now.labels, onto.labels),
-        species: replay<BlockedSpeciesEntry>(blockedSpeciesKey, before.species, now.species, onto.species)
+        species: replay<BlockedSpeciesEntry>(blockedSpeciesKey, before.species, now.species, onto.species),
+        held: replay<BlockedSpeciesEntry>(blockedSpeciesKey, before.held, now.held, onto.held)
     };
 }

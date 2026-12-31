@@ -15,6 +15,7 @@ import uuid
 import aiosqlite
 
 from app.repositories.catalogue_identity import species_ids_condition
+from app.repositories.sealed_day_repository import SealedDayRepository
 
 from app.utils.api_datetime import utc_naive_now
 from app.models.garden import (
@@ -41,6 +42,15 @@ GardenTimelineStatus = Literal["reviewable", "pending", "needs_review", "confirm
 
 class GardenPhotoUnavailable(ValueError):
     pass
+
+
+@dataclass(frozen=True)
+class MovedToGarden:
+    """A bird record now kept as a Garden capture."""
+
+    capture_id: str
+    #: The bird record was waiting for the owner, so no guest had seen it (#1389).
+    was_held: bool
 
 
 @dataclass(frozen=True)
@@ -907,11 +917,12 @@ class GardenRepository:
     ) -> tuple[list[str], int]:
         """Visible bird records that may be this bird, oldest first, and how many there are.
 
-        Candidates only: each is matched again by exact identity before it moves.
+        Candidates only: each is matched again by exact identity before it moves. A capture held
+        for review is not in history yet, so it waits for its own decision instead.
         """
         names = sorted({" ".join(name.split()).casefold() for name in scientific_names})
         ids = sorted(species_ids)
-        where = f"""COALESCE(is_hidden,0)=0 AND (
+        where = f"""COALESCE(is_hidden,0)=0 AND COALESCE(held_for_review,0)=0 AND (
             species_id IN ({",".join("?" * len(ids)) or "NULL"})
             OR lower(scientific_name) IN ({",".join("?" * len(names)) or "NULL"})
             OR lower(display_name) IN ({",".join("?" * len(names)) or "NULL"}))"""
@@ -935,7 +946,7 @@ class GardenRepository:
         route: GardenDomesticRoute,
         *,
         require_unconfirmed: bool = False,
-    ) -> str | None:
+    ) -> MovedToGarden | None:
         """Record a bird detection as the domestic bird it is, and hide the bird record together.
 
         This is the one write that touches bird history from Garden, so both happen in a
@@ -956,6 +967,11 @@ class GardenRepository:
             return None
         await self._insert_domestic_route(capture_id, route)
         unconfirmed = " AND COALESCE(manual_tagged,0)=0" if require_unconfirmed else ""
+        waiting = await (
+            await self.db.execute("SELECT held_for_review FROM detections WHERE id = ?", (detection_id,))
+        ).fetchone()
+        sealed_days = SealedDayRepository(self.db)
+        sealed_day = await sealed_days.before_write(detection_id)
         hidden = await self.db.execute(
             "UPDATE detections SET is_hidden=1 WHERE id=? AND frigate_event=? AND COALESCE(is_hidden,0)=0"
             + unconfirmed,
@@ -964,8 +980,9 @@ class GardenRepository:
         if not hidden.rowcount:
             await self.db.rollback()
             return None
+        await sealed_days.after_write(sealed_day)
         await self.db.commit()
-        return capture_id
+        return MovedToGarden(capture_id=capture_id, was_held=bool(waiting and waiting[0]))
 
     async def save_automatic_check(self, original: GardenCapture, result: GardenAutomaticCheck) -> bool:
         changed = await self._write_automatic_check(original, result)

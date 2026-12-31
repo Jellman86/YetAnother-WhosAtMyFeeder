@@ -166,7 +166,8 @@
     "place": "Local",
     "notes": "Notas",
     "submit": "Enviar para iNaturalist",
-    "submitting": "Enviando…"
+    "submitting": "Enviando…",
+    "decide_first": "Para enviar esta captura para iNaturalist, primeiro confirme-a ou escolha outra espécie."
   },
   "review_in_explorer": "Ver no explorador",
   "review_in_explorer_hint": "Abra o explorador para revisar e marcar detecções desconhecidas.",
@@ -552,6 +553,7 @@
   },
   "identified_by_owner": "Identificado pelo proprietário",
   "moved_to_garden": "Movida para o Jardim. O registro de ave está oculto; mostre-o novamente em Ocultas para restaurá-lo.",
+  "waiting_for_you": "Você pediu para verificar esta espécie. Esta captura fica fora do seu histórico até você confirmá-la ou escolher outra espécie.",
   "move_to_garden_failed": "Não foi possível mover este registro para Jardim. Tente novamente; se continuar falhando, abra Saúde.",
   "domestic_bird_declared": "Esta é uma ave do tipo {bird}, uma ave doméstica que você cria. Mova-a para o Jardim para registrá-la como animal do jardim. Este registro de ave é ocultado, não excluído.",
   "move_to_garden": "Mover para o Jardim",

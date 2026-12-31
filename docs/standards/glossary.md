@@ -87,6 +87,7 @@ claims ("Elite Accuracy") are never shown: a measured evaluation carries the acc
 | **Explorer** | The page that lists every visit, with filters. | Go to Events, Events page, Events tab, history page |
 | **Health** | The page that says whether the feeder is working and what went wrong. | system health, Errors page, Diagnostics page |
 | **Needs your call** | Everything waiting for the owner to decide, of every kind: visits to confirm, rename or dismiss, the species the range check flags, Garden photos to confirm, and any later kind of waiting work. One name for the queue, the card and the state, whatever is in it. | Needs review, Awaiting review, Pending review, review queue |
+| **held for review** | A capture of a species the owner asked to check each time. It waits in Needs your call and is in no list, count or export until the owner decides. The switch is "Always hold for review"; the capture is "a held capture". | |
 | **Garden animal** | A visitor that is not a wild bird (a squirrel, a hedgehog, a kept hen), recorded by the Garden feature. | Garden wildlife, garden visitor, garden visitors, Garden creature, Garden creatures |
 
 "Needs your call" is the name of the work, not of one list. A section inside it may say what kind

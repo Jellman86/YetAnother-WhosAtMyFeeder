@@ -57,5 +57,11 @@
   "view_week_in_explorer": "Ver as visitas dos últimos 7 dias em Explorar",
   "view_month_in_explorer": "Ver as visitas dos últimos 30 dias em Explorar",
   "view_custom_day_in_explorer": "Ver as visitas de {date} em Explorar",
-  "view_custom_range_in_explorer": "Ver as visitas de {start} a {end} em Explorar"
+  "view_custom_range_in_explorer": "Ver as visitas de {start} a {end} em Explorar",
+  "hold_label": "Sempre reter para revisão",
+  "hold_on": "Cada nova captura espera em “Precisa da sua decisão” e fica fora do seu histórico até você decidir. Se você desligar isto, as capturas que já esperam ainda precisam da sua decisão.",
+  "hold_off": "Se você ligar isto, cada nova captura espera em “Precisa da sua decisão” e fica fora do seu histórico até você decidir. As capturas que já estão no seu histórico continuam lá.",
+  "hold_save_failed": "Nada mudou: a escolha não foi salva. Verifique a conexão e tente novamente.",
+  "hold_read_failed": "Não foi possível ler se esta espécie é retida para revisão.",
+  "hold_reading": "Lendo a escolha salva para esta espécie…"
 }

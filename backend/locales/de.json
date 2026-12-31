@@ -4,6 +4,8 @@
     "detection_body": "{species} auf {camera} mit {confidence}% Wahrscheinlichkeit erkannt",
     "audio_confirmed": "🎤 Audio bestätigt durch BirdNET-Go",
     "view_detection": "Erkennung ansehen",
+    "held_title": "Erfordert Ihre Entscheidung: {species}?",
+    "held_body": "Diese Aufnahme von {camera} zeigt vielleicht: {species} ({confidence}% sicher). Sie erscheint erst im Verlauf, wenn Sie entschieden haben.",
     "garden_title": "Gartentier: {name}",
     "garden_body": "Gesehen: {camera} · {timestamp}\n{source}",
     "garden_automatic": "Automatisch benannt",
@@ -59,6 +61,7 @@
       "undo_unavailable": "Diese Entscheidung kann nicht mehr rückgängig gemacht werden. Korrigieren Sie die Aufnahme, indem Sie erneut entscheiden."
     },
     "species": {
+      "hold_needs_species": "Unbekannter Vogel ist keine Art und kann nicht zur Prüfung zurückgehalten werden.",
       "unknown_bird": "Unbekannter Vogel",
       "species_not_found": "Art nicht gefunden"
     },
@@ -115,6 +118,7 @@
       "oauth_failed": "iNaturalist OAuth fehlgeschlagen: {error}",
       "not_connected": "iNaturalist-Konto nicht verbunden",
       "event_missing": "Erkennung für die Übermittlung nicht gefunden",
+      "held_for_review": "Diese Aufnahme wartet auf Ihre Entscheidung. Bestätigen Sie sie oder wählen Sie eine andere Art, und senden Sie sie dann.",
       "submit_failed": "Übermittlung an iNaturalist fehlgeschlagen: {error}"
     }
   }

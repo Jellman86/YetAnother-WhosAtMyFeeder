@@ -156,6 +156,7 @@
     "changed": "Die Liste hat sich möglicherweise geändert.",
     "hint": "Die Liste bleibt unverändert, bis Sie dies wählen.",
     "hint_first_page": "Neue Aufnahmen stehen auf der ersten Seite. Diese Seite bleibt unverändert, bis Sie dies wählen.",
-    "record_left": "Diese Aufnahme wurde ausgeblendet oder gelöscht."
+    "record_left": "Diese Aufnahme wurde ausgeblendet oder gelöscht.",
+    "record_waits": "Diese Aufnahme wartet jetzt unter „Erfordert Ihre Entscheidung“."
   }
 }

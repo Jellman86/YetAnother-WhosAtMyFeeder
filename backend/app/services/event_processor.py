@@ -25,6 +25,7 @@ from app.services.classifier_service import (  # type: ignore[attr-defined]
     LiveImageClassificationOverloadedError,
     resolve_live_classifier,
 )
+from app.services.held_species import names_a_waiting_capture
 from app.services.high_quality_snapshot_service import high_quality_snapshot_service
 from app.services.live_classification_deadlines import live_classification_timeout
 from app.services.media_cache import media_cache
@@ -1344,6 +1345,8 @@ class EventProcessor:
         try:
             async with get_db() as db:
                 repo = DetectionRepository(db)
+                await repo.lock_for_write()
+                before = await repo.get_by_frigate_event(frigate_event_id)
                 hidden = await repo.hide_detection(frigate_event_id, skip_manually_tagged=True)
                 if hidden:
                     log.info("Hid false positive detection", event_id=frigate_event_id)
@@ -1357,6 +1360,7 @@ class EventProcessor:
                             "data": {
                                 "frigate_event": frigate_event_id,
                                 "timestamp": datetime.now(timezone.utc).isoformat(),
+                                "was_held": before is not None and bool(before.held_for_review),
                             },
                         }
                     )
@@ -2087,7 +2091,10 @@ class EventProcessor:
             and (score >= settings.classification.threshold or classification["audio_confirmed"])
         ):
             try:
-                await frigate_client.set_sublabel(event.frigate_event, label, score=score)
+                # A failed read counts as held: Frigate can be told later, but not untold.
+                saved = await self.detection_service.get_detection_by_frigate_event(event.frigate_event)
+                if not await names_a_waiting_capture(saved, label):
+                    await frigate_client.set_sublabel(event.frigate_event, label, score=score)
             except Exception as exc:
                 log.warning(
                     "Detection saved but Frigate sublabel update failed",

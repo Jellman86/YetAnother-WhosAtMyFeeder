@@ -87,16 +87,26 @@ describe('list edits made while the saved list was read again', () => {
     it('adds and removes what the owner did and keeps what arrived', () => {
         expect(
             replayListEdits(
-                { labels: ['finch', 'crow'], species: [robin, magpie] },
-                { labels: ['finch', 'gull'], species: [robin, jay] },
-                { labels: ['finch', 'crow', 'heron'], species: [robin, magpie, jay] }
+                { labels: ['finch', 'crow'], species: [robin, magpie], held: [] },
+                { labels: ['finch', 'gull'], species: [robin, jay], held: [] },
+                { labels: ['finch', 'crow', 'heron'], species: [robin, magpie, jay], held: [] }
             )
-        ).toEqual({ labels: ['finch', 'heron', 'gull'], species: [robin, jay] });
+        ).toEqual({ labels: ['finch', 'heron', 'gull'], species: [robin, jay], held: [] });
+    });
+
+    it('replays the species held for review the same way (#1389)', () => {
+        expect(
+            replayListEdits(
+                { labels: [], species: [], held: [robin] },
+                { labels: [], species: [], held: [robin, jay] },
+                { labels: [], species: [], held: [magpie] }
+            ).held
+        ).toEqual([magpie, jay]);
     });
 
     it('is the saved list when nothing was edited', () => {
-        const before = { labels: ['crow'], species: [robin] };
-        const onto = { labels: [], species: [magpie] };
+        const before = { labels: ['crow'], species: [robin], held: [] };
+        const onto = { labels: [], species: [magpie], held: [] };
         expect(replayListEdits(before, before, onto)).toEqual(onto);
     });
 });

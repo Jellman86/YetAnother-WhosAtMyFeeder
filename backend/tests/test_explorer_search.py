@@ -256,6 +256,7 @@ async def test_a_garden_capture_id_finds_a_record_a_visitor_only_when_confirmed(
         "common_name": None,
         "camera": "patio",
         "hidden": False,
+        "held_for_review": False,
     }
     reader["auth"] = as_guest()
     assert (await search("d" * 32))["record"] is None

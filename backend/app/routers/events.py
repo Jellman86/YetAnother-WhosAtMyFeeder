@@ -55,6 +55,7 @@ from app.services.review_decision_undo import (
     record_decision,
     undo_decision,
 )
+from app.services.held_captures import follow_hold_change
 from app.services.review_queue_cache import invalidate_review_queue_cache, review_queue_cache
 from app.services.review_species_block import block_suggested_species
 from app.services.second_opinion_policy import (
@@ -540,6 +541,7 @@ def _detection_updated_payload(detection, overrides: dict | None = None) -> dict
         "timestamp": serialize_api_datetime(detection.detection_time),
         "camera": detection.camera_name,
         "is_hidden": detection.is_hidden,
+        "held_for_review": bool(getattr(detection, "held_for_review", False)),
         "is_favorite": detection.is_favorite,
         "archive_state": getattr(detection, "archive_state", None),
         "frigate_score": detection.frigate_score,
@@ -684,6 +686,15 @@ _monotonic = time.monotonic
 def invalidate_event_filters_cache() -> None:
     """Drop cached owner filter options and counts after species names change."""
     _event_filters_cache.clear()
+
+
+async def _follow_hold_decision(
+    repo: DetectionRepository, capture, *, was_held: bool, renamed_by_owner: bool = False
+) -> None:
+    """Bring totals, filter options and outside services in line after the owner decided a held capture."""
+    await follow_hold_change(repo, capture, was_held=was_held, renamed_by_owner=renamed_by_owner)
+    if capture is not None and was_held != capture.held_for_review:
+        invalidate_event_filters_cache()
 
 
 def _event_filter_start_date(auth: AuthContext, now: datetime | None = None) -> datetime | None:
@@ -1029,6 +1040,7 @@ _LIST_FIELDS = {
     "frigate_event",
     "observation_source",
     "is_hidden",
+    "held_for_review",
     "is_favorite",
     "archive_state",
     "has_clip",
@@ -1047,6 +1059,7 @@ _LIST_FIELDS = {
 _OWNER_ONLY_FIELDS = {
     "bird_summary",
     "classification_input",
+    "held_for_review",
     "initial_classification_input",
     "model_id",
     "model_name",
@@ -1178,6 +1191,7 @@ async def get_events(
                 sort=sort,
                 include_hidden=include_hidden,
                 hidden_only=only_hidden,
+                include_held=bool(event_id and auth.is_owner and not only_hidden),
                 favorite_only=favorites,
                 audio_confirmed_only=audio_confirmed_only,
                 public_audio_evidence=not auth.is_owner,
@@ -1422,14 +1436,17 @@ async def get_new_species_queue(
 
 class ReviewQueueItem(BaseModel):
     event: DetectionResponse
-    reason: Literal["unknown_species", "low_score", "new_species"]
+    reason: Literal["unknown_species", "low_score", "new_species", "always_review"]
     species_sightings: Optional[int] = None
 
 
 class ReviewQueueResponse(BaseModel):
     items: List[ReviewQueueItem]
     total: int = Field(description="Everything waiting, however many items were asked for")
-    unresolved_count: int = Field(description="Undecided captures without a reliable name in the selected window")
+    unresolved_count: int = Field(
+        description="Undecided captures without a reliable name in the selected window, "
+        "and every capture held for review, whatever its age"
+    )
     additional_new_species_count: int = Field(description="New-species entries beyond the unresolved captures")
     window_start: str
     window_end: str
@@ -1466,7 +1483,8 @@ async def get_review_queue(
     Counted here rather than from a recent page of detections, so a visit stays
     queued however many others arrive after it. Owner only. The window bounds the captures that
     wait for a species, so the queue agrees with the day summary's ``unresolved_count`` for the same
-    window; a new species waits whenever it was first seen in the last ``window_days``.
+    window; a new species waits whenever it was first seen in the last ``window_days``. A capture of
+    a species the owner always holds waits until it is decided, whatever its age (``always_review``).
     """
     window_end = utc_naive_now()
     zone = calendar_timezone(request)
@@ -1494,6 +1512,10 @@ async def get_review_queue(
         tuple(
             (entry.scientific_name or "", entry.common_name or "", entry.taxa_id)
             for entry in (settings.classification.blocked_species or ())
+        ),
+        tuple(
+            (entry.scientific_name or "", entry.common_name or "", entry.taxa_id)
+            for entry in (settings.classification.held_species or ())
         ),
         tuple(settings.classification.unknown_bird_labels or ()),
         bool(settings.classification.display_common_names),
@@ -1646,6 +1668,7 @@ async def delete_event(event_id: str, request: Request, auth: AuthContext = Depe
     lang = get_user_language(request)
     async with get_db() as db:
         repo = DetectionRepository(db)
+        await repo.lock_for_write()
         detection = await repo.get_by_frigate_event(event_id)
         if not detection:
             raise HTTPException(status_code=404, detail=i18n_service.translate("errors.detection_not_found", lang=lang))
@@ -1661,7 +1684,11 @@ async def delete_event(event_id: str, request: Request, auth: AuthContext = Depe
             await broadcaster.broadcast(
                 {
                     "type": "detection_deleted",
-                    "data": {"frigate_event": event_id, "timestamp": serialize_api_datetime(detection.detection_time)},
+                    "data": {
+                        "frigate_event": event_id,
+                        "timestamp": serialize_api_datetime(detection.detection_time),
+                        "was_held": bool(detection.held_for_review),
+                    },
                 }
             )
             return {"status": "deleted", "event_id": event_id}
@@ -1726,7 +1753,11 @@ async def toggle_hide_event(
 
         detection = await repo.get_by_frigate_event(event_id)
         if detection:
-            await broadcaster.broadcast({"type": "detection_updated", "data": _detection_updated_payload(detection)})
+            # Hiding ends a hold. Shown again, the capture may still owe BirdWeather its report.
+            was_held = before is not None and bool(before.columns["held_for_review"])
+            await _follow_hold_decision(repo, detection, was_held=was_held)
+            payload = _detection_updated_payload(detection, overrides={"was_held": was_held})
+            await broadcaster.broadcast({"type": "detection_updated", "data": payload})
 
         action = "hidden" if new_status else "unhidden"
         log.info(f"Detection {action}", event_id=event_id, is_hidden=new_status)
@@ -1771,14 +1802,15 @@ async def move_event_to_garden(event_id: str, auth: AuthContext = Depends(requir
     """
     from app.services.garden_domestic_service import garden_domestic_service
 
-    capture_id = await garden_domestic_service.move_detection(event_id)
+    moved = await garden_domestic_service.move_detection(event_id)
     invalidate_review_queue_cache()
     async with get_db() as db:
         detection = await DetectionRepository(db).get_by_frigate_event(event_id)
     if detection:
-        await broadcaster.broadcast({"type": "detection_updated", "data": _detection_updated_payload(detection)})
-    log.info("Detection moved to Garden", event_id=event_id, capture_id=capture_id)
-    return MoveToGardenResponse(event_id=event_id, capture_id=capture_id)
+        payload = _detection_updated_payload(detection, overrides={"was_held": moved.was_held})
+        await broadcaster.broadcast({"type": "detection_updated", "data": payload})
+    log.info("Detection moved to Garden", event_id=event_id, capture_id=moved.capture_id)
+    return MoveToGardenResponse(event_id=event_id, capture_id=moved.capture_id)
 
 
 @router.post("/events/{event_id}/favorite", response_model=FavoriteResponse)
@@ -2168,6 +2200,9 @@ async def reject_suggested_species(
         async with get_db() as db:
             raise await _identification_changed(DetectionRepository(db), event_id, get_user_language(request))
     capture = result.capture
+    if result.was_held:
+        async with get_db() as db:
+            await _follow_hold_decision(DetectionRepository(db), capture, was_held=True)
     invalidate_review_queue_cache()
     await broadcaster.broadcast(
         {"type": "detection_updated", "data": _detection_updated_payload(capture, overrides={"species_id": None})}
@@ -2228,8 +2263,19 @@ async def undo_review_decision(
         )
         raise HTTPException(status_code=status, detail=detail.model_dump()) from refused
     capture = result.capture
+    if capture.held_for_review:
+        # Only a decided capture has an undo, so this one was not held a moment ago.
+        async with get_db() as db:
+            await _follow_hold_decision(DetectionRepository(db), capture, was_held=False)
     invalidate_review_queue_cache()
-    await broadcaster.broadcast({"type": "detection_updated", "data": _detection_updated_payload(capture)})
+    # A hidden capture was already out of the history, so only the other decisions take one out of it.
+    left_history = bool(capture.held_for_review) and result.kind != "hide"
+    await broadcaster.broadcast(
+        {
+            "type": "detection_updated",
+            "data": _detection_updated_payload(capture, overrides={"left_history": left_history}),
+        }
+    )
     if result.blocked_list_changed:
         await broadcaster.broadcast(
             {"type": "settings_updated", "data": {"changed_fields": ["blocked_species"], "updated_by": auth.username}}
@@ -2253,6 +2299,7 @@ async def _apply_manual_tag_update(
     old_species = detection.display_name
     old_category_name = detection.category_name
     old_score = detection.score
+    was_held = bool(detection.held_for_review)
     new_species = requested_species.strip()
     event_id = detection.frigate_event
     requested_model_id = canonical_model_id(classification_model_id) or None
@@ -2312,6 +2359,7 @@ async def _apply_manual_tag_update(
 
         refreshed_detection = await repo.get_by_frigate_event(event_id)
         payload_source = refreshed_detection or target
+        await _follow_hold_decision(repo, refreshed_detection, was_held=was_held)
         await broadcaster.broadcast(
             {
                 "type": "detection_updated",
@@ -2550,6 +2598,7 @@ async def _apply_manual_tag_update(
 
     refreshed_detection = await repo.get_by_frigate_event(event_id)
     payload_source = refreshed_detection or detection
+    await _follow_hold_decision(repo, refreshed_detection, was_held=was_held, renamed_by_owner=True)
     invalidate_review_queue_cache()
     await broadcaster.broadcast(
         {
@@ -3474,6 +3523,7 @@ async def bulk_delete_events(body: BulkDeleteRequest, auth: AuthContext = Depend
     async with get_db() as db:
         repo = DetectionRepository(db)
         for event_id in requested_ids:
+            await repo.lock_for_write()
             detection = await repo.get_by_frigate_event(event_id)
             if not detection:
                 missing_event_ids.append(event_id)
@@ -3488,6 +3538,7 @@ async def bulk_delete_events(body: BulkDeleteRequest, auth: AuthContext = Depend
                         "data": {
                             "frigate_event": event_id,
                             "timestamp": serialize_api_datetime(detection.detection_time),
+                            "was_held": bool(detection.held_for_review),
                         },
                     }
                 )

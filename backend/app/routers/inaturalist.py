@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import Any, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
@@ -16,10 +16,14 @@ from app.services.oauth_state import oauth_states
 from app.services.i18n_service import i18n_service
 from app.utils.language import get_user_language
 from app.database import get_db
-from app.repositories.detection_repository import DetectionRepository
+from app.repositories.detection_repository import Detection, DetectionRepository
 
 log = structlog.get_logger()
 router = APIRouter(prefix="/inaturalist", tags=["inaturalist"])
+
+_HELD_RESPONSE: dict[int | str, dict[str, Any]] = {
+    409: {"description": "The capture is held for review and still needs the owner's decision; nothing was sent."}
+}
 
 
 class InaturalistDraftRequest(BaseModel):
@@ -151,7 +155,17 @@ async def inaturalist_disconnect(auth: AuthContext = Depends(require_owner)):
     return {"status": "ok", "deleted": deleted}
 
 
-@router.post("/draft", response_model=InaturalistDraftResponse)
+async def _submittable_detection(repo: DetectionRepository, event_id: str, lang: str) -> Detection:
+    """The capture to publish. One still held for review has a name the owner has not decided on (#1389)."""
+    detection = await repo.get_by_frigate_event(event_id)
+    if not detection:
+        raise HTTPException(status_code=404, detail=i18n_service.translate("errors.inat.event_missing", lang))
+    if detection.held_for_review:
+        raise HTTPException(status_code=409, detail=i18n_service.translate("errors.inat.held_for_review", lang))
+    return detection
+
+
+@router.post("/draft", response_model=InaturalistDraftResponse, responses=_HELD_RESPONSE)
 async def inaturalist_draft(
     request: Request, draft: InaturalistDraftRequest, auth: AuthContext = Depends(require_owner)
 ):
@@ -161,9 +175,7 @@ async def inaturalist_draft(
 
     async with get_db() as db:
         repo = DetectionRepository(db)
-        det = await repo.get_by_frigate_event(draft.event_id)
-        if not det:
-            raise HTTPException(status_code=404, detail=i18n_service.translate("errors.inat.event_missing", lang))
+        det = await _submittable_detection(repo, draft.event_id, lang)
 
         lat = settings.inaturalist.default_latitude or settings.location.latitude
         lon = settings.inaturalist.default_longitude or settings.location.longitude
@@ -185,7 +197,7 @@ async def inaturalist_draft(
         )
 
 
-@router.post("/submit", response_model=InaturalistSubmitResponse)
+@router.post("/submit", response_model=InaturalistSubmitResponse, responses=_HELD_RESPONSE)
 async def inaturalist_submit(
     request: Request, body: InaturalistSubmitRequest, auth: AuthContext = Depends(require_owner)
 ):
@@ -199,9 +211,7 @@ async def inaturalist_submit(
 
     async with get_db() as db:
         repo = DetectionRepository(db)
-        det = await repo.get_by_frigate_event(body.event_id)
-        if not det:
-            raise HTTPException(status_code=404, detail=i18n_service.translate("errors.inat.event_missing", lang))
+        det = await _submittable_detection(repo, body.event_id, lang)
 
     lat = (
         body.latitude

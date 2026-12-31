@@ -102,6 +102,7 @@
     import { getVideoFailureInsight, hasFrigateMediaIssue } from '../utils/frigate-errors';
     import { frigateEventNotice, frigateEventReading } from '../utils/frigate-event-reading';
     import { isVideoPromotionGated } from '../video-promotion-gate';
+    import { waitsForOwner } from '../utils/held-capture';
     import { applyManualTagResult } from '../utils/manual-tag';
     import { findMatchingFullFrameCandidate, findScanFrameCandidate, sameFrameCropCandidates } from '../utils/detection-evidence';
     import { intersectVisibleViewport } from '../utils/visible-viewport';
@@ -1875,6 +1876,12 @@
                 <RecordBlockDecision {block} busy={decidingBlock || updatingTag} onundo={(button) => { if (onUndoBlock) void decideBlock(button, onUndoBlock); }} />
             {/if}
 
+            {#if hasOwnerDetectionActions && waitsForOwner(detection)}
+                <p class="text-sm text-ink" data-record-waiting>
+                    {$_('detection.waiting_for_you', { default: 'You asked to check this species. This capture stays out of your history until you confirm it or pick another species.' })}
+                </p>
+            {/if}
+
             <!-- One decision and its alternative sit directly under the identification. Everything
                  else an owner can do waits behind More actions, so two buttons never compete with six. -->
             {#if hasOwnerDetectionActions}
@@ -2608,7 +2615,11 @@
                 <RecordSpeciesReference speciesName={detection.display_name} scientificName={detection.scientific_name} {primaryName} unitSystem={weatherUnitSystem} bind:info={speciesInfo} />
             {/if}
 
-            {#if canShowInat && inatConnectedUser}
+            {#if canShowInat && waitsForOwner(detection)}
+                <p class="border-t border-line-soft pt-4 text-sm text-muted" data-record-inaturalist-waiting>
+                    {$_('detection.inat.decide_first', { default: 'To submit this capture to iNaturalist, confirm it or pick another species first.' })}
+                </p>
+            {:else if canShowInat && inatConnectedUser}
                 {#key detection.frigate_event}
                     <RecordInaturalist eventId={detection.frigate_event} connectedUser={inatConnectedUser} />
                 {/key}

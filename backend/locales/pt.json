@@ -4,6 +4,8 @@
     "detection_body": "{species} detectado na câmera {camera} com {confidence}% de confiança",
     "audio_confirmed": "🎤 Áudio Confirmado pelo BirdNET-Go",
     "view_detection": "Ver deteção",
+    "held_title": "Precisa da sua decisão: {species}?",
+    "held_body": "Esta captura de {camera} pode ser {species} (confiança de {confidence}%). Fica fora do histórico até à sua decisão.",
     "garden_title": "Animal do jardim: {name}",
     "garden_body": "Visto: {camera} · {timestamp}\n{source}",
     "garden_automatic": "Identificado automaticamente",
@@ -59,6 +61,7 @@
       "undo_unavailable": "Esta decisão já não pode ser desfeita. Corrija a captura decidindo novamente."
     },
     "species": {
+      "hold_needs_species": "Ave desconhecida não é uma espécie, por isso não pode ficar retida para revisão.",
       "unknown_bird": "Pássaro Desconhecido",
       "species_not_found": "Espécie não encontrada"
     },
@@ -115,6 +118,7 @@
       "oauth_failed": "Falha no OAuth do iNaturalist: {error}",
       "not_connected": "Conta do iNaturalist não conectada",
       "event_missing": "Detecção não encontrada para envio",
+      "held_for_review": "Esta captura espera a sua decisão. Confirme-a ou escolha outra espécie e depois envie-a.",
       "submit_failed": "Falha ao enviar para o iNaturalist: {error}"
     }
   }

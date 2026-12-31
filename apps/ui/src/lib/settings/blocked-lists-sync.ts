@@ -1,17 +1,21 @@
 import type { BlockedSpeciesEntry, SettingsUpdate } from '../api/settings';
 import { blockedSpeciesKey, mergeBlockedSpeciesEntries } from './blocked-species';
 
-/** The two blocked lists: structured species and older free-text labels. */
+/**
+ * The two blocked lists, structured species and older free-text labels, and the species held for
+ * review (#1389), which is edited beside them and changed from the species page the same way.
+ */
 export interface BlockedLists {
     labels: string[];
     species: BlockedSpeciesEntry[];
+    held: BlockedSpeciesEntry[];
 }
 
-const BLOCKED_LIST_FIELDS = new Set(['blocked_labels', 'blocked_species', 'classification']);
+const BLOCKED_LIST_FIELDS = new Set(['blocked_labels', 'blocked_species', 'held_species', 'classification']);
 
 /**
  * Whether a `settings_updated` notice may have changed the blocked lists. Block this species and
- * its Undo name `blocked_species`. Config imports name the whole classification section.
+ * its Undo name `blocked_species`, and holding a species names `held_species`. Config imports name the whole classification section.
  * A notice that names nothing may have changed anything.
  */
 export function blockedListsMayHaveChanged(changedFields: readonly string[] | null): boolean {
@@ -21,7 +25,8 @@ export function blockedListsMayHaveChanged(changedFields: readonly string[] | nu
 /** Whether the form's lists differ from the ones it was filled with. */
 export function blockedListsEdited(form: BlockedLists, filledWith: BlockedLists): boolean {
     return JSON.stringify(form.labels) !== JSON.stringify(filledWith.labels)
-        || JSON.stringify(form.species) !== JSON.stringify(filledWith.species);
+        || JSON.stringify(form.species) !== JSON.stringify(filledWith.species)
+        || JSON.stringify(form.held) !== JSON.stringify(filledWith.held);
 }
 
 /** The blocked lists as the server gave them, and as the editor shows them. */
@@ -46,14 +51,18 @@ export function blockedListsRead(
     return {
         form: {
             labels: [...migrated.legacyBlockedLabels],
-            species: mergeBlockedSpeciesEntries([...loaded.species, ...migrated.shownAs.map(({ entry }) => entry)])
+            species: mergeBlockedSpeciesEntries([...loaded.species, ...migrated.shownAs.map(({ entry }) => entry)]),
+            held: [...loaded.held]
         },
-        loaded: { labels: [...loaded.labels], species: [...loaded.species] },
+        loaded: { labels: [...loaded.labels], species: [...loaded.species], held: [...loaded.held] },
         labelsBehind
     };
 }
 
-type BlockedListsSave = Pick<SettingsUpdate, 'blocked_labels' | 'blocked_species' | 'blocked_labels_base' | 'blocked_species_base'>;
+type BlockedListsSave = Pick<
+    SettingsUpdate,
+    'blocked_labels' | 'blocked_species' | 'held_species' | 'blocked_labels_base' | 'blocked_species_base' | 'held_species_base'
+>;
 
 /**
  * What a save sends for the blocked lists: only the owner's own additions and removals, applied to
@@ -91,6 +100,10 @@ export function blockedListsSave(read: BlockedListsRead, form: BlockedLists): Bl
         save.blocked_species = species;
         save.blocked_species_base = [...read.loaded.species];
     }
+    if (JSON.stringify(form.held) !== JSON.stringify(read.loaded.held)) {
+        save.held_species = [...form.held];
+        save.held_species_base = [...read.loaded.held];
+    }
     return save;
 }
 
@@ -99,7 +112,9 @@ export function withBlockedListsSave(payload: SettingsUpdate, read: BlockedLists
     const rest: SettingsUpdate = { ...payload };
     delete rest.blocked_labels;
     delete rest.blocked_species;
+    delete rest.held_species;
     delete rest.blocked_labels_base;
     delete rest.blocked_species_base;
+    delete rest.held_species_base;
     return { ...rest, ...blockedListsSave(read, form) };
 }

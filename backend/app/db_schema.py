@@ -33,6 +33,10 @@ detections = Table(
     Column("frigate_event", String, unique=True, nullable=False),
     Column("camera_name", String, nullable=False),
     Column("is_hidden", Boolean, server_default="0"),
+    # Named as a species the owner always holds for review: out of history until they decide (#1389).
+    Column("held_for_review", Boolean, nullable=False, server_default="0"),
+    # A held capture not yet reported to BirdWeather, which counts every submission it is sent.
+    Column("birdweather_report_due", Boolean, nullable=False, server_default="0"),
     Column("frigate_score", Float),
     Column("sub_label", String),
     Column("manual_tagged", Boolean, server_default="0"),
@@ -108,7 +112,14 @@ Index(
     detections.c.is_hidden,
     detections.c.display_name,
     detections.c.detection_time,
-    sqlite_where=text("is_hidden = 0 AND TRIM(COALESCE(display_name, '')) != ''"),
+    detections.c.held_for_review,
+    sqlite_where=text("is_hidden = 0 AND held_for_review = 0 AND TRIM(COALESCE(display_name, '')) != ''"),
+)
+Index(
+    "idx_detections_held_for_review",
+    detections.c.detection_time,
+    detections.c.id,
+    sqlite_where=text("held_for_review = 1"),
 )
 Index("idx_detections_camera", detections.c.camera_name)
 Index("idx_detections_camera_time", detections.c.camera_name, detections.c.detection_time)
@@ -141,6 +152,7 @@ Index(
     detections.c.audio_confirmed,
     detections.c.audio_species,
     detections.c.audio_score,
+    detections.c.held_for_review,
 )
 
 detection_event_bounds = Table(
@@ -495,6 +507,16 @@ lost_captures = Table(
 )
 
 Index("idx_lost_captures_time", lost_captures.c.detection_time)
+
+# The captures that were held for review when their day was sealed (#1389), and the species_key that
+# day's totals now count each under. NULL means that the totals leave it out.
+sealed_day_captures = Table(
+    "sealed_day_captures",
+    metadata,
+    Column("detection_id", Integer, ForeignKey("detections.id", ondelete="CASCADE"), primary_key=True),
+    Column("day", Date, ForeignKey("daily_totals_days.day", ondelete="CASCADE"), nullable=False),
+    Column("species_key", String),
+)
 
 
 detection_favorites = Table(

@@ -10,6 +10,7 @@ import { MAINTENANCE_JOBS_ROUTE } from '../settings/settings-route';
 import { newBirdAnnouncement } from './live-announcement';
 import { finalResult, parseLiveLabelNames, type LiveLabelNames } from '../live-label-names';
 import { isUnknownBirdLabel } from '../naming';
+import { waitsForOwner } from '../utils/held-capture';
 import {
     ANALYSIS_QUEUE_JOB_ID,
     ANALYSIS_QUEUE_KIND,
@@ -239,6 +240,7 @@ export function toDetection(data: SseData): Detection {
         camera_name: String(data.camera ?? ''),
         has_clip: data.has_clip,
         is_hidden: data.is_hidden,
+        held_for_review: data.held_for_review,
         is_favorite: data.is_favorite,
         archive_state: archiveStateFrom(data.archive_state),
         frigate_score: data.frigate_score,
@@ -446,6 +448,8 @@ export class LiveUpdateCoordinator {
                 }
                 const newDetection = toDetection(payload.data);
                 this.deps.detectionsStore.addDetection(newDetection);
+                // Needs your call shows it; announcing it would claim a sighting nobody has confirmed.
+                if (waitsForOwner(newDetection)) return;
                 if (this.deps.accessibility.liveAnnouncements) {
                     this.deps.announcer.announce(newBirdAnnouncement(newDetection.display_name, newDetection.camera_name));
                 }

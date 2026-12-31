@@ -51,6 +51,9 @@ class ExplorerSearchRecord(BaseModel):
     common_name: Optional[str] = None
     camera: Optional[str] = Field(None, description="Absent when the owner does not share camera names")
     hidden: bool = Field(False, description="A hidden detection; only the owner is ever shown one")
+    held_for_review: bool = Field(
+        False, description="A capture waiting for the owner's decision; only the owner is ever shown one"
+    )
 
 
 class ExplorerSearchResponse(BaseModel):
@@ -131,6 +134,7 @@ async def _find_record(query: str, auth: AuthContext, language: str) -> Optional
                     common_name=detection.common_name,
                     camera=_camera(auth, detection.camera_name),
                     hidden=bool(detection.is_hidden),
+                    held_for_review=detection.held_for_review,
                 )
             # An animal event Frigate tracked is a Garden capture, not a detection.
             capture = await GardenRepository(db).find_by_frigate_event(query) if garden else None

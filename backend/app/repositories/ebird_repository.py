@@ -51,7 +51,7 @@ class EbirdRepository:
                       ORDER BY tc.id ASC LIMIT 1)
                    ) AS english_common_name
             FROM detections d
-            WHERE d.is_hidden = 0
+            WHERE d.is_hidden = 0 AND COALESCE(d.held_for_review, 0) = 0
             {date_clause}
             ORDER BY d.detection_time DESC
             """,

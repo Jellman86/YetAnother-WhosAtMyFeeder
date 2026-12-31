@@ -57,5 +57,11 @@
   "view_week_in_explorer": "Vedi le visite degli ultimi 7 giorni in Esplora",
   "view_month_in_explorer": "Vedi le visite degli ultimi 30 giorni in Esplora",
   "view_custom_day_in_explorer": "Vedi le visite del {date} in Esplora",
-  "view_custom_range_in_explorer": "Vedi le visite dal {start} al {end} in Esplora"
+  "view_custom_range_in_explorer": "Vedi le visite dal {start} al {end} in Esplora",
+  "hold_label": "Trattieni sempre per la verifica",
+  "hold_on": "Ogni nuova cattura attende in «Richiede una tua decisione» e resta fuori dalla cronologia finché non decidi. Se lo disattivi, le catture già in attesa richiedono comunque una tua decisione.",
+  "hold_off": "Se lo attivi, ogni nuova cattura attende in «Richiede una tua decisione» e resta fuori dalla cronologia finché non decidi. Le catture già nella cronologia restano lì.",
+  "hold_save_failed": "Non è cambiato nulla: la scelta non è stata salvata. Controlla la connessione, poi riprova.",
+  "hold_read_failed": "Non è stato possibile leggere se questa specie è trattenuta per la verifica.",
+  "hold_reading": "Lettura della scelta salvata per questa specie…"
 }

@@ -156,6 +156,7 @@
     "changed": "La liste a peut-être changé.",
     "hint": "La liste reste telle quelle jusqu’à ce que vous choisissiez cette action.",
     "hint_first_page": "Les nouvelles captures sont sur la première page. Cette page reste telle quelle jusqu’à ce que vous choisissiez cette action.",
-    "record_left": "Cette capture a été masquée ou supprimée."
+    "record_left": "Cette capture a été masquée ou supprimée.",
+    "record_waits": "Cette capture attend maintenant dans « Nécessite votre décision »."
   }
 }

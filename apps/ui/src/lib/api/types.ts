@@ -26,6 +26,8 @@ export interface Detection {
     frigate_last_checked_at?: string | null;
     frigate_last_error?: string | null;
     is_hidden?: boolean;
+    /** Owner-only: named as a species the owner checks first, and outside history until they decide (#1389). */
+    held_for_review?: boolean;
     is_favorite?: boolean;
     /** The favourite's archive: pending, durable, unavailable or failed; null when not a favourite (#178). */
     archive_state?: 'pending' | 'durable' | 'unavailable' | 'failed' | null;

@@ -13,6 +13,7 @@ from app.config_models import (
     LEGACY_DEFAULT_AI_ANALYSIS_PROMPT,
     LEGACY_DEFAULT_AI_CONVERSATION_PROMPT,
     TELEMETRY_SERVICE,
+    BlockedSpeciesEntry,
 )
 from app.routers import settings as settings_router
 from app.services.settings_backup import (
@@ -75,7 +76,7 @@ SHAREABLE_PATHS = {
     "frigate": "ingest_labels classification_image_source garden_labels garden_notification_channels "
     "garden_domestic_birds",
     "classification": "model secondary_model_id bird_crop_detector_tier bird_crop_accurate_detector "
-    "bird_crop_inference_provider bird_crop_source_priority blocked_labels blocked_species unknown_bird_labels "
+    "bird_crop_inference_provider bird_crop_source_priority blocked_labels blocked_species held_species unknown_bird_labels "
     "range_filter_region_level inference_provider image_execution_mode live_worker_count background_worker_count "
     "ai_pricing_json bird_model_region_override crop_model_overrides crop_source_overrides wildlife_model "
     "wildlife_labels",
@@ -204,6 +205,41 @@ def test_config_backup_import_payload_roundtrip_validates_as_settings():
 
     assert imported.frigate.frigate_url == settings_router.settings.frigate.frigate_url
     assert "session_secret" not in config["auth"]
+
+
+@pytest.mark.parametrize("include_secrets", [True, False])
+def test_a_backup_carries_the_species_held_for_review_to_the_install_that_imports_it(include_secrets):
+    source = _sample_settings()
+    source.classification.held_species = [
+        BlockedSpeciesEntry(scientific_name="Haemorhous purpureus", common_name="Purple Finch", taxa_id=199841)
+    ]
+    source.classification.notify_on_held_species = True
+    payload = json.loads(
+        json.dumps(
+            build_config_backup_payload(
+                source, config_path=Path("/config/config.json"), include_secrets=include_secrets
+            )
+        )
+    )
+
+    config, _full = extract_import_config(payload)
+    imported = Settings.model_validate(with_own_install_settings(config, _sample_settings()))
+
+    assert [entry.scientific_name for entry in imported.classification.held_species] == ["Haemorhous purpureus"]
+    assert imported.classification.held_species[0].taxa_id == 199841
+    assert imported.classification.notify_on_held_species is True
+
+
+def test_a_backup_from_before_species_could_be_held_still_imports():
+    payload = build_config_backup_payload(_sample_settings(), config_path=Path("/config/config.json"))
+    del payload["config"]["classification"]["held_species"]
+    del payload["config"]["classification"]["notify_on_held_species"]
+
+    config, _full = extract_import_config(payload)
+    imported = Settings.model_validate(config)
+
+    assert imported.classification.held_species == []
+    assert imported.classification.notify_on_held_species is False
 
 
 @pytest.mark.parametrize(
