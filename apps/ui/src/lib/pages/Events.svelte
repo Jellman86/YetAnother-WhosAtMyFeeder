@@ -1273,8 +1273,8 @@
     });
 
     /**
-     * What a visitor may see has changed: no bird result or count asked for before now is shown,
-     * whenever it arrives, and the page waits in its loading state for the read that replaces it.
+     * What a visitor may see has changed, or could not be confirmed: no row or count asked for before
+     * now is shown, whenever it arrives, and the page waits in its loading state for the read that replaces it.
      */
     function discardGuestRows(): void {
         eventsLoad.supersede();
@@ -1284,6 +1284,10 @@
         pageVisits = [];
         totalCount = 0;
         otherCount = null;
+        gardenLoadGeneration += 1;
+        gardenItems = null;
+        serverGardenVisits = [];
+        lateGarden = null;
         loading = true;
         measured = false;
         error = null;
@@ -1321,18 +1325,35 @@
         }
     }
 
-    /** Records left a visitor's history: the Garden captures and pending reads may hold them too. */
+    /** Records left a visitor's history: reads still pending may name them too. */
     function discardGuestNarrowedAnswers(): void {
         discardGuestRows();
         guestRowsWithdrawn = true;
-        gardenLoadGeneration += 1;
-        gardenItems = null;
-        serverGardenVisits = [];
         gardenCamerasSeen = [];
-        lateGarden = null;
         // A searched record still being read for opening may be the one just hidden.
         cancelSearchedRecordRead();
         dropPendingLinks();
+    }
+
+    /** A visitor's open Garden record is read again, as an open bird record is, and closes unless it is still shared. */
+    async function recheckGuestGardenRecord(): Promise<void> {
+        const open = selectedGarden;
+        if (!open) return;
+        const stillOpen = (): boolean => selectedGarden?.id === open.id;
+        try {
+            const current = await fetchGardenCapture(open.id);
+            if (!stillOpen()) return;
+            selectedGarden = current;
+        } catch {
+            if (stillOpen()) closeGardenRecord();
+            return;
+        }
+        const group = openedGardenGroup;
+        // A page of the visit being read for its reader is as new as one read now.
+        if (!group || (group.captureCount ?? 1) < 2 || gardenGroupLoading) return;
+        await loadGardenCapturePage(gardenGroupOffset, false);
+        // The others of its visit could not be confirmed, so the record goes on without them.
+        if (gardenGroupError && openedGardenGroup === group && selectedGarden) openedGardenGroup = { ...group, captureCount: 1, items: [selectedGarden] };
     }
 
     let handledPublicHistoryVersion = detectionsStore.publicHistoryVersion;
@@ -1341,6 +1362,7 @@
         if (version <= handledPublicHistoryVersion || !authStore.isGuest) return;
         handledPublicHistoryVersion = version;
         if (version > 0 && authStore.isGuest) untrack(() => {
+            void recheckGuestGardenRecord();
             // Nothing was withdrawn, so records only arrived or changed: what is on screen stays in view
             // while it is checked. After a narrowing the page is already empty and is read in full.
             if (!guestRowsWithdrawn) {

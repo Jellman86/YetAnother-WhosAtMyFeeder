@@ -324,6 +324,18 @@ test('a visitor’s page is withdrawn when its refresh fails, and read again in 
     await expect(rows(page)).toHaveCount(24);
 });
 
+for (const view of [{ name: 'Garden animals alone', query: 'garden=1&visitors=garden&guest=1' }, { name: 'birds and Garden animals together', query: 'garden=1&guest=1' }]) {
+    test(`a visitor’s Garden animals go too when the page cannot be confirmed: ${view.name} (#1390)`, async ({ page }) => {
+        const garden = Array.from({ length: 10 }, (_, index) => gardenVisit(`a${String(index).padStart(31, '0')}`, startedAt - (12 + index * 5) * MINUTE));
+        const feeder = await openExplorer(page, view.query, { garden });
+        await expect(page.locator('[data-garden-card]')).toHaveCount(10);
+        feeder.garden = garden.slice(5);
+        feeder.before = (_, route) => route.fulfill({ status: 503, json: { detail: 'Service unavailable' } });
+        await guestRefresh(page);
+        await expect(page.locator('[data-garden-card]')).toHaveCount(0);
+    });
+}
+
 test('turning a page stops the refresh that was running, before the page is read (#1390)', async ({ page }) => {
     const feeder = await openExplorer(page, 'species=taxa:1001&guest=1');
     const stopped: string[] = [];

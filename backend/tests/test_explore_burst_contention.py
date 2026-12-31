@@ -177,6 +177,44 @@ async def test_two_reads_slower_than_their_browsers_wait_are_both_answered_in_th
 
 
 @pytest.mark.asyncio
+async def test_a_read_that_gave_way_before_and_has_not_started_again_never_holds_up_a_wanted_page():
+    """Turning quickly through pages opened before must not leave each of them to be read in full first."""
+    cache = ReviewQueueCache(ttl_seconds=30.0)
+    running: list[str] = []
+    finish = asyncio.Event()
+
+    def ask(page: str) -> asyncio.Task[str]:
+        async def compute():
+            running.append(page)
+            await finish.wait()
+            return page
+
+        return asyncio.create_task(cache.get_or_compute((page,), compute))
+
+    async def turn_to(page: str, leaving: asyncio.Task[str]) -> asyncio.Task[str]:
+        leaving.cancel()
+        await asyncio.gather(leaving, return_exceptions=True)
+        reading = ask(page)
+        await asyncio.sleep(0)
+        return reading
+
+    reading = ask("page 1")
+    for page in ("page 2", "page 3"):
+        await _until(lambda: len(running) == int(page[-1]) - 1)
+        reading = await turn_to(page, reading)
+    await _until(lambda: running == ["page 1", "page 2", "page 3"])
+    # Page 1 gave way before, so this time it keeps its turn; page 2 has not had one yet.
+    reading = await turn_to("page 1", reading)
+    await _until(lambda: running[-1] == "page 1")
+    reading = await turn_to("page 2", reading)
+    reading = await turn_to("page 4", reading)
+    finish.set()
+    async with asyncio.timeout(PROMPT_SECONDS):
+        assert await reading == "page 4"
+    assert running == ["page 1", "page 2", "page 3", "page 1", "page 4"]
+
+
+@pytest.mark.asyncio
 async def test_a_read_cancelled_as_its_answer_arrives_leaves_a_connection_that_can_save(tmp_path):
     """SQLite's interrupt outlives the read while its unread answer does, and fails whatever runs next."""
     pool = DatabasePool(str(tmp_path / "history.db"), pool_size=1)

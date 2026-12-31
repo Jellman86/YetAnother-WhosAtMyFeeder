@@ -12,5 +12,6 @@
   because a change may have been missed.
 - Visitors to a shared feeder keep their page in view while it is checked for new captures, however
   many arrive. When you hide or delete a capture or change what is shared, it still leaves their page
-  at once, and a visitor whose connection dropped has their page checked again once it is back.
+  at once, and a visitor whose connection dropped has their page checked again once it is back. A
+  Garden record they have open is checked as well, and closes once you no longer share it.
 - YA-WAMF no longer risks hanging while it shuts down when a page was still being read.

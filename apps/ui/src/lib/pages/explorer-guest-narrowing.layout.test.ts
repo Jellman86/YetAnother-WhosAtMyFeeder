@@ -22,15 +22,15 @@ describe('the Explorer after records leave a visitor history', () => {
         expect(refreshed).toContain('void refreshCurrentEventsPage(version);');
     });
 
-    it('cancels a record being opened and withdraws Garden captures on a narrowing only, not at an ordinary refresh', () => {
+    it('withdraws Garden captures with the bird rows, and cancels a record being opened on a narrowing only', () => {
         const narrowed = blockAfter(eventsSource, 'function discardGuestNarrowedAnswers(): void {', '\n    }\n');
+        expect(narrowed).toContain('discardGuestRows();');
         expect(narrowed).toContain('cancelSearchedRecordRead();');
         expect(narrowed).toContain('dropPendingLinks();');
-        expect(narrowed).toContain('gardenLoadGeneration += 1;');
-        expect(narrowed).toContain('gardenItems = null;');
         const rows = blockAfter(eventsSource, 'function discardGuestRows(): void {', '\n    }\n');
         expect(rows).not.toContain('cancelSearchedRecordRead');
-        expect(rows).not.toContain('gardenItems');
+        expect(rows).toContain('gardenLoadGeneration += 1;');
+        expect(rows).toContain('gardenItems = null;');
         const refreshed = blockAfter(eventsSource, 'let handledPublicHistoryVersion = detectionsStore.publicHistoryVersion;');
         expect(refreshed).not.toContain('discardGuestNarrowedAnswers');
         expect(refreshed).not.toContain('Link');

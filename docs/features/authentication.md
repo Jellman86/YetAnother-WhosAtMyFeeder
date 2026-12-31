@@ -339,8 +339,8 @@ Guest history limits apply before paging and counts, including statistics, leade
 Media requests recheck visibility and sharing switches. Hidden or unavailable evidence is not made
 public through a cached annotation or upstream fetch. When you hide or delete a record, an open
 guest Explorer drops its results, Garden captures and filter counts at once, and shows them loading
-until the next scheduled history refresh reads them again. That takes about 8 seconds at the default
-limit of 30 requests a minute, and up to about 4 minutes when idle at 1 a minute; a refresh already
+until the next scheduled history refresh reads them again. That takes about 11 seconds at the default
+limit of 30 requests a minute, and up to about 5 minutes when idle at 1 a minute; a refresh already
 running or a retry can make it longer. A record or Garden link still being read then is cancelled
 and dropped: it does not open and is not read again. The record search drops its answer and keeps
 the guest's text: the guest presses Enter or types to search again, so a narrowing spends none of

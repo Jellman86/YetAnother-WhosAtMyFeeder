@@ -33,7 +33,7 @@ class ReviewQueueCache:
     an invalidation has superseded it, so a burst of edits cannot leave several
     database reads running after their callers have gone, or when another read
     is waiting for its turn, so a page somebody asked for never queues behind
-    one the browser gave up on (#1390). A read gives way like that only once:
+    one the browser gave up on (#1390). A read under way gives way only once:
     two pages slower than their browsers' patience would otherwise stop each
     other for ever. Otherwise it is finished and kept: a browser that timed out
     finds the answer when it asks again.
@@ -82,11 +82,15 @@ class ReviewQueueCache:
         if flight.waiters > 0 or task is None or task.done():
             return
         if flight.generation == self._generation:
-            if flight.key in self._gave_way or not self._turn_wanted():
+            if not self._turn_wanted():
                 return
-            if len(self._gave_way) >= self._max_entries:
-                self._gave_way.clear()
-            self._gave_way.add(flight.key)
+            # One that has not started loses no work, so only a read under way is spared a second time.
+            if flight.computing:
+                if flight.key in self._gave_way:
+                    return
+                if len(self._gave_way) >= self._max_entries:
+                    self._gave_way.clear()
+                self._gave_way.add(flight.key)
         # Out of reach first: a new caller must not join a computation that is stopping.
         for flight_key, joinable in list(self._in_flight.items()):
             if joinable is flight:

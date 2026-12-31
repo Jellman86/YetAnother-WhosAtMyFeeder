@@ -3,7 +3,7 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 // The real App shell as a guest (#1121). When the owner hides or deletes a record, the guest's
 // live stream says only that something left the shared history. The Explorer drops what it holds
 // at once and reads again only at the scheduled history refresh, which at the default 30 requests
-// a minute comes about 8 seconds later. The record search drops its answer and searches again only
+// a minute comes about 11 seconds later. The record search drops its answer and searches again only
 // when the guest asks. A new capture discards nothing: the scheduled refresh checks the page while it
 // stays in view (#1390), unless the stream dropped and may have missed a removal.
 
@@ -459,6 +459,21 @@ test('Garden captures leave the guest Explorer at once on a narrowing', async ({
     await emit(page, 'public_history_narrowed');
     await expect(page.locator('[data-garden-card]')).toHaveCount(0, { timeout: 2_000 });
     await expect(results(page)).toHaveAttribute('data-explorer-results', 'first-load');
+});
+
+test('an open Garden record is checked at each scheduled refresh, and closes once it is no longer shared (#1390)', async ({ page }) => {
+    const guest = await openGuestExplorer(page, { garden: true, cap: 100, path: `/events?garden_capture=${GARDEN_ID}` });
+    const record = page.getByRole('dialog');
+    await expect(record).toBeVisible();
+    await streamOpen(page);
+    const opened = guest.captureReads;
+    await emit(page, 'public_history_changed');
+    await expect.poll(() => guest.captureReads, { timeout: 10_000 }).toBe(opened + 1);
+    await expect(record).toBeVisible();
+    guest.capture = { status: 404, json: { detail: 'Not found' } };
+    guest.gardenVisits = gardenVisitsOf();
+    await emit(page, 'public_history_changed');
+    await expect(record).toHaveCount(0, { timeout: 10_000 });
 });
 
 test('a Garden link still being read when records leave the history is dropped for good', async ({ page }) => {
