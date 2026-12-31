@@ -23,6 +23,12 @@
     import { logger } from '../utils/logger';
     import { _ } from 'svelte-i18n';
 
+    type Props = {
+        onNavigate?: (path: string) => void;
+    };
+
+    let { onNavigate }: Props = $props();
+
     type LinkParts = {
         before: string;
         after: string;
@@ -376,6 +382,7 @@
                 <SpeciesDetailModal
                     speciesName={selectedSpecies}
                     scientificName={selectedScientificName}
+                    {onNavigate}
                     onclose={() => { selectedSpecies = null; selectedScientificName = null; }}
                 />
             {/if}

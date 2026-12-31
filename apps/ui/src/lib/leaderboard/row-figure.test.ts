@@ -39,6 +39,25 @@ describe('the figure a Leaderboard row showed', () => {
             span: 'month'
         });
     });
+
+    it('carries customRange only when opened from a custom span with valid bounds', () => {
+        const customRange = { start: '2026-10-10', end: '2026-10-12' };
+        expect(
+            rowFigureFor(rows, 'Eurasian Blue Tit', { countsAreVisits: true, span: 'custom', customRange })
+        ).toEqual({
+            unit: 'visits',
+            count: 123,
+            span: 'custom',
+            customRange
+        });
+        expect(
+            rowFigureFor(rows, 'Eurasian Blue Tit', { countsAreVisits: true, span: 'week', customRange })
+        ).toEqual({
+            unit: 'visits',
+            count: 123,
+            span: 'week'
+        });
+    });
 });
 
 describe('what the species dialog leads with', () => {

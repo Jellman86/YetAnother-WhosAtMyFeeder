@@ -50,5 +50,12 @@
   "recent_captures": "Letzte Aufnahmen",
   "unknown_bird_actions": "Nicht bis zur Art bestimmt. Lassen Sie das Modell Foto oder Clip erneut prüfen, oder öffnen Sie den Eintrag im Explorer, um ihn umzubenennen.",
   "daily_totals_time_of_day": "Die Tageszeit zählt nur gespeicherte Aufnahmen, weil eine Tagessumme keine Uhrzeit hat.",
-  "visits_custom": "Besuche, benutzerdefinierter Zeitraum"
+  "visits_custom": "Besuche, benutzerdefinierter Zeitraum",
+  "view_all_in_explorer": "Alle Besuche im Explorer ansehen",
+  "view_today_in_explorer": "Besuche von heute im Explorer ansehen",
+  "view_day_in_explorer": "Besuche der letzten 24 Stunden im Explorer ansehen",
+  "view_week_in_explorer": "Besuche der letzten 7 Tage im Explorer ansehen",
+  "view_month_in_explorer": "Besuche der letzten 30 Tage im Explorer ansehen",
+  "view_custom_day_in_explorer": "Besuche vom {date} im Explorer ansehen",
+  "view_custom_range_in_explorer": "Besuche vom {start} bis {end} im Explorer ansehen"
 }

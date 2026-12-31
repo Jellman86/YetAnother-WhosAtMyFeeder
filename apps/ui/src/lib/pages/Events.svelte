@@ -2988,6 +2988,11 @@
                 <SpeciesDetailModal
                     speciesName={selectedSpecies}
                     scientificName={selectedScientificName}
+                    onNavigate={onNavigate ? (path) => {
+                        onNavigate(path);
+                        openAddress();
+                        void loadEvents();
+                    } : undefined}
                     onclose={() => { selectedSpecies = null; selectedScientificName = null; }}
                 />
             {/if}

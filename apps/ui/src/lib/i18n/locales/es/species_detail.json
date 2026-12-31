@@ -50,5 +50,12 @@
   "recent_captures": "Capturas recientes",
   "unknown_bird_actions": "No identificado hasta especie. Vuelva a ejecutar el modelo sobre su foto o clip, o ábralo en el Explorador para cambiarle el nombre.",
   "daily_totals_time_of_day": "La hora del día solo cuenta las capturas guardadas, porque un total diario no tiene hora.",
-  "visits_custom": "Visitas, intervalo personalizado"
+  "visits_custom": "Visitas, intervalo personalizado",
+  "view_all_in_explorer": "Ver todas las visitas en el Explorador",
+  "view_today_in_explorer": "Ver las visitas de hoy en el Explorador",
+  "view_day_in_explorer": "Ver las visitas de las últimas 24 horas en el Explorador",
+  "view_week_in_explorer": "Ver las visitas de los últimos 7 días en el Explorador",
+  "view_month_in_explorer": "Ver las visitas de los últimos 30 días en el Explorador",
+  "view_custom_day_in_explorer": "Ver las visitas del {date} en el Explorador",
+  "view_custom_range_in_explorer": "Ver las visitas del {start} al {end} en el Explorador"
 }

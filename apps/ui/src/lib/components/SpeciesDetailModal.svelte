@@ -50,8 +50,10 @@
     import { speciesStatLead, type RowFigure } from '../leaderboard/row-figure';
     import { trapFocus } from '../utils/focus-trap';
     import { registerModalHistory } from '../utils/modal-history';
+    import { isPlainClick } from '../app/add-observation';
     import { toAppPath } from '../app/url-base';
-    import { formatDate as formatDateValue, formatDateTime, formatHour, formatTime } from '../utils/datetime';
+    import { formatCalendarDay, formatDate as formatDateValue, formatDateTime, formatHour, formatTime } from '../utils/datetime';
+    import { buildSpeciesExplorerLink, resolveSpeciesExplorerFilter } from '../utils/species-explorer-link';
     import { getErrorMessage } from '../utils/error-handling';
     import { formatDistance, resolveWeatherUnitSystem } from '../utils/weather-units';
 
@@ -65,6 +67,8 @@
         ebirdSpeciesCode?: string | null;
         /** Notable nearby checklists already fetched for this bird so multi-checklist places keep all reports (#1173). */
         ebirdNotableObservations?: EbirdObservation[] | null;
+        /** Opens an in-app route without a full reload so Back returns cleanly to the caller. */
+        onNavigate?: (path: string) => void;
         onclose: () => void;
     }
 
@@ -74,6 +78,7 @@
         openedFrom = null,
         ebirdSpeciesCode = null,
         ebirdNotableObservations = null,
+        onNavigate,
         onclose
     }: Props = $props();
 
@@ -596,8 +601,70 @@
         }
     }
 
+    const explorerSpeciesFilter = $derived(
+        resolveSpeciesExplorerFilter({
+            isUnknownBird,
+            statsScientificName: stats?.scientific_name,
+            openedScientificName: openedSpecies,
+            statsSpeciesName: stats?.species_name
+        })
+    );
+    const explorerLink = $derived(
+        explorerSpeciesFilter
+            ? buildSpeciesExplorerLink({
+                  speciesFilter: explorerSpeciesFilter,
+                  window: openedFrom ? { span: openedFrom.span, customRange: openedFrom.customRange } : null
+              })
+            : null
+    );
+    const explorerLinkLabel = $derived.by(() => {
+        if (!explorerLink) return '';
+        const win = explorerLink.window;
+        if (win.kind === 'today') {
+            return $_('species_detail.view_today_in_explorer', { default: "View today's visits in Explorer" });
+        }
+        if (win.kind === '24h') {
+            return $_('species_detail.view_day_in_explorer', { default: 'View visits from the last 24 hours in Explorer' });
+        }
+        if (win.kind === 'week') {
+            return $_('species_detail.view_week_in_explorer', { default: 'View visits from the last 7 days in Explorer' });
+        }
+        if (win.kind === 'month') {
+            return $_('species_detail.view_month_in_explorer', { default: 'View visits from the last 30 days in Explorer' });
+        }
+        if (win.kind === 'custom') {
+            const start = formatCalendarDay(win.start);
+            const end = formatCalendarDay(win.end);
+            if (win.start === win.end) {
+                return $_('species_detail.view_custom_day_in_explorer', {
+                    values: { date: start },
+                    default: 'View visits on {date} in Explorer'
+                });
+            }
+            return $_('species_detail.view_custom_range_in_explorer', {
+                values: { start, end },
+                default: 'View visits from {start} to {end} in Explorer'
+            });
+        }
+        return $_('species_detail.view_all_in_explorer', { default: 'View all visits in Explorer' });
+    });
+
+    function handleExplorerLinkClick(event: MouseEvent): void {
+        if (!explorerLink || !onNavigate || !isPlainClick(event)) return;
+        event.preventDefault();
+        leaveForExplorer(explorerLink.path, onNavigate);
+    }
+
+    /** The address is passed in, read before closing: closing clears the period this was opened from. */
+    function leaveForExplorer(path: string, navigate: (path: string) => void): void {
+        onclose();
+        navigate(path);
+    }
+
     function handleOpenExplorer() {
-        window.location.assign(toAppPath(`/events?species=${encodeURIComponent(UNKNOWN_SPECIES_NAME)}`));
+        if (!explorerLink) return;
+        if (onNavigate) leaveForExplorer(explorerLink.path, onNavigate);
+        else window.location.assign(toAppPath(explorerLink.path));
     }
 
     async function handleReclassify(strategy: 'snapshot' | 'video') {
@@ -857,6 +924,21 @@
                                     </a>
                                 {/each}
                             </div>
+                            {#if explorerLink}
+                                <div class="mt-4">
+                                    <a
+                                        href={toAppPath(explorerLink.path)}
+                                        onclick={handleExplorerLinkClick}
+                                        data-species-view-in-explorer
+                                        class="btn btn-secondary max-w-full whitespace-normal text-left"
+                                    >
+                                        <span>{explorerLinkLabel}</span>
+                                        <svg class="h-4 w-4 shrink-0" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                                            <path stroke-linecap="round" stroke-linejoin="round" d="m8 5 5 5-5 5" />
+                                        </svg>
+                                    </a>
+                                </div>
+                            {/if}
                         </section>
                     {/if}
                 {:else if !isUnknownBird}

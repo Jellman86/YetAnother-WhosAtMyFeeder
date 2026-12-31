@@ -47,7 +47,7 @@ const REVIEWS: readonly GardenReview[] = ['pending', 'confirmed', 'dismissed'];
 export const EXPLORER_DATE_PRESETS: readonly ExplorerDatePreset[] = ['all', '24h', 'today', 'week', 'month', 'custom'];
 // The API refuses longer camera names, and no species value comes near this.
 const MAX_NAME_LENGTH = 128;
-const MAX_SPECIES_LENGTH = 256;
+export const MAX_SPECIES_LENGTH = 256;
 const MAX_PAGE = 100_000;
 // Catalogue ids are SQLite integers; anything this large is not one the catalogue gave out.
 const MAX_TAXON_ID = 2_147_483_647;

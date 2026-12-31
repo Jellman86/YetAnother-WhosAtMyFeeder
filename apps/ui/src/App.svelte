@@ -1008,14 +1008,14 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
               {:else if routeId === 'leaderboard'}
                   <LazyRoute
                       loader={loadSpeciesPage}
-                      props={{}}
+                      props={{ onNavigate: navigate }}
                       label={pageTitle}
                       onLoadError={handleRouteLoadError}
                   />
               {:else if routeId === 'audio_history'}
                   <LazyRoute
                       loader={loadAudioHistoryPage}
-                      props={{}}
+                      props={{ onNavigate: navigate }}
                       label={pageTitle}
                       onLoadError={handleRouteLoadError}
                   />
@@ -1063,7 +1063,7 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
               {:else if routeId === 'about'}
                    <LazyRoute
                        loader={loadAboutPage}
-                       props={{}}
+                       props={{ onNavigate: navigate }}
                        label={pageTitle}
                        onLoadError={handleRouteLoadError}
                    />

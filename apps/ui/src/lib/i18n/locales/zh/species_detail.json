@@ -50,5 +50,12 @@
   "recent_captures": "最近拍摄",
   "unknown_bird_actions": "未识别到物种。请用其照片或片段重新运行模型，或在“探索”中打开以重新命名。",
   "daily_totals_time_of_day": "时段只统计已保存的拍摄，因为每日合计没有具体时间。",
-  "visits_custom": "访问次数，自定义范围"
+  "visits_custom": "访问次数，自定义范围",
+  "view_all_in_explorer": "在“探索”中查看全部访问",
+  "view_today_in_explorer": "在“探索”中查看今天的访问",
+  "view_day_in_explorer": "在“探索”中查看过去 24 小时的访问",
+  "view_week_in_explorer": "在“探索”中查看过去 7 天的访问",
+  "view_month_in_explorer": "在“探索”中查看过去 30 天的访问",
+  "view_custom_day_in_explorer": "在“探索”中查看 {date} 的访问",
+  "view_custom_range_in_explorer": "在“探索”中查看 {start} 至 {end} 的访问"
 }
