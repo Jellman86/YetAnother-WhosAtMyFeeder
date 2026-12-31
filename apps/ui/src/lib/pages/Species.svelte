@@ -74,7 +74,7 @@
     import { displayDistance } from '../utils/display-distance.svelte';
     import { logger } from '../utils/logger';
     import { toLocalYMD } from '../utils/date-only';
-    import { defaultCustomDateRange, validateCustomDateRange } from '../utils/custom-date-range';
+    import { defaultCustomDateRange, validateCustomDateRange, type CustomDateRange } from '../utils/custom-date-range';
     import { msUntilNextLocalMidnight } from './audio-history-window';
     import { _, locale } from 'svelte-i18n';
     import { apiLanguage } from '../i18n/api-language.svelte';
@@ -104,6 +104,12 @@
         unknownHatchGradient,
         unknownHatchStroke
     } from '../leaderboard/species-palette';
+
+    type Props = {
+        onNavigate?: (path: string) => void;
+    };
+
+    let { onNavigate }: Props = $props();
 
     type LeaderboardRow = {
         species: string;
@@ -205,6 +211,15 @@
     let loadedPeriodKey = $state<string | null>(null);
     let loadedCustomRange = $state<LeaderboardDateRange | null>(null);
     let shownSpan = $derived(loadedSpan ?? span);
+    let shownCustomRange = $derived<CustomDateRange | null>(
+        shownSpan === 'custom'
+            ? loadedSpan === 'custom'
+                ? (loadedCustomRange?.startDate && loadedCustomRange?.endDate
+                      ? { start: loadedCustomRange.startDate, end: loadedCustomRange.endDate }
+                      : null)
+                : activeCustomRange
+            : null
+    );
     let leaderboardWindow = $state<{ start: string; end: string } | null>(null);
     // Today's start as the rankings on screen counted it, which every overlay must share.
     let acceptedTodayStart = $derived(loadedSpan === 'today' ? (leaderboardWindow?.start ?? null) : null);
@@ -2939,7 +2954,7 @@
 {#if selectedSpecies}
     <LazyModal loader={loadSpeciesDetailModal} onclose={() => (selectedSpecies = null)}>
         {#snippet children(SpeciesDetailModal)}
-            {#if selectedSpecies}<SpeciesDetailModal speciesName={selectedSpecies} scientificName={selectedScientificName} openedFrom={rowFigureFor(leaderboardRows, selectedSpecies, { countsAreVisits, span: shownSpan }, selectedScientificName)} onclose={() => (selectedSpecies = null)} />{/if}
+            {#if selectedSpecies}<SpeciesDetailModal speciesName={selectedSpecies} scientificName={selectedScientificName} openedFrom={rowFigureFor(leaderboardRows, selectedSpecies, { countsAreVisits, span: shownSpan, customRange: shownCustomRange }, selectedScientificName)} {onNavigate} onclose={() => (selectedSpecies = null)} />{/if}
         {/snippet}
     </LazyModal>
 {/if}

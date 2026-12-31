@@ -69,6 +69,11 @@ changes nothing.
    range keeps the exact days you chose. The other filters are not remembered, so one left over
    from last time never hides captures. A link that carries any filter, or opens one record, shows
    exactly what it says and leaves your saved choice as it was.
+   One such link is in the species details you open from the **Leaderboard**: under **Recent
+   captures**, it lists that species' visits here for the period the Leaderboard was showing.
+   Explorer lists the visits still stored, so days removed by history cleanup stay in the
+   Leaderboard's counts only. Its **Last 24 hours** goes back exactly 24 hours, up to an hour
+   further than the Leaderboard's, which starts on the hour.
 2. Turn on **Heard calls** to include stored BirdNET-Go calls between the visits. On a desktop it
    is in the row of controls above the list; on a phone it opens with **Filters**, under **View**.
    It starts off and this device remembers the choice.

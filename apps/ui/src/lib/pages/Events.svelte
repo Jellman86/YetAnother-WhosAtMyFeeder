@@ -760,7 +760,7 @@
     }
 
     function applyQuery(query: ExplorerQuery): void {
-        if (query.subjects) explorerSubjectsStore.set(query.subjects);
+        explorerSubjectsStore.open(query.subjects);
         gardenRequested = query.subjects === 'garden';
         gardenReview = query.gardenReview;
         datePreset = query.datePreset;
@@ -2988,6 +2988,11 @@
                 <SpeciesDetailModal
                     speciesName={selectedSpecies}
                     scientificName={selectedScientificName}
+                    onNavigate={onNavigate ? (path) => {
+                        onNavigate(path);
+                        openAddress();
+                        void loadEvents();
+                    } : undefined}
                     onclose={() => { selectedSpecies = null; selectedScientificName = null; }}
                 />
             {/if}

@@ -1340,7 +1340,7 @@
 {#if selectedSpecies}
     <LazyModal loader={loadSpeciesDetailModal} onclose={closeSpecies}>
         {#snippet children(SpeciesDetailModal)}
-            {#if selectedSpecies}<SpeciesDetailModal speciesName={selectedSpecies} scientificName={selectedScientificName} ebirdSpeciesCode={selectedEbirdCode} ebirdNotableObservations={selectedNotableObservations} onclose={closeSpecies} />{/if}
+            {#if selectedSpecies}<SpeciesDetailModal speciesName={selectedSpecies} scientificName={selectedScientificName} ebirdSpeciesCode={selectedEbirdCode} ebirdNotableObservations={selectedNotableObservations} onNavigate={onnavigate} onclose={closeSpecies} />{/if}
         {/snippet}
     </LazyModal>
 {/if}

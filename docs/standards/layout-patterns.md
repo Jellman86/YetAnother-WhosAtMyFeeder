@@ -719,7 +719,10 @@ open on the same visit. Because it holds actions it is a `group` named for the v
 
 Every photograph is a link to the record of the capture it shows (`/events?event=…`, the destination
 the species dialog's own captures use), so a click, Enter or a tap opens that capture however old the
-visit is, and a visit the rankings do not name opens too. The species is reached from its rankings
+visit is, and a visit the rankings do not name opens too. Beneath its recent captures, a species
+dialog also links onward to Explorer filtered to that species (with `visitors=birds`) and, when
+opened from a Leaderboard row with camera visits, the Leaderboard's active window; species with no
+local visits omit the link. The species is reached from its rankings
 row, the pinned segment's **Open {species}** and the pop-out. The wall has one Tab stop and the arrow
 keys, Home and End move between visits. The pop-out is portalled, so Tab from the open visit carries
 focus into its actions, Shift+Tab from the first returns to the visit, Tab from the last carries on to

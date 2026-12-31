@@ -1,3 +1,5 @@
+import type { CustomDateRange } from '../utils/custom-date-range';
+
 /** The Leaderboard's time spans, as its span bar names them. */
 export type RowSpan = 'today' | 'day' | 'week' | 'month' | 'all' | 'custom';
 
@@ -6,6 +8,8 @@ export interface RowFigure {
     unit: 'visits' | 'detections';
     count: number;
     span: RowSpan;
+    /** Inclusive YYYY-MM-DD bounds when opened from a custom range. */
+    customRange?: CustomDateRange;
 }
 
 interface RankedRow {
@@ -23,7 +27,7 @@ interface RankedRow {
 export function rowFigureFor(
     rows: readonly RankedRow[],
     species: string | null,
-    view: { countsAreVisits: boolean; span: RowSpan | undefined },
+    view: { countsAreVisits: boolean; span: RowSpan | undefined; customRange?: CustomDateRange | null },
     scientificName: string | null = null
 ): RowFigure | null {
     const row = species === null
@@ -32,7 +36,11 @@ export function rowFigureFor(
             ?? rows.find((entry) => entry.species === species);
     // Without a span the figure has no window to name, so it is not repeated.
     if (!row || row.audio_only || !Number.isFinite(row.count) || view.span === undefined) return null;
-    return { unit: view.countsAreVisits ? 'visits' : 'detections', count: row.count, span: view.span };
+    const figure: RowFigure = { unit: view.countsAreVisits ? 'visits' : 'detections', count: row.count, span: view.span };
+    if (view.span === 'custom' && view.customRange) {
+        figure.customRange = view.customRange;
+    }
+    return figure;
 }
 
 /**

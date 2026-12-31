@@ -71,6 +71,12 @@
     import { whenNearViewport } from '../actions/near-viewport';
     import { pictureInLanguage } from '../utils/species-picture-cache';
 
+    type Props = {
+        onNavigate?: (path: string) => void;
+    };
+
+    let { onNavigate }: Props = $props();
+
     const PAGE_SIZE = 25;
 
     let changingVisibility = $state(false);
@@ -1624,7 +1630,7 @@
 {#if selectedSpecies}
     <LazyModal loader={loadSpeciesDetailModal} onclose={() => (selectedSpecies = null)}>
         {#snippet children(SpeciesDetailModal)}
-            {#if selectedSpecies}<SpeciesDetailModal speciesName={selectedSpecies.name} scientificName={selectedSpecies.scientificName} onclose={() => (selectedSpecies = null)} />{/if}
+            {#if selectedSpecies}<SpeciesDetailModal speciesName={selectedSpecies.name} scientificName={selectedSpecies.scientificName} {onNavigate} onclose={() => (selectedSpecies = null)} />{/if}
         {/snippet}
     </LazyModal>
 {/if}
