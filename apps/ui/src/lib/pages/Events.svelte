@@ -985,9 +985,7 @@
             return merged;
         });
         if (changed) {
-            // A capture that now waits in Needs your call has left the history listed here (#1389).
-            events = nextEvents.filter((event) => !waitsForOwner(event));
-            if (events.length !== nextEvents.length) scheduleReclassifyCompletionRefresh();
+            events = nextEvents;
             if (unconfirmed.size !== unconfirmedSinceVisitRead.size) unconfirmedSinceVisitRead = unconfirmed;
         }
     }
@@ -1040,6 +1038,8 @@
         if (change.own) {
             const view = { groupVisits, selectionMode, speciesFilter, taxonFilter, favoritesOnly, audioConfirmedOnly, multipleSpeciesOnly, ownerConfirmedOnly, showHidden };
             if (rereadsAfterRecordChange(view)) ownEditReread.schedule();
+            // Undoing a decision can send a capture back to Needs your call, so no list holds it (#1389).
+            else if (change.capture && waitsForOwner(change.capture)) ownEditReread.schedule();
             return;
         }
         if (gardenOnly) return;
@@ -1083,7 +1083,7 @@
             try {
                 const [capture] = await fetchEvents({ eventId: id, includeHidden: true, limit: 1, fields: 'list', requestKey: null });
                 const hidden = capture?.is_hidden === true;
-                noteLiveChange({ kind: capture && !hidden ? 'updated' : 'left', id, capture: capture ?? null, previous: row, at: row.detection_time, hidden, own: false });
+                noteLiveChange({ kind: capture && !hidden && !waitsForOwner(capture) ? 'updated' : 'left', id, capture: capture ?? null, previous: row, at: row.detection_time, hidden, own: false });
                 if (capture) mergeIntoRows((event) => (event.frigate_event === id ? capture : undefined));
             } catch (failure) {
                 live = noteUnknownChange(live);
@@ -3146,7 +3146,7 @@
                         />
                         {#if visit}<VisitCaptures {visit} window={captureWindow} onselect={(capture) => openCaptureOfVisit(capture, visit)} onplay={playClip} />{/if}
                         </div>
-                        {#if departed}<DepartedRecord row />{/if}
+                        {#if departed}<DepartedRecord row waiting={waitsForOwner(event)} />{/if}
                         </div>
                     {/if}
                 {/each}
@@ -3195,7 +3195,7 @@
                         matchedCalls={entry.matchedCalls}
                     />
                     </div>
-                    {#if departed}<DepartedRecord />{/if}
+                    {#if departed}<DepartedRecord waiting={waitsForOwner(event)} />{/if}
                     </div>
                     {/if}
                 {/each}

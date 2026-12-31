@@ -156,6 +156,7 @@
     "changed": "A lista pode ter mudado.",
     "hint": "A lista fica como está até você escolher esta opção.",
     "hint_first_page": "As novas capturas estão na primeira página. Esta página fica como está até você escolher esta opção.",
-    "record_left": "Esta captura foi ocultada ou excluída."
+    "record_left": "Esta captura foi ocultada ou excluída.",
+    "record_waits": "Esta captura agora espera em “Precisa da sua decisão”."
   }
 }

@@ -8,7 +8,7 @@ import {
 import { logger } from '../utils/logger';
 import { getErrorMessage, isTransientRequestError } from '../utils/error-handling';
 import { toLocalYMD } from '../utils/date-only';
-import { waitsForOwner } from '../utils/held-capture';
+import { startsWaiting, waitsForOwner } from '../utils/held-capture';
 import { isSameSpecies, namesAnotherSpecies } from '../utils/species-identity';
 import { StaleTracker } from '../utils/stale_tracker';
 import { refreshCoordinator } from './refresh_coordinator.svelte';
@@ -72,7 +72,7 @@ export interface ReclassificationProgress {
 
 /** One record's change, told as it happens to whatever shows a list of records. */
 export interface RecordChange {
-    /** `left`: it was hidden or deleted, so the ordinary lists no longer hold it. */
+    /** `left`: it was hidden or deleted, or now waits for the owner, so the ordinary lists no longer hold it. */
     kind: 'arrived' | 'updated' | 'left';
     id: string;
     /** The record as it is known now; null when only its leaving is. */
@@ -426,7 +426,7 @@ export class DetectionsStore {
         const previous = this.knownRecord(detection.frigate_event);
         this.insert(detection);
         this.tell({
-            kind: previous ? 'updated' : 'arrived',
+            kind: !previous ? 'arrived' : startsWaiting(previous, detection) ? 'left' : 'updated',
             id: detection.frigate_event,
             capture: this.knownRecord(detection.frigate_event),
             previous,
@@ -457,14 +457,15 @@ export class DetectionsStore {
     updateDetection(updated: Detection, options?: { fromSse?: boolean; movedToGarden?: boolean }) {
         const previous = this.knownRecord(updated.frigate_event);
         const applied = this.applyUpdate(updated, options);
-        const left = applied.is_hidden === true;
+        const hidden = applied.is_hidden === true;
+        const left = hidden || startsWaiting(previous, applied);
         this.tell({
             kind: left ? 'left' : 'updated',
             id: updated.frigate_event,
             capture: { ...previous, ...this.knownRecord(updated.frigate_event), ...(left ? applied : {}) },
             previous,
             at: applied.detection_time ?? previous?.detection_time ?? null,
-            hidden: left,
+            hidden,
             own: options?.fromSse !== true
         });
     }
@@ -496,7 +497,7 @@ export class DetectionsStore {
         if (this.movedToGarden?.frigate_event === effectiveUpdate.frigate_event) this.movedToGarden = null;
         if (waitsForOwner(effectiveUpdate)) {
             this.withhold(effectiveUpdate.frigate_event);
-            return;
+            return effectiveUpdate;
         }
 
         const index = this.detections.findIndex(d => d.frigate_event === effectiveUpdate.frigate_event);

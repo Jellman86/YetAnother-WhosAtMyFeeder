@@ -254,7 +254,8 @@ by itself, and an open record, your selection and your place are kept.
   to YA-WAMF dropped for a while. It reads the same page again.
 - A capture renamed, confirmed or checked elsewhere changes on the page where it is.
 - A capture hidden or deleted elsewhere is replaced by a note in the same place and leaves your
-  selection.
+  selection. So is one whose clip check names a species you [hold for
+  review](#always-hold-a-species-for-review): the note says it now waits in **Needs your call**.
 
 If the first page is empty, a matching capture appears on it without being asked for.
 

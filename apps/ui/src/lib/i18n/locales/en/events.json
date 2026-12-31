@@ -156,6 +156,7 @@
     "changed": "The list may have changed.",
     "hint": "The list stays as it is until you choose this.",
     "hint_first_page": "New captures are on the first page. This page stays as it is until you choose this.",
-    "record_left": "This capture was hidden or deleted."
+    "record_left": "This capture was hidden or deleted.",
+    "record_waits": "This capture now waits in Needs your call."
   }
 }

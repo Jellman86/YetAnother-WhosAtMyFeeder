@@ -257,8 +257,12 @@ test('a species saved twice in the list is shown once and leaves with one click'
     await expect.poll(() => server.held).toEqual([]);
 });
 
-test('a capture listed in Explorer leaves the page when the clip check finds a held species', async ({ page }) => {
+test('a capture listed in Explorer gives way to a note when the clip check finds a held species', async ({ page }) => {
     await feeder(page);
+    const reads: string[] = [];
+    page.on('request', (request) => {
+        if (/\/api\/(events|visits)(\?|$)/.test(request.url())) reads.push(request.url());
+    });
     await page.goto('/events?show=captures');
     const first = page.locator('[data-detection-card]').first();
     await expect(first).toBeVisible(READY);
@@ -268,11 +272,22 @@ test('a capture listed in Explorer leaves the page when the clip check finds a h
     });
     const cards = page.locator(`[data-detection-card="${String(listed.frigate_event)}"], [data-detection-card]:has([src*="${String(listed.frigate_event)}"])`);
     await expect(cards).toHaveCount(1);
+    const cardsBefore = await page.locator('[data-detection-card]').count();
+    const place = await first.boundingBox();
+    reads.length = 0;
     await page.evaluate((capture) => (window as unknown as { __emitStream: (payload: unknown) => number }).__emitStream({
         type: 'detection_updated',
         data: { ...capture, timestamp: capture.detection_time, camera: capture.camera_name, display_name: 'Purple Finch', held_for_review: true }
     }), listed);
-    await expect(cards).toHaveCount(0);
+    const note = page.locator('[data-explorer-departed]');
+    await expect(note).toHaveText('This capture now waits in Needs your call.');
+    await expect(cards).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Refresh list' })).toBeVisible();
+    // The other cards stay where they are, and the list is not read again until it is asked for.
+    expect(await note.boundingBox()).toEqual(place);
+    await page.waitForTimeout(1000);
+    expect(await page.locator('[data-detection-card]').count()).toBe(cardsBefore);
+    expect(reads).toEqual([]);
 });
 
 for (const theme of ['light', 'dark'] as const) {

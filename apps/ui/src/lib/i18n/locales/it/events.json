@@ -156,6 +156,7 @@
     "changed": "L’elenco potrebbe essere cambiato.",
     "hint": "L’elenco resta com’è finché non scegli questa azione.",
     "hint_first_page": "Le nuove acquisizioni sono nella prima pagina. Questa pagina resta com’è finché non scegli questa azione.",
-    "record_left": "Questa acquisizione è stata nascosta o eliminata."
+    "record_left": "Questa acquisizione è stata nascosta o eliminata.",
+    "record_waits": "Questa cattura attende ora in «Richiede una tua decisione»."
   }
 }

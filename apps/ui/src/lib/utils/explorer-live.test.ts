@@ -102,6 +102,14 @@ describe('what the page tells its reader', () => {
         expect(liveNotice(note(named))).toBe('new');
     });
 
+    it('says nothing of a capture that waits in Needs your call until it is released (#1389)', () => {
+        const waiting = capture('new', { held_for_review: true });
+        expect(liveFit(waiting, view())).toBe('no');
+        expect(liveNotice(note(arrival(waiting)))).toBe('none');
+        expect(liveNotice(note(change('updated', 'new', { capture: { ...waiting, score: 0.99 }, previous: waiting })))).toBe('none');
+        expect(liveNotice(note(change('updated', 'new', { capture: capture('new'), previous: waiting })))).toBe('new');
+    });
+
     it('stays quiet about an update to a match on another page', () => {
         const older = capture('older', { detection_time: '2026-12-30T09:00:00Z' });
         expect(liveNotice(note(change('updated', 'older', { capture: older, previous: older })))).toBe('none');

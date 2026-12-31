@@ -56,15 +56,19 @@ async def test_admitted_false_positive_keeps_photograph_and_sidecars(
     before = photograph.read_bytes()
     metadata = await cache.get_snapshot_metadata("owner-photo")
     if concurrent_tag:
-        original_hide = DetectionRepository.hide_detection
+        lock_for_write = DetectionRepository.lock_for_write
 
-        async def tag_then_hide(repo, event_id, **kwargs):
-            async with database() as owner_db:
-                await owner_db.execute("UPDATE detections SET manual_tagged = 1 WHERE frigate_event = ?", (event_id,))
-                await owner_db.commit()
-            return await original_hide(repo, event_id, **kwargs)
+        async def tag_then_lock(repo):
+            # The last moment another connection can write before the capture is hidden.
+            if not repo.db.in_transaction:
+                async with database() as owner_db:
+                    await owner_db.execute(
+                        "UPDATE detections SET manual_tagged = 1 WHERE frigate_event = 'owner-photo'"
+                    )
+                    await owner_db.commit()
+            await lock_for_write(repo)
 
-        monkeypatch.setattr(DetectionRepository, "hide_detection", tag_then_hide)
+        monkeypatch.setattr(DetectionRepository, "lock_for_write", tag_then_lock)
     classifier = MagicMock()
     classifier.classify_async_live = AsyncMock(side_effect=AssertionError("False positives do not need inference"))
     processor = module.EventProcessor(classifier)

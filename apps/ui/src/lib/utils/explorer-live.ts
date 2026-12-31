@@ -3,6 +3,7 @@ import type { DetectionVisit } from '../api/visits';
 import type { RecordChange } from '../stores/detections.svelte';
 import { isUnknownBirdLabel } from '../naming';
 import { withLiveFields } from './detection-sync';
+import { waitsForOwner } from './held-capture';
 import type { ExplorerDatePreset, ExplorerWindow } from './explorer-query';
 import { capturePlace, comparePlaces, visitPlace, type ListSort } from './rows-in-place';
 import { namesAnotherSpecies } from './species-identity';
@@ -82,6 +83,7 @@ export function liveFit(capture: Partial<Detection>, view: LiveView): LiveFit {
     if ((view.start !== null && at < view.start) || (view.end !== null && at > view.end)) return 'no';
     if (view.camera && capture.camera_name !== view.camera) return 'no';
     if (view.showHidden !== Boolean(capture.is_hidden)) return 'no';
+    if (waitsForOwner(capture)) return 'no';
     if (view.favoritesOnly && !capture.is_favorite) return 'no';
     if (view.audioConfirmedOnly && !capture.audio_confirmed) return 'no';
     if (view.ownerConfirmedOnly && !capture.manual_tagged) return 'no';
@@ -106,7 +108,7 @@ export interface LiveChanges {
     arrivals: ReadonlyMap<string, { sequence: number; certain: boolean }>;
     /** The last change that may have altered which rows the list holds, or how its visits are grouped. */
     changed: number | null;
-    /** Records on screen that were hidden or deleted. */
+    /** Records on screen that were hidden or deleted, or now wait for the owner. */
     left: ReadonlyMap<string, number>;
 }
 

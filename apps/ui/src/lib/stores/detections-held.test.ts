@@ -68,6 +68,19 @@ describe('a capture held for review and the open recent history (#1389)', () => 
         expect(other.totalToday).toBe(1);
     });
 
+    it('tells a list on screen that the capture left when it starts to wait, and once only', async () => {
+        const store = await openStore();
+        const heard: { kind: string; hidden: boolean }[] = [];
+        store.onRecordChange(({ kind, hidden }) => heard.push({ kind, hidden }));
+        store.addDetection({ ...finch, display_name: 'House Finch' });
+        store.updateDetection(waiting, { fromSse: true });
+        store.updateDetection({ ...waiting, video_classification_status: 'completed' }, { fromSse: true });
+        store.updateDetection({ ...finch, held_for_review: false }, { fromSse: true });
+        // A better frame can name it a held species too, for a list whose row this store does not hold.
+        store.addDetection(waiting);
+        expect(heard).toEqual(['arrived', 'left', 'updated', 'updated', 'left'].map((kind) => ({ kind, hidden: false })));
+    });
+
     it('keeps the waiting state for an open record, and forgets a hidden one', async () => {
         const store = await openStore();
         store.addDetection(waiting);
