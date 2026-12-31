@@ -1668,6 +1668,7 @@ async def delete_event(event_id: str, request: Request, auth: AuthContext = Depe
     lang = get_user_language(request)
     async with get_db() as db:
         repo = DetectionRepository(db)
+        await repo.lock_for_write()
         detection = await repo.get_by_frigate_event(event_id)
         if not detection:
             raise HTTPException(status_code=404, detail=i18n_service.translate("errors.detection_not_found", lang=lang))
@@ -3525,6 +3526,7 @@ async def bulk_delete_events(body: BulkDeleteRequest, auth: AuthContext = Depend
     async with get_db() as db:
         repo = DetectionRepository(db)
         for event_id in requested_ids:
+            await repo.lock_for_write()
             detection = await repo.get_by_frigate_event(event_id)
             if not detection:
                 missing_event_ids.append(event_id)

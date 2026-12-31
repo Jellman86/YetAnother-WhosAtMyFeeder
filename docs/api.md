@@ -1628,7 +1628,9 @@ stores it (parentheses included when the source writes them), or null when unrec
   `total_count` and `hourly_distribution` still count frames.
   The hour buckets of `hourly_visits` and `hourly_distribution` are hours in the same zone as
   `window=today` (see [Calendar days and `today`](#calendar-days-and-today)).
-- `GET /api/stats/detections/daily`
+- `GET /api/stats/detections/daily` A day that has lost captures, to cleanup or because Frigate
+  dropped the event, keeps the count it had: a held capture decided later is not added to it here,
+  though the Leaderboard and the timeline count it.
 - `GET /api/stats/detections/timeline` With day or month buckets, sealed days are counted from
   their daily totals (and compare lines from each species' totals, matched by catalogue
   identity), and `span=all` starts at the first sealed day (or the oldest capture Frigate lost) when that is older than every stored

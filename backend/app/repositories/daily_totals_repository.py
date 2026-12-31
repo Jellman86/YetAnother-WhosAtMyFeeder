@@ -15,8 +15,8 @@ twice. The contract:
 - Hiding, relabelling or deleting a capture by hand is the owner correcting the record. On a live
   day it changes the counts. A day is sealed as soon as an age cleanup starts removing its
   captures, and from then on a correction to one still stored on it does not change its totals.
-- The exception is a capture that waits for the owner, because it was in no total when its day was
-  sealed. ``sealed_day_repository`` keeps the day's totals in step with it.
+- The exception is a capture that was waiting for the owner when its day was sealed, because it was
+  in no total. ``sealed_day_repository`` keeps the day's totals in step with it.
 - A day is complete only if it began after tracking started, the instant the migration recorded.
 - Deleting all history deletes all of this with it.
 """
@@ -417,6 +417,7 @@ class DailyTotalsRepository(DetectionRepository):
                         (day.isoformat(), _stamp(now), 1 if complete else 0),
                     )
                     await self._write_day_totals(day, zone)
+                    await self._record_waiting_captures(day, zone)
                     sealed += 1
                 await self.db.commit()
             except BaseException:
@@ -479,6 +480,20 @@ class DailyTotalsRepository(DetectionRepository):
             )
         # Folded into the day's total, the lost captures' own records have done their job.
         await self.db.execute(f"DELETE FROM lost_captures WHERE {' AND '.join(lost_bounds)}", lost_params)
+
+    async def _record_waiting_captures(self, day: date, zone: tzinfo) -> None:
+        """Note the captures the day's totals leave out until the owner decides on them (#1389).
+
+        After the instance's time zone changes, a day can reach back over one already sealed. A capture
+        on both is counted on the first.
+        """
+        bounds, params = utc_window_conditions("d.detection_time", *day_bounds(day, zone), end_inclusive=False)
+        await self.db.execute(
+            f"""INSERT OR IGNORE INTO sealed_day_captures (detection_id, day, species_key)
+                SELECT d.id, ?, NULL FROM detections d
+                WHERE d.held_for_review = 1 AND {" AND ".join(bounds)}""",
+            [day.isoformat(), *params],
+        )
 
     async def _visits_opened_by_key(self, start: datetime, end: datetime) -> dict[str, int]:
         from app.repositories.visit_repository import VisitRepository

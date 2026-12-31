@@ -1443,10 +1443,19 @@ class DetectionRepository:
         await cursor.close()
         return int(row[0]) if row and row[0] is not None else 0
 
+    async def lock_for_write(self) -> None:
+        """Take the write lock, so that what is read next is still true when it is written.
+
+        The write that follows commits and lets go of it; returning the connection does too.
+        """
+        if not self.db.in_transaction:
+            await self.db.execute("BEGIN IMMEDIATE")
+
     async def _sealed_day_before(self, capture: int | str) -> "SealedDayCapture | None":
         """Call before any write that can publish, hold back or delete a capture (#1389).
 
-        Such a capture may be on a day whose totals are sealed; ``_sealed_day_after`` keeps them right.
+        A capture still waiting when its day's totals were sealed is in none of them; ``_sealed_day_after``
+        keeps them in step with it.
         """
         from app.repositories.sealed_day_repository import SealedDayRepository
 
@@ -3966,7 +3975,7 @@ class DetectionRepository:
         if inserted:
             if initial_label_source:
                 await self._record_initial_label_source(detection.frigate_event, initial_label_source)
-            if birdweather_report_due:
+            if birdweather_report_due and detection.held_for_review:
                 await self._note_birdweather_report_due(detection.frigate_event)
             await self.db.commit()
             return (True, False)
@@ -6930,13 +6939,29 @@ class DetectionRepository:
         await self.db.commit()
 
     async def refresh_daily_rollup(self, day: date) -> None:
-        """Rebuild one day's rollup, if it has been built, after captures joined or left the history."""
+        """Rebuild one day's rollup, if it has been built, after captures joined or left the history.
+
+        A day that has lost rows, to an age cleanup or because Frigate dropped the event, keeps the
+        rollup it has: built again from the rows left, it would forget the captures removed.
+        """
         latest = await self.get_latest_rollup_date()
-        if latest is None or day > latest:
+        if latest is None or day > latest or await self._rows_were_removed_from(day):
             return
         await self.db.execute("DELETE FROM species_daily_rollup WHERE rollup_date = ?", (day.isoformat(),))
         await self.upsert_daily_rollups(day, day)
         await self.db.commit()
+
+    async def _rows_were_removed_from(self, day: date) -> bool:
+        if not await self._table_exists("daily_totals_days"):
+            return False
+        # A rollup day is a UTC day, and a sealed day is a local one that can start up to 14 hours either side.
+        async with self.db.execute(
+            """SELECT EXISTS (SELECT 1 FROM daily_totals_days WHERE day BETWEEN date(?, '-1 day') AND date(?, '+1 day'))
+                   OR EXISTS (SELECT 1 FROM lost_captures WHERE date(detection_time) = ?)""",
+            (day.isoformat(),) * 3,
+        ) as cursor:
+            row = await cursor.fetchone()
+        return bool(row and row[0])
 
     async def _build_daily_rollup_rows(
         self,

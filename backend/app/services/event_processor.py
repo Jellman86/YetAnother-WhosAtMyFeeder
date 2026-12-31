@@ -1345,6 +1345,7 @@ class EventProcessor:
         try:
             async with get_db() as db:
                 repo = DetectionRepository(db)
+                await repo.lock_for_write()
                 before = await repo.get_by_frigate_event(frigate_event_id)
                 hidden = await repo.hide_detection(frigate_event_id, skip_manually_tagged=True)
                 if hidden:

@@ -132,8 +132,8 @@ from which day their counts come from daily totals.
 - A capture corrected or added after its day was sealed does not change that day's counts: a kept
   favourite re-tagged as another species still counts as the old one on the charts and the
   Leaderboard, and a capture backfilled into a sealed day is not counted.
-- The exception is a capture that was [held for review](#captures-held-for-review). It was in no
-  count when its day was sealed, so your decision adds it to that day's total once, under the name
+- The exception is a capture still [held for review](#captures-held-for-review) when its day was
+  sealed. It was in no count, so your decision adds it to that day's total once, under the name
   you gave it. Undoing the decision, or hiding or deleting the capture later, takes it out again.
   If cleanup has already removed the captures around it, it counts as a visit of its own.
 - Downgrading YA-WAMF below the release that added daily totals deletes them, and they cannot be

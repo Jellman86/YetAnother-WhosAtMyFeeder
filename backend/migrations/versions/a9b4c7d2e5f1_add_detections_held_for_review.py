@@ -13,8 +13,8 @@ confirms, renames or hides it. Existing captures get 0, so nothing already in hi
   whichever statement does it.
 - ``birdweather_report_due`` remembers that a held capture has not been reported to BirdWeather.
   BirdWeather counts every submission, so the report is claimed once, when the capture is released.
-- ``sealed_day_captures`` records how a sealed day's totals count a capture decided after that day
-  was sealed, so the decision counts it once and undoing the decision takes it out again.
+- ``sealed_day_captures`` lists the captures still held when their day's totals were sealed, and how
+  those totals now count each one. A decision made later counts it once, and undoing it takes it out.
 
 Downgrade restores the previous indexes and drops both columns and the table. A capture still waiting
 then reads as an ordinary one, as it would have without this feature; no capture and no daily total

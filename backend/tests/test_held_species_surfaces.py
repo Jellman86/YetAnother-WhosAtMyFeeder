@@ -780,6 +780,36 @@ class TestGuestPages:
         assert signals == {"waiting": [None], "published": [PUBLIC_HISTORY_NARROWED]}
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("how", ["delete", "bulk delete"])
+    async def test_a_guest_page_is_told_when_the_capture_was_confirmed_just_before_it_was_deleted(
+        self, feeder, monkeypatch, how
+    ):
+        """Whether guests could see it is read together with the delete, so no decision slips in between."""
+        await store("waiting", "Pine Siskin", held=True)
+        read = DetectionRepository.get_by_frigate_event
+        confirming: list[asyncio.Task[int]] = []
+
+        async def confirm() -> int:
+            async with get_db() as db:
+                cursor = await db.execute("UPDATE detections SET manual_tagged = 1 WHERE frigate_event = 'waiting'")
+                await db.commit()
+                return cursor.rowcount
+
+        async def read_while_it_is_confirmed(repo, event_id):
+            found = await read(repo, event_id)
+            if not confirming:
+                confirming.append(asyncio.create_task(confirm()))
+                await asyncio.wait(confirming, timeout=0.3)
+            return found
+
+        monkeypatch.setattr(DetectionRepository, "get_by_frigate_event", read_while_it_is_confirmed)
+        feeder.page.reset_mock()
+        await self._remove("waiting", how)
+        was_public = await confirming[0] == 1
+        signals = [guest_history_signal(call.args[0]) for call in feeder.page.await_args_list]
+        assert signals == ([PUBLIC_HISTORY_NARROWED] if was_public else [None])
+
+    @pytest.mark.asyncio
     async def test_undoing_a_decision_narrows_a_guest_page_only_when_the_capture_was_public(self, feeder):
         await store("waiting", "Pine Siskin", held=True)
         tokens = {"hidden": await hide("waiting", True)}
@@ -1028,12 +1058,94 @@ class TestSealedDays:
 
     @pytest.mark.asyncio
     async def test_captures_of_one_visit_count_as_one_visit(self, feeder):
-        await store("held-too", "Pine Siskin", minutes_ago=days_ago(40) + 0.5, held=True)
-        first = await decide("held", "Pine Siskin")
-        await decide("held-too", "Pine Siskin")
+        await store("one", "Pine Siskin", minutes_ago=days_ago(37), held=True)
+        await store("two", "Pine Siskin", minutes_ago=days_ago(37) + 0.5, held=True)
+        await clean_up_older_than(30)
+        first = await decide("one", "Pine Siskin")
+        await decide("two", "Pine Siskin")
         assert await all_time("Pine Siskin") == (2, 2, 2, 1)
-        await undo("held", first)
+        await undo("one", first)
         assert await all_time("Pine Siskin") == ONCE
+
+    @pytest.mark.asyncio
+    async def test_a_capture_added_again_after_its_day_was_sealed_is_never_counted_again(self, feeder):
+        """Frigate can keep an event longer than YA-WAMF does, so a backfill brings back one already counted."""
+        for _ in range(2):
+            await decide("held", "Pine Siskin")
+            assert await clean_up_older_than(30) == 1
+            assert await all_time("Pine Siskin") == ONCE
+            await store("held", "Pine Siskin", minutes_ago=days_ago(40), held=True)
+            assert await all_time("Pine Siskin") == ONCE
+        await decide("held", "House Finch")
+        assert await all_time("House Finch") == (2, 2, 2, 2)
+        assert await charted() == 3
+
+    @pytest.mark.asyncio
+    async def test_a_capture_waiting_on_two_sealed_days_is_counted_once(self, feeder, monkeypatch):
+        """After the instance's time zone changes, the next day sealed can reach back over the last one."""
+        noon = days_ago(34)
+        await store("early", "House Finch", minutes_ago=noon)
+        await store("waiting", "House Sparrow", minutes_ago=noon - 11 * 60, held=True)
+        assert await clean_up_older_than(33) == 1
+        monkeypatch.setenv("TZ", "Asia/Tokyo")
+        await store("late", "House Finch", minutes_ago=noon - 14 * 60)
+        assert await clean_up_older_than(32) == 1
+
+        await decide("waiting", "House Sparrow", shown="House Sparrow")
+        assert await all_time("House Sparrow") == ONCE
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("sealed_as", ["House Finch", None])
+    async def test_a_capture_first_held_after_the_seal_takes_nothing_from_another_bird(self, feeder, sealed_as):
+        """What its day counted it as is not known any more, so the day's totals stay as they were sealed."""
+        await store("sparrow", "House Sparrow", minutes_ago=days_ago(35) + 90, confirmed=True)
+        await store("kept", "House Finch", minutes_ago=days_ago(35))
+        async with get_db() as db:
+            await db.execute(
+                "INSERT INTO detection_favorites (detection_id) SELECT id FROM detections WHERE frigate_event = 'kept'"
+            )
+            await db.commit()
+        if sealed_as is None:
+            await hide("kept", True)
+        await clean_up_older_than(30)
+        if sealed_as is None:
+            await hide("kept", False)
+        sealed = await charted()
+        await DetectionService(MagicMock()).apply_video_result("kept", "House Sparrow", 0.95, 2)
+        await DetectionService(MagicMock()).apply_video_result("kept", "Pine Siskin", 0.99, 1)
+        assert (await stored("kept")).held_for_review is True
+        await decide("kept", "Pine Siskin")
+
+        assert await all_time("House Sparrow") == ONCE
+        assert await charted() == sealed
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("removed_by", ["cleanup", "frigate"])
+    async def test_a_decision_leaves_the_daily_counts_of_removed_captures_alone(self, feeder, removed_by):
+        """The daily rollup is built from rows. Once some of a day's are gone, building it again would lose them."""
+
+        async def daily() -> int:
+            async with client() as http:
+                return (await http.get("/api/stats/detections/daily?days=90")).json()["total_count"]
+
+        ago = days_ago(35 if removed_by == "cleanup" else 3)
+        await store("removed", "House Finch", minutes_ago=ago)
+        await store("waiting", "Pine Siskin", minutes_ago=ago, held=True)
+        async with get_db() as db:
+            await db.execute("DELETE FROM species_daily_rollup")
+            await db.commit()
+        before = await daily()
+        if removed_by == "cleanup":
+            assert await clean_up_older_than(30) == 1
+        else:
+            async with get_db() as db:
+                assert await DailyTotalsRepository(db).delete_lost_capture(
+                    "removed", zone=instance_timezone(), now=utc_naive_now()
+                )
+        token = await decide("waiting", "Pine Siskin")
+        assert await daily() == before
+        await undo("waiting", token)
+        assert await daily() == before
 
     @pytest.mark.asyncio
     async def test_ordinary_retention_applies_after_the_decision_and_keeps_the_count(self, feeder):
@@ -1061,7 +1173,8 @@ class TestSealedDays:
         assert await charted() == 2
 
     @pytest.mark.asyncio
-    async def test_undoing_a_decision_older_than_the_seal_takes_the_capture_out(self, feeder):
+    async def test_a_capture_decided_before_the_seal_stays_counted_once_however_often_it_is_undone(self, feeder):
+        """It was an ordinary capture when its day was sealed, and a sealed day does not follow those."""
         await store("recent", "Pine Siskin", minutes_ago=days_ago(20), held=True)
         token = await decide("recent", "Pine Siskin")
         async with get_db() as db:
@@ -1073,7 +1186,7 @@ class TestSealedDays:
         assert await all_time("Pine Siskin") == ONCE
 
         await undo("recent", token)
-        assert await all_time("Pine Siskin") == NONE
+        assert await all_time("Pine Siskin") == ONCE
         await decide("recent", "Pine Siskin")
         assert await all_time("Pine Siskin") == ONCE
 
