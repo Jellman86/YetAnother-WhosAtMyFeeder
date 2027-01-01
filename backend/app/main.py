@@ -45,6 +45,7 @@ from app.services.classifier_service import (
 )
 from app.services.event_processor import EventProcessor
 from app.services.media_cache import media_cache
+from app.services.database_upkeep import database_upkeep_service
 from app.services.media_storage_service import media_storage_service
 from app.services.full_visit_clip_service import full_visit_clip_service
 from app.services.archive_service import archive_service
@@ -794,6 +795,7 @@ async def lifespan(app: FastAPI):
             media_storage_service.start,
             fatal=False,
         )
+        await _run_lifecycle_phase(app, "database_upkeep_start", database_upkeep_service.start, fatal=False)
         await _run_lifecycle_phase(
             app,
             "high_quality_snapshot_start",
@@ -925,6 +927,7 @@ async def lifespan(app: FastAPI):
         await _run_lifecycle_phase(app, "mqtt_service_stop", mqtt_service.stop, fatal=False)
         await _run_lifecycle_phase(app, "notification_dispatcher_stop", notification_dispatcher.stop, fatal=False)
         await _run_lifecycle_phase(app, "camera_health_monitor_stop", camera_health_monitor.stop, fatal=False)
+        await _run_lifecycle_phase(app, "database_upkeep_stop", database_upkeep_service.stop, fatal=False)
         await _run_lifecycle_phase(app, "media_storage_stop", media_storage_service.stop, fatal=False)
         await _run_lifecycle_phase(app, "high_quality_snapshot_stop", high_quality_snapshot_service.stop, fatal=False)
         await _run_lifecycle_phase(app, "bird_scan_stop", bird_scan_service.stop, fatal=False)
