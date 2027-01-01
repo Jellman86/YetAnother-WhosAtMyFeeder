@@ -23,7 +23,7 @@
   import { setupWizardStore } from './lib/stores/setup_wizard.svelte';
   import { announceSettingsChanged, checkHealth, fetchEventClassificationStatus, invalidateClassifierStatus, setAuthErrorCallback } from './lib/api';
   import { isSystemStatus } from './lib/api/status';
-  import { systemStatusStore } from './lib/stores/system_status.svelte';
+  import { systemStatusStore, verdictFor } from './lib/stores/system_status.svelte';
   import { serverJobsStore } from './lib/stores/server_jobs.svelte';
   import { createStreamTicket } from './lib/api/auth';
   import { resolveStreamUrl } from './lib/app/stream-url';
@@ -915,6 +915,7 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
           {#snippet status(collapsed: boolean, summary: SummaryRequest | null)}
               <ConnectionStatus
                   birdnetEnabled={Boolean(settingsStore.birdnetEnabled)}
+                  audioUnlinked={verdictFor(systemStatusStore.snapshot, 'audio')?.cause === 'hearing_unlinked'}
                   {notificationsActive}
                   feed={liveFeedState(detectionsStore.connected, serviceConnectionsStore.connections)}
                   {collapsed}

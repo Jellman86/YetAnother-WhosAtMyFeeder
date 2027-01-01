@@ -29,7 +29,7 @@ describe('Sidebar hybrid refresh', () => {
         expect(connectionStatusSource).not.toContain('variant');
         // The rows and their words come from one tested mapping, never from the markup.
         expect(connectionStatusSource).toContain('const feedState = $derived(feedRow(feed));');
-        expect(connectionStatusSource).toContain('[feedState, audioRow(birdnetEnabled, feed), alertsRow(notificationsActive)]');
+        expect(connectionStatusSource).toContain('[feedState, audioRow(birdnetEnabled, feed, audioUnlinked), alertsRow(notificationsActive)]');
         // The Frigate events row says what was measured: the broker session, not only the page's stream.
         expect(statusMappingSource).toContain("text('feed_live'");
         expect(statusMappingSource).toContain("text('feed_broker_down'");

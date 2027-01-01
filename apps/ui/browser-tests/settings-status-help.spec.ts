@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { HEALTHY_CONNECTIONS, replayFeeder, settled } from './accessibility-mock';
+import { HEALTHY_CONNECTIONS, replayedStatus, replayFeeder, settled } from './accessibility-mock';
 
 /**
  * The status column beside the settings says what each connection is for and its cause in words,
@@ -115,5 +115,64 @@ test.describe('above the settings on a phone', () => {
         await expect(top.locator('[data-section-status-test]')).toHaveCount(0);
         await expect(top.locator('[data-section-status-item="frigate"] [data-section-status-cause]')).toHaveCount(0);
         expect(errors).toEqual([]);
+    });
+});
+
+// Calls arrive from BirdNET-Go and no camera has a microphone: worded everywhere the audio status is, and never an issue (#1397).
+test.describe('when calls arrive but no camera is linked', () => {
+    async function openUnlinked(page: Page, path: string): Promise<void> {
+        const status = replayedStatus({ '/api/diagnostics/connections': HEALTHY_CONNECTIONS }) as { subsystems: { key: string }[] };
+        const subsystems = [...status.subsystems.filter((verdict) => verdict.key !== 'audio'), { key: 'audio', state: 'ok', cause: 'hearing_unlinked' }];
+        await replayFeeder(page, 'light', {
+            '/api/diagnostics/connections': HEALTHY_CONNECTIONS,
+            '/api/status': { ...status, subsystems }
+        });
+        // A page stream that stays open, so the sidebar may claim what the connections measured.
+        await page.addInitScript(() => {
+            class OpenEventSource extends EventTarget {
+                static readonly CONNECTING = 0;
+                static readonly OPEN = 1;
+                static readonly CLOSED = 2;
+                readyState = 1;
+                onopen: ((event: Event) => void) | null = null;
+                onmessage: ((event: MessageEvent) => void) | null = null;
+                onerror: ((event: Event) => void) | null = null;
+                constructor() {
+                    super();
+                    setTimeout(() => {
+                        this.onopen?.(new Event('open'));
+                        this.onmessage?.(new MessageEvent('message', { data: JSON.stringify({ type: 'connected' }) }));
+                    }, 0);
+                }
+                close(): void {
+                    this.readyState = 2;
+                }
+            }
+            (window as unknown as { EventSource: unknown }).EventSource = OpenEventSource;
+        });
+        await page.goto(path);
+    }
+
+    test('the sidebar, About and the Integrations settings all say so', async ({ page }) => {
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await openUnlinked(page, '/settings/integrations');
+        await expect(item(page, 'audio')).toContainText('no camera linked', { timeout: 15_000 });
+        await expect(item(page, 'audio').locator('[data-section-status-cause]')).toHaveText(
+            'Calls arrive from BirdNET-Go, but no camera is linked to a microphone, so they cannot confirm a visit. Link one under “BirdNET source mapping”.'
+        );
+        await expect(column(page)).not.toContainText('hearing_unlinked');
+        const row = page.locator('[data-sidebar-status-card] [data-status-row="audio"]');
+        await expect(row.locator('[data-status-state]')).toHaveText('No camera linked', { timeout: 15_000 });
+        await expect(row).toHaveAttribute('data-status-tone', 'neutral');
+        await expect(page.locator('[data-sidebar-status-link]')).toHaveAttribute('data-health-attention', 'false');
+
+        await page.goto('/about');
+        await expect(page.getByText('No camera linked')).toHaveCount(2, { timeout: 15_000 });
+    });
+
+    test('a phone explains it above the settings too', async ({ page }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await openUnlinked(page, '/settings/integrations');
+        await expect(page.locator('[data-settings-section-status="top"] [data-section-status-item="audio"] [data-section-status-cause]')).toBeVisible({ timeout: 15_000 });
     });
 });

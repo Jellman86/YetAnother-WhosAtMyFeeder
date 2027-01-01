@@ -66,8 +66,11 @@ export function feedRow(feed: LiveFeedState): StatusRow {
     return { id: 'feed', label: FEED_LABEL, ...FEED_STATES[feed] };
 }
 
-/** Audio detections arrive through the broker, so only a measured broker session is "Listening". */
-export function audioRow(enabled: boolean, feed: LiveFeedState): StatusRow {
+/**
+ * Audio detections arrive through the broker, so only a measured broker session is "Listening".
+ * `unlinked` is the owner's measured status saying calls arrive but no camera has a microphone.
+ */
+export function audioRow(enabled: boolean, feed: LiveFeedState, unlinked = false): StatusRow {
     if (!enabled) {
         return {
             id: 'audio',
@@ -75,6 +78,15 @@ export function audioRow(enabled: boolean, feed: LiveFeedState): StatusRow {
             tone: 'neutral',
             state: text('state_off', 'Off'),
             detail: text('audio_off', 'Audio analysis is off')
+        };
+    }
+    if ((feed === 'live' || feed === 'frigate_down') && unlinked) {
+        return {
+            id: 'audio',
+            label: AUDIO_LABEL,
+            tone: 'neutral',
+            state: text('state_no_camera_linked', 'No camera linked'),
+            detail: text('audio_no_camera_linked', 'Calls arrive from BirdNET-Go, but no camera is linked to a microphone, so they cannot confirm a visit')
         };
     }
     if (feed === 'live' || feed === 'frigate_down') {

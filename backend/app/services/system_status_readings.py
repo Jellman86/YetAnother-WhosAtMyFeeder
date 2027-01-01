@@ -22,7 +22,7 @@ from app.services.error_diagnostics import error_diagnostics_history
 from app.services.frigate_camera_health import read_camera_health
 from app.services.jobs_snapshot import build_jobs_snapshot
 from app.services.service_connections import collect_service_connections
-from app.services.system_status import SystemStatusInputs
+from app.services.system_status import audio_reaches_a_camera, SystemStatusInputs
 from app.services.system_telemetry import system_telemetry_history
 from app.utils.diagnostic_redaction import configured_secrets, redact_connection_error
 
@@ -155,6 +155,9 @@ class SystemStatusReadings:
             notification_channels_enabled=enabled_notification_channels(),
             notification_dropped_jobs=int(dispatcher.get("dropped_jobs") or 0),
             birdnet_enabled=bool(settings.frigate.birdnet_enabled),
+            audio_reaches_a_camera=audio_reaches_a_camera(
+                settings.frigate.camera_audio_mapping, settings.frigate.camera
+            ),
             event_pipeline=event_pipeline,
             db_pool_degraded=self._db_pool_degraded(),
             startup_warning_count=self._startup_warning_count(),

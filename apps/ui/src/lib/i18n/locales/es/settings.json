@@ -332,6 +332,9 @@
       },
       "finder": {
         "not_downloaded": "no descargado"
+      },
+      "audio": {
+        "hearing_unlinked": "ninguna cámara vinculada"
       }
     },
     "purpose": {
@@ -380,6 +383,7 @@
       },
       "audio": {
         "hearing": "Han llegado cantos de BirdNET-Go desde que arrancó YA-WAMF.",
+        "hearing_unlinked": "Llegan cantos de BirdNET-Go, pero ninguna cámara tiene un micrófono vinculado, así que no pueden confirmar una visita. Vincula una en «Mapeo de sensores».",
         "nothing_heard": "No ha llegado ningún canto desde que arrancó YA-WAMF. Puede que BirdNET-Go aún no haya oído nada.",
         "broker_down": "Los cantos llegan por MQTT, y el broker no está conectado.",
         "disabled": "El audio está apagado."

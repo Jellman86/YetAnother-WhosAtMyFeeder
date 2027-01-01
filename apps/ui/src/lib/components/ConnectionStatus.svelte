@@ -6,6 +6,7 @@
 
     let {
         birdnetEnabled = false,
+        audioUnlinked = false,
         notificationsActive = null,
         feed = 'reconnecting',
         collapsed = false,
@@ -13,6 +14,8 @@
         summary = null
     }: {
         birdnetEnabled?: boolean;
+        /** The owner's status says calls arrive but no camera has a microphone. A guest is never told. */
+        audioUnlinked?: boolean;
         /** Null when unread, as for a guest: the row is left out rather than guessed. */
         notificationsActive?: boolean | null;
         /** What the Frigate events row may claim: only a measured broker session makes it live. */
@@ -36,7 +39,7 @@
 
     const feedState = $derived(feedRow(feed));
     const rows = $derived(
-        [feedState, audioRow(birdnetEnabled, feed), alertsRow(notificationsActive)].filter(
+        [feedState, audioRow(birdnetEnabled, feed, audioUnlinked), alertsRow(notificationsActive)].filter(
             (row): row is StatusRow => row !== null
         )
     );

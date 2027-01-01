@@ -67,6 +67,10 @@ A named camera without a mapping does not receive audio from another source. Use
 deliberately want any source to correlate with that camera; a blank or missing mapping is not a
 wildcard.
 
+While calls arrive and no watched camera is linked, the sidebar's **Audio** row, About and the Status
+beside the Integrations settings say **No camera linked**. The listening history still works; calls just
+cannot confirm a visit until a camera is linked.
+
 For cameras with microphones, BirdNET-Go supports multiple named RTSP audio sources. Enable audio
 in each camera (AAC is the most interoperable choice), add and test each RTSP stream in BirdNET-Go,
 and give it a name that matches the corresponding Frigate camera where practical. Link each camera

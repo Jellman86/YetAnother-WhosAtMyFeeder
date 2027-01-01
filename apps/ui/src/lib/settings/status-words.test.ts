@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { PUBLISHED_LOCALES } from '../i18n/languages';
-import { showsCause, statusCauseKey, statusCauses, statusStateKey } from './status-words';
+import { showsCause, statusCauseKey, statusCauses, statusStateKey, statusTone } from './status-words';
 
 describe('the words of a status chip', () => {
     it('says a missing model and a finder to download in their own words, as the Models line does', () => {
@@ -12,6 +12,21 @@ describe('the words of a status chip', () => {
         expect(statusStateKey('classifier', { state: 'error', cause: 'runtime_failed' })).toBe('settings.status.state.error');
         expect(statusStateKey('finder', { state: 'degraded', cause: 'cpu_fallback' })).toBe('settings.status.state.degraded');
         expect(statusStateKey('mqtt', null)).toBe('settings.status.state.unknown');
+    });
+});
+
+describe('the colour of a status chip', () => {
+    it('is green only for a part that works with nothing left out', () => {
+        expect(statusTone('audio', { state: 'ok', cause: 'hearing' })).toBe('ok');
+        expect(statusTone('audio', { state: 'ok', cause: 'hearing_unlinked' })).toBe('neutral');
+        expect(statusStateKey('audio', { state: 'ok', cause: 'hearing_unlinked' })).toBe('settings.status.cause.audio.hearing_unlinked');
+    });
+
+    it('follows the state for every other verdict', () => {
+        expect(statusTone('finder', { state: 'degraded', cause: 'not_downloaded' })).toBe('attention');
+        expect(statusTone('classifier', { state: 'error', cause: 'model_missing' })).toBe('fail');
+        expect(statusTone('audio', { state: 'off', cause: 'disabled' })).toBe('neutral');
+        expect(statusTone('mqtt', null)).toBe('neutral');
     });
 });
 
@@ -49,10 +64,15 @@ describe('a status cause in words', () => {
 
 describe('when the column words a cause', () => {
     it('never from a stale reading, and above the settings only for a part that needs a look', () => {
-        expect(showsCause({ state: 'ok' }, { detailed: true, stale: false })).toBe(true);
-        expect(showsCause({ state: 'error' }, { detailed: true, stale: true })).toBe(false);
-        expect(showsCause({ state: 'error' }, { detailed: false, stale: true })).toBe(false);
-        expect(showsCause({ state: 'ok' }, { detailed: false, stale: false })).toBe(false);
-        expect(showsCause({ state: 'degraded' }, { detailed: false, stale: false })).toBe(true);
+        expect(showsCause('frigate', { state: 'ok', cause: 'reachable' }, { detailed: true, stale: false })).toBe(true);
+        expect(showsCause('frigate', { state: 'error', cause: 'unreachable' }, { detailed: true, stale: true })).toBe(false);
+        expect(showsCause('frigate', { state: 'error', cause: 'unreachable' }, { detailed: false, stale: true })).toBe(false);
+        expect(showsCause('frigate', { state: 'ok', cause: 'reachable' }, { detailed: false, stale: false })).toBe(false);
+        expect(showsCause('frigate', { state: 'degraded', cause: 'cameras_offline' }, { detailed: false, stale: false })).toBe(true);
+    });
+
+    it('above the settings too when the chip says more than "working"', () => {
+        expect(showsCause('audio', { state: 'ok', cause: 'hearing_unlinked' }, { detailed: false, stale: false })).toBe(true);
+        expect(showsCause('audio', { state: 'ok', cause: 'hearing' }, { detailed: false, stale: false })).toBe(false);
     });
 });
