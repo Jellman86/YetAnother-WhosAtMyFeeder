@@ -144,3 +144,59 @@ def test_presence_attachment_copies_and_prefers_the_strongest_matching_box():
     assert result[0]["crop_confidence"] == 0.8
     assert "crop_confidence" not in whole
     assert result[0] is not whole
+
+
+def _doubtful_crop(**changes):
+    return {
+        "source_mode": "model_crop",
+        "crop_confidence": 0.041,
+        "classifier_label": "Parus major",
+        "classifier_score": 0.24,
+        **changes,
+    }
+
+
+@pytest.mark.parametrize(
+    "changes,expected",
+    [
+        ({}, True),
+        ({"crop_confidence": 0.25}, False),
+        ({"crop_confidence": None}, False),
+        ({"crop_confidence": float("nan")}, False),
+        ({"source_mode": "frigate_hint_crop"}, False),
+        ({"source_mode": "full_frame"}, False),
+    ],
+)
+def test_only_a_crop_the_bird_finder_measured_and_doubted_needs_recognising(changes, expected):
+    from app.services.photo_presence import is_doubtful_crop
+
+    assert is_doubtful_crop(_doubtful_crop(**changes)) is expected
+
+
+@pytest.mark.parametrize(
+    "label,score,expected",
+    [
+        # Crops of fat, seeds and a feeder edge from #1394: the model abstained, however surely.
+        ("Unknown", 0.909, False),
+        ("Unknown", 0.776, False),
+        ("background", 0.95, False),
+        # The same birdbath ornament read as a seal, and as a bird only by chance.
+        ("Halichoerus grypus", 0.15, False),
+        ("Parus major", 0.17, False),
+        ("Thamnophis sirtalis", 0.55, False),
+        # Real birds the finder scored 0.02 to 0.05.
+        ("Parus major", 0.24, True),
+        ("Parus major", 0.98, True),
+        # A confident read of another animal is a visitor, not an empty crop.
+        ("Sciurus carolinensis", 0.86, True),
+        # Never read is not the same as nothing there.
+        (None, 0.0, True),
+        ("Parus major", None, True),
+        ("Parus major", float("nan"), True),
+    ],
+)
+def test_a_doubtful_crop_needs_the_species_model_to_recognise_something(label, score, expected):
+    from app.services.photo_presence import shows_recognised_visitor
+
+    candidate = _doubtful_crop(classifier_label=label, classifier_score=score)
+    assert shows_recognised_visitor(candidate, threshold=0.6, names_bird=lambda name: name == "Parus major") is expected

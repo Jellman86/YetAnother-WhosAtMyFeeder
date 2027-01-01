@@ -1156,6 +1156,11 @@ Guest responses and list projections omit all three.
   the photo YA-WAMF classified; Frigate is asked only when YA-WAMF holds none.
 - `GET /api/frigate/{event_id}/snapshot/status` (owner; reports the effective best-available policy)
 - `GET /api/frigate/{event_id}/snapshot/candidates` (owner)
+  - `candidates` leaves out a `model_crop` in which neither model recognised a visitor: its
+    `crop_confidence` is below 0.25 and the species model abstained or named nothing it could rely
+    on ([the exact rule](features/model-accuracy.md)). The current photo, every protected choice and
+    the crop of a counted bird are always included. The crops left out stay stored as evidence, and
+    their image routes still work.
   - `current_candidate_id` identifies the saved candidate. `as_recorded_current` is true when
     the original photo is in use. When the current choice is uncertain, the ID is null and
     `as_recorded_current` is false. `current_source` describes provenance and can be shared by

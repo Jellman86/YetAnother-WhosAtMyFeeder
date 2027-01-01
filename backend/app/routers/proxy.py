@@ -27,7 +27,9 @@ from app.services.frigate_client import frigate_client
 from app.services.high_quality_snapshot_service import high_quality_snapshot_service
 from app.services.photo_choice_actions import photo_choice_lock
 from app.services.photo_choice_membership import PhotoChoiceNotFound, PhotoChoiceRequestError, resolve_photo_choice
+from app.services.photo_presence import is_doubtful_crop
 from app.services.saved_photo_identity import SavedPhoto, resolve_saved_photo
+from app.services.unrecognised_crops import unrecognised_crop_ids
 from app.services.i18n_service import i18n_service
 from app.services.review_decision_undo import record_counted_bird_sync
 from app.utils.language import get_user_language
@@ -455,7 +457,25 @@ async def _read_snapshot_candidate_listing(event_id: str) -> SnapshotCandidateLi
     source, saved_photo = await _saved_photo(event_id, candidates)
     async with get_db() as db:
         as_recorded_dismissed = await DetectionRepository(db).is_as_recorded_dismissed(event_id)
-    return SnapshotCandidateListing(candidates, source, saved_photo, as_recorded_dismissed)
+    offered = await _offered_photo_choices(event_id, candidates, saved_photo)
+    return SnapshotCandidateListing(offered, source, saved_photo, as_recorded_dismissed)
+
+
+async def _offered_photo_choices(event_id: str, candidates: list[dict], saved_photo: SavedPhoto) -> list[dict]:
+    """Leave out crops with no recognised visitor, except ones in use as the photo or for a counted bird."""
+    if not any(is_doubtful_crop(candidate) for candidate in candidates):
+        return candidates
+    async with get_db() as db:
+        detection = await DetectionRepository(db).get_by_frigate_event(event_id)
+        counted = {bird["candidate_id"] for bird in await BirdObservationRepository(db).list_for_event(event_id)}
+    names = (
+        [detection.display_name, detection.category_name, detection.scientific_name, detection.common_name]
+        if detection
+        else []
+    )
+    left_out = await unrecognised_crop_ids(candidates, visit_species=names)
+    left_out -= counted | saved_photo.protected_candidate_ids | {saved_photo.candidate_id}
+    return [candidate for candidate in candidates if candidate["candidate_id"] not in left_out]
 
 
 async def _build_snapshot_candidates_response(

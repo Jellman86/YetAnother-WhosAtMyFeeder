@@ -1,10 +1,15 @@
 """Object-location evidence is separate from species confidence."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 import math
 from typing import Any
 
+from app.utils.canonical_species import should_hide_species_label
+
 MIN_PHOTO_DETECTOR_CONFIDENCE = 0.25
+# In crops the bird finder doubted on a live feeder, a bird's name scored below this was usually an
+# object in view; at or above it, all but a few of the crops did hold a bird (#1394).
+MIN_RECOGNISED_BIRD_SCORE = 0.2
 
 DETECTOR_PHOTO_STRATEGY = "detector_supported"
 
@@ -111,3 +116,34 @@ def _usable_confidence(confidence: object) -> bool:
 def has_confident_photo_species(candidate: Mapping[str, Any], *, threshold: float) -> bool:
     score = candidate.get("classifier_score")
     return type(score) in {int, float} and math.isfinite(score) and max(0.6, threshold) <= score <= 1.0
+
+
+def is_doubtful_crop(candidate: Mapping[str, Any]) -> bool:
+    """Whether the bird finder proposed this crop without being sure enough that it holds a bird."""
+    confidence = candidate.get("crop_confidence")
+    return (
+        candidate.get("source_mode") == "model_crop"
+        and type(confidence) in {int, float}
+        and math.isfinite(confidence)
+        and confidence < MIN_PHOTO_DETECTOR_CONFIDENCE
+    )
+
+
+def shows_recognised_visitor(
+    candidate: Mapping[str, Any], *, threshold: float, names_bird: Callable[[str], bool]
+) -> bool:
+    """Whether the species model recognised a visitor in a crop the bird finder doubted.
+
+    The finder misses real birds, so its doubt alone never rules a crop out. A model that knows more
+    than birds names leaves and ornaments as plants or reptiles, so a modest score counts only for a
+    bird's name. A crop that was never read is unmeasured, not empty, and is kept.
+    """
+    label = str(candidate.get("classifier_label") or "").strip()
+    score = candidate.get("classifier_score")
+    if not label or type(score) not in {int, float} or not math.isfinite(score):
+        return True
+    if should_hide_species_label(label):
+        return False
+    return has_confident_photo_species(candidate, threshold=threshold) or (
+        score >= MIN_RECOGNISED_BIRD_SCORE and names_bird(label)
+    )
