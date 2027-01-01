@@ -10,7 +10,7 @@ catalogue and eBird name store. Both are local files, read once per page.
 """
 
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from typing import Iterable, Optional
 
 import structlog
@@ -24,16 +24,31 @@ from app.services.species_catalog_resolver import species_catalog_resolver
 from app.services.species_names import SpeciesLanguageNames, normalize_language, species_name_lookup
 from app.services.taxonomy.taxonomy_service import taxonomy_service
 from app.utils.heard_only_names import name_from_scientific_name, species_named_by
+from app.utils.sqlite_names import NAMES_PER_READ, sqlite_lower
 
 log = structlog.get_logger()
 
 
-async def _resolve_taxa_id(
-    db: aiosqlite.Connection,
-    scientific: str | None,
-    species: str | None,
-) -> int | None:
-    """Resolve a taxa_id from whatever identifier we have.
+async def _taxa_by_common_name(db: aiosqlite.Connection, table: str, names: set[str]) -> dict[str, int]:
+    """The taxon of each name in one table of common names, by the name as `sqlite_lower` folds it."""
+    wanted = sorted({sqlite_lower(name) for name in names})
+    found: dict[str, int] = {}
+    for offset in range(0, len(wanted), NAMES_PER_READ):
+        chunk = wanted[offset : offset + NAMES_PER_READ]
+        async with db.execute(
+            f"SELECT LOWER(common_name), taxa_id FROM {table}"
+            f" WHERE LOWER(common_name) IN ({','.join('?' * len(chunk))}) AND taxa_id IS NOT NULL ORDER BY rowid",
+            chunk,
+        ) as cursor:
+            async for name, taxa_id in cursor:
+                found.setdefault(name, int(taxa_id))
+    return found
+
+
+async def _resolve_taxa_ids(
+    db: aiosqlite.Connection, keys: Collection[tuple[str, str]]
+) -> dict[tuple[str, str], int | None]:
+    """Resolve each (scientific, species) pair to a taxa_id from whatever identifier it has.
 
     Order of preference:
       1. `scientific` looks like a real Latin scientific name and the
@@ -47,51 +62,28 @@ async def _resolve_taxa_id(
          localised name during a prior visual classification of the same
          species).
 
-    Returns the resolved taxa_id, or None if no path yields one. Returning
-    None means we fall back to the stored species string verbatim.
+    A pair maps to None if no path yields a taxon, and its stored species string is shown
+    verbatim. Every step reads for the whole page at once, so the connection is held for a few
+    reads however many species were heard (#1399). Nothing here calls out to iNaturalist.
     """
-    scientific = (scientific or "").strip()
-    species = (species or "").strip()
-
-    if scientific:
+    resolved: dict[tuple[str, str], int | None] = dict.fromkeys(keys)
+    try:
+        by_scientific = await taxonomy_service.cached_taxa_ids(db, {scientific for scientific, _ in keys if scientific})
+        resolved = {key: by_scientific.get(key[0]) for key in keys}
+    except Exception as exc:
+        log.warning("Audio taxonomy cache lookup failed", error=str(exc))
+    for table in ("taxonomy_cache", "taxonomy_translations"):
+        unresolved = [key for key, taxa_id in resolved.items() if not taxa_id and key[1]]
+        if not unresolved:
+            break
         try:
-            taxonomy = await taxonomy_service._query_cache(db, scientific)
+            by_common = await _taxa_by_common_name(db, table, {species for _, species in unresolved})
         except Exception as exc:
-            log.warning("Audio taxonomy cache lookup failed", scientific=scientific, error=str(exc))
-            taxonomy = None
-        if taxonomy and taxonomy.get("taxa_id"):
-            return int(taxonomy["taxa_id"])
-
-    if not species:
-        return None
-
-    # Fall back to matching by stored species text. The stored value may be
-    # in *any* language depending on how BirdNET-Go was configured at
-    # ingest time. We never call out to iNaturalist here — only consult
-    # already-populated tables — so this is cheap enough to run per request.
-    try:
-        async with db.execute(
-            "SELECT taxa_id FROM taxonomy_cache WHERE LOWER(common_name) = LOWER(?) AND taxa_id IS NOT NULL LIMIT 1",
-            (species,),
-        ) as cursor:
-            row = await cursor.fetchone()
-        if row and row[0]:
-            return int(row[0])
-    except Exception as exc:
-        log.warning("Audio taxonomy_cache common-name lookup failed", species=species, error=str(exc))
-
-    try:
-        async with db.execute(
-            "SELECT taxa_id FROM taxonomy_translations WHERE LOWER(common_name) = LOWER(?) LIMIT 1",
-            (species,),
-        ) as cursor:
-            row = await cursor.fetchone()
-        if row and row[0]:
-            return int(row[0])
-    except Exception as exc:
-        log.warning("Audio taxonomy_translations lookup failed", species=species, error=str(exc))
-
-    return None
+            log.warning("Audio common-name lookup failed", table=table, error=str(exc))
+            continue
+        for key in unresolved:
+            resolved[key] = by_common.get(sqlite_lower(key[1]))
+    return resolved
 
 
 async def _identities_for(
@@ -108,7 +100,7 @@ async def _identities_for(
     keys = {((d.get("scientific_name") or "").strip(), (d.get("species") or "").strip()) for d in detections}
 
     async def resolve_all(conn: aiosqlite.Connection) -> dict[tuple[str, str], tuple[int | None, str | None]]:
-        taxa = {key: await _resolve_taxa_id(conn, key[0], key[1]) for key in keys}
+        taxa = await _resolve_taxa_ids(conn, keys)
         by_taxa, by_sci = (
             await load_manual_common_name_overrides(
                 conn, taxa_ids=taxa.values(), scientific_names=(scientific for scientific, _ in keys)
@@ -321,7 +313,8 @@ async def localize_audio_species_name(
             log.warning("Audio scientific_name lookup failed", species=comname, error=str(exc))
             row = None
         scientific = row[0].strip() if row and row[0] else None
-        taxa_id = await _resolve_taxa_id(conn, scientific, comname)
+        key = (scientific or "", comname.strip())
+        taxa_id = (await _resolve_taxa_ids(conn, [key]))[key]
         by_taxa, by_sci = await load_manual_common_name_overrides(
             conn, taxa_ids=[taxa_id], scientific_names=[scientific]
         )
