@@ -111,6 +111,7 @@ describe('the Dashboard\'s Today (#1097)', () => {
         // Each loader that notices midnight passed rolls the whole desk over instead of failing.
         expect(dashboardSource.match(/if \(e instanceof DayTurnedError\) \{ rollOverIfNewDay\(\); return; \}/g)).toHaveLength(5);
         expect(statsApiSource).toContain('`${API_BASE}/stats/daily-summary?window=${window}`');
+        expect(statsApiSource).toContain('apiFetchJson');
         expect(eventsApiSource).toContain("&window=${options.window ?? 'rolling'}");
     });
 
@@ -119,6 +120,9 @@ describe('the Dashboard\'s Today (#1097)', () => {
         const midnight = between(dashboardSource, "if (windowChoice !== 'today') return;\n        void dayTurn;", 'return () => clearTimeout(timer);');
         expect(midnight).toContain('setTimeout(() => untrack(rollOverIfNewDay), msUntilNextLocalMidnight(new Date()) + 1000);');
         const rollOver = between(dashboardSource, 'function rollOverIfNewDay(): void {', '\n    }');
+        expect(dashboardSource).toContain('const refreshDeskFigures = createTrailingDebounce(');
+        expect(dashboardSource).toContain('refreshDeskFigures.schedule();');
+        expect(dashboardSource).not.toContain('const timeout = setTimeout(() => { void loadSummary(); loadSpeciesChecks(); }, DETECTION_REFRESH_DEBOUNCE_MS);');
         expect(rollOver).toContain("deskWindowStart('today', new Date()) === readingDay) return;");
         expect(rollOver).toContain('rereadDesk();');
         expect(between(dashboardSource, 'function rereadDesk(): void {', '\n    }')).toContain("readingDay = deskWindowStart('today', new Date());");

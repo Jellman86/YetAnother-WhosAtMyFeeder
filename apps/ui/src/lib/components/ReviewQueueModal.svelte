@@ -332,7 +332,7 @@
 
     let candidateReadEpoch = 0;
 
-    async function loadCandidates(eventId: string, isCancelled: () => boolean): Promise<void> {
+    async function loadCandidates(eventId: string, isCancelled: () => boolean, signal: AbortSignal): Promise<void> {
         const requestEpoch = ++candidateReadEpoch;
         const parentIdentity = untrack(() => countedParentIdentity);
         const isCurrent = () => requestEpoch === candidateReadEpoch && !isCancelled()
@@ -340,7 +340,7 @@
         if (!isCurrent()) return;
         cropLoading = true;
         try {
-            const response = await fetchSnapshotCandidates(eventId);
+            const response = await fetchSnapshotCandidates(eventId, signal);
             if (!isCurrent()) return;
             const all = response.candidates ?? [];
             // Which candidate the saved photograph is. Its record, not its file: the file may be
@@ -384,7 +384,7 @@
                 }
             }
         } finally {
-            if (isCurrent()) cropLoading = false;
+            if (requestEpoch === candidateReadEpoch) cropLoading = false;
         }
     }
 
@@ -415,13 +415,19 @@
             failedSceneUrls = new Set();
             wholeScene.reset();
         }
-        if (!eventId || !authStore.hasOwnerAccess) return;
+        if (!eventId || !authStore.hasOwnerAccess) {
+            cropLoading = false;
+            return;
+        }
 
         let cancelled = false;
-        void loadCandidates(eventId, () => cancelled);
+        const controller = new AbortController();
+        void loadCandidates(eventId, () => cancelled, controller.signal);
         return () => {
             cancelled = true;
             candidateReadEpoch += 1;
+            controller.abort();
+            cropLoading = false;
         };
     });
 
@@ -445,9 +451,10 @@
         countedBirdsLoading = true;
         countedBirdsError = false;
         untrack(() => { countedBirdsGeneration += 1; });
+        const controller = new AbortController();
         void (async () => {
             try {
-                const response = await fetchSnapshotCandidates(eventId);
+                const response = await fetchSnapshotCandidates(eventId, controller.signal);
                 if (!isCurrent()) return;
                 countedBirds = response.birds ?? [];
                 countedBirdsGeneration += 1;
@@ -457,7 +464,10 @@
                 if (isCurrent()) countedBirdsLoading = false;
             }
         })();
-        return () => { cancelled = true; };
+        return () => {
+            cancelled = true;
+            controller.abort();
+        };
     });
 
     function inspectMoment(moment: FrameMoment): void {
@@ -1486,9 +1496,9 @@
                                 {confidenceThreshold}
                                 inspectedBirdId={inspectedBird?.id ?? null}
                                 oninspect={inspectBird}
-                                onretry={() => { const eventId = current.frigate_event; void loadCandidates(eventId, () => session.current?.frigate_event !== eventId); }}
+                                onretry={() => { const eventId = current.frigate_event; void loadCandidates(eventId, () => session.current?.frigate_event !== eventId, new AbortController().signal); }}
                                 onchanged={(updated) => { countedBirds = countedBirds.map((bird) => bird.id === updated.id ? updated : bird); onbirdschanged?.(); }}
-                                onstale={() => { const eventId = current.frigate_event; void loadCandidates(eventId, () => session.current?.frigate_event !== eventId); onbirdschanged?.(); }}
+                                onstale={() => { const eventId = current.frigate_event; void loadCandidates(eventId, () => session.current?.frigate_event !== eventId, new AbortController().signal); onbirdschanged?.(); }}
                             />
                         {/key}
                     {/if}

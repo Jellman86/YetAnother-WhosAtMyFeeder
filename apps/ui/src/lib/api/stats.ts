@@ -1,4 +1,4 @@
-import { API_BASE, apiFetch, handleResponse } from './core';
+import { API_BASE, apiFetch, apiFetchJson, handleResponse } from './core';
 import type { paths } from './generated/openapi';
 
 export type DailySpeciesSummary = paths['/api/stats/daily-summary']['get']['response']['top_species'][number];
@@ -6,10 +6,15 @@ export type DailySummary = paths['/api/stats/daily-summary']['get']['response'];
 
 type DailySummaryWindow = NonNullable<paths['/api/stats/daily-summary']['get']['query']['window']>;
 
+/** How long the day's figures may take, body included, before the desk can try again. */
+const DAILY_SUMMARY_TIMEOUT_MS = 30_000;
+
 /** The day's figures for `rolling` (the last 24 hours) or `today` (from the viewer's local midnight). */
-export async function fetchDailySummary(window: DailySummaryWindow = 'rolling', signal?: AbortSignal): Promise<DailySummary> {
-    const response = await apiFetch(`${API_BASE}/stats/daily-summary?window=${window}`, { signal });
-    return handleResponse<DailySummary>(response);
+export function fetchDailySummary(window: DailySummaryWindow = 'rolling', signal?: AbortSignal): Promise<DailySummary> {
+    return apiFetchJson<DailySummary>(`${API_BASE}/stats/daily-summary?window=${window}`, {
+        signal,
+        timeoutMs: DAILY_SUMMARY_TIMEOUT_MS
+    });
 }
 export type AIUsageResponse = paths['/api/stats/ai/usage']['get']['response'];
 

@@ -463,6 +463,18 @@ describe('a visitor history change queued behind a read', () => {
     });
 });
 
+it('counts one correction as one change when both the patch and the list row move', async () => {
+    const { DetectionsStore } = await import('./detections.svelte');
+    const store = new DetectionsStore();
+    store.historyStatus = 'ready';
+    store.detections = [{ frigate_event: 'edited', display_name: 'Dunnock', detection_time: '2026-12-31T12:00:00' } as never];
+    const before = store.mutationVersion;
+
+    store.updateDetection({ frigate_event: 'edited', display_name: 'Robin', detection_time: '2026-12-31T12:00:00' } as never);
+
+    expect(store.mutationVersion).toBe(before + 1);
+});
+
 it('marks a mutation when a removed event was outside the recent history buffer', async () => {
     const { DetectionsStore } = await import('./detections.svelte');
     const store = new DetectionsStore();

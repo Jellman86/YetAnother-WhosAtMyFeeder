@@ -264,8 +264,17 @@ function withCandidateMediaAuth<T extends { candidates: SnapshotCandidate[] }>(b
     };
 }
 
-export async function fetchSnapshotCandidates(frigateEvent: string): Promise<SnapshotCandidateListResponse> {
-    const response = await apiFetch(`${API_BASE}/frigate/${frigateEvent}/snapshot/candidates`);
+/** How long a capture's photograph choices may take before the review walk-through can move on. */
+const SNAPSHOT_CANDIDATES_TIMEOUT_MS = 15_000;
+
+export async function fetchSnapshotCandidates(
+    frigateEvent: string,
+    signal?: AbortSignal
+): Promise<SnapshotCandidateListResponse> {
+    const response = await apiFetch(`${API_BASE}/frigate/${frigateEvent}/snapshot/candidates`, {
+        signal,
+        timeoutMs: SNAPSHOT_CANDIDATES_TIMEOUT_MS
+    });
     return withCandidateMediaAuth(await handleResponse<SnapshotCandidateListResponse>(response));
 }
 
