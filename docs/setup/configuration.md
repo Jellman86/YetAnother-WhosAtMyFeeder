@@ -689,6 +689,13 @@ history, are in [Maintenance](#maintenance). Telemetry, what leaves this install
   protected. If a photo's or clip's `.meta.json` file is there but cannot be read, all cached media
   under that capture's name is kept until it can be.
 
+  **The photo choices of removed photos go too.** Once a limit or age cleanup has removed every photo of
+  a capture, its list of photo choices is deleted by a daily check, which first runs five minutes after
+  a start. What stays is the record of the photo that was in use, of photos you removed yourself, and
+  of counted birds, so names and counts do not change. The space is used again for new captures;
+  `speciesid.db` itself does not get smaller. The same check refreshes the statistics SQLite uses to
+  find rows quickly.
+
   Environment equivalents are `MEDIA_CACHE__AUTOMATIC_MULTI_BIRD_SCAN=true|false`,
   `MEDIA_CACHE__BIRD_SCAN_MODE=standard|intensive`,
   `MEDIA_CACHE__PER_SPECIES_MAXIMUM=0..10000`, `MEDIA_CACHE__MAX_SIZE_MB=0..1048576`, and

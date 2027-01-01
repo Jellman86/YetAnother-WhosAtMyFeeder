@@ -430,6 +430,12 @@ async def _verify_schema(backend_dir: str, db_path: str) -> None:
                 raise RuntimeError(f"Database schema missing columns: {missing}")
 
 
+# How many rows of each index are read to measure it. SQLite suggests 100 to 1,000.
+STATISTICS_SAMPLE_ROWS = 400
+# Lists, without running them, the ANALYZE statements SQLite would run over every table (0x10000) that
+# was never measured or is now ten times larger or smaller (0x02). 0x01 asks for the list.
+LIST_OUTDATED_STATISTICS = "PRAGMA optimize=0x10003"
+
 # Set while a task is doing work that cannot be retried if it is refused. The
 # acquire deadline is skipped for such a task: it exists to stop an HTTP request
 # hanging behind a browser that has already given up, and an ingest task has no
@@ -498,6 +504,8 @@ class DatabasePool:
         self._pool: asyncio.Queue = asyncio.Queue(maxsize=pool_size)
         self._all_connections: set[aiosqlite.Connection] = set()
         self._initialized = False
+        # Connections still planning with the statistics they read when they opened.
+        self._on_old_statistics: weakref.WeakSet[aiosqlite.Connection] = weakref.WeakSet()
         # Counts closings, so work that began before one can tell.
         self._closings = 0
         # Connections being closed now, so a second closer joins the first.
@@ -651,6 +659,11 @@ class DatabasePool:
                 if conn in _interrupted_connections:
                     await conn.execute_fetchall("SELECT 1")
                     _interrupted_connections.discard(conn)
+                if conn in self._on_old_statistics:
+                    # Reads the schema and its statistics again. `ANALYZE sqlite_schema` would too,
+                    # but it waits for the write lock and fails while another connection is saving.
+                    await conn.execute_fetchall("PRAGMA writable_schema=RESET")
+                    self._on_old_statistics.discard(conn)
             except Exception as e:
                 if conn in self._all_connections:
                     if conn in _interrupted_connections:
@@ -672,6 +685,24 @@ class DatabasePool:
                 self._pool.put_nowait(conn)
                 return
         await self._close_quietly(conn)
+
+    async def refresh_statistics(self) -> int:
+        """Measure the tables whose statistics are missing or outdated. Returns how many were.
+
+        SQLite picks an index from these statistics, and without them it can read a whole table for
+        one page of visits (#1400). Each table is measured from a sample and in its own transaction,
+        so saving a visit never waits for all of them. Open connections keep the statistics they
+        started with, so each one reads them again when it is next returned.
+        """
+        async with aiosqlite.connect(self.database_path, timeout=max(1.0, DEFAULT_DB_BUSY_TIMEOUT_MS / 1000.0)) as conn:
+            await conn.execute(f"PRAGMA analysis_limit={STATISTICS_SAMPLE_ROWS}")
+            outdated = [str(row[0]) for row in await conn.execute_fetchall(LIST_OUTDATED_STATISTICS)]
+            for analyze_table in outdated:
+                await conn.execute(analyze_table)
+                await conn.commit()
+        if outdated:
+            self._on_old_statistics.update(self._all_connections)
+        return len(outdated)
 
     async def _close(self, conn: aiosqlite.Connection) -> None:
         """Close a connection once, however many callers ask while it is closing.
@@ -1033,6 +1064,11 @@ async def close_db():
     from app.services.review_queue_cache import invalidate_review_queue_cache
 
     invalidate_review_queue_cache()
+
+
+async def refresh_planner_statistics() -> int:
+    """Refresh the statistics SQLite plans with, for the pool in use. Returns the tables measured."""
+    return await _db_pool.refresh_statistics() if _db_pool is not None else 0
 
 
 # Wrappers that take a connection on their caller's behalf. A label naming one of them
