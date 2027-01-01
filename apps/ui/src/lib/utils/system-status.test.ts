@@ -35,6 +35,17 @@ describe('system status rows say each measured state in words', () => {
         expect(word(audioRow(true, 'frigate_down'))).toBe('Listening');
     });
 
+    it('audio that hears calls no camera is linked to says so, without asking for attention', () => {
+        for (const feed of ['live', 'frigate_down'] as const) {
+            expect(word(audioRow(true, feed, true))).toBe('No camera linked');
+            expect(audioRow(true, feed, true).tone).toBe('neutral');
+        }
+        // The links only matter while calls can arrive.
+        expect(word(audioRow(true, 'broker_down', true))).toBe('Not listening');
+        expect(word(audioRow(false, 'live', true))).toBe('Off');
+        expect(openHealthItems(null, { subsystems: [{ key: 'audio', state: 'ok', cause: 'hearing_unlinked' }] })).toBe(0);
+    });
+
     it('audio never claims to listen without a measured broker session', () => {
         for (const feed of ['connecting', 'broker_down', 'reconnecting'] as const) {
             expect(word(audioRow(true, feed))).toBe('Not listening');

@@ -5,7 +5,7 @@
     "frigate": ["reachable", "unreachable", "unchecked", "cameras_offline"],
     "classifier": ["ready", "model_missing", "unmeasured", "model_not_loaded", "runtime_failed", "recovering", "live_degraded", "degraded"],
     "finder": ["ready", "unmeasured", "cpu_fallback", "none_selected", "not_downloaded"],
-    "audio": ["hearing", "nothing_heard", "broker_down", "disabled"],
+    "audio": ["hearing", "hearing_unlinked", "nothing_heard", "broker_down", "disabled"],
     "storage": ["writable", "not_writable"],
     "notifications": ["ready", "none_enabled", "dropped"]
   }

@@ -10,7 +10,9 @@ from starlette.requests import Request
 from app.auth import AuthContext, AuthLevel, StreamAuth
 from app.config import settings
 from app.main import app, sse_endpoint
+from app.models.service_connections import MqttConnectionStatus
 from app.services.broadcaster import broadcaster
+from app.services.mqtt_service import mqtt_service
 
 MQTT_SECRET = "fixture-mqtt-password-7731"
 FRIGATE_SECRET = "fixture-frigate-password-7731"
@@ -84,6 +86,29 @@ async def test_the_status_endpoint_is_for_the_owner(configured_secrets, monkeypa
     assert body["model"]["revision"]
     assert MQTT_SECRET not in response.text
     assert FRIGATE_SECRET not in response.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "mapping, cause",
+    [({}, "hearing_unlinked"), ({"old-camera": "mic"}, "hearing_unlinked"), ({"feeder": "mic"}, "hearing")],
+)
+async def test_the_audio_status_says_whether_calls_reach_a_watched_camera(monkeypatch, mapping, cause):
+    monkeypatch.setattr(settings.auth, "enabled", False)
+    monkeypatch.setattr(settings.public_access, "enabled", False)
+    monkeypatch.setattr(settings.frigate, "birdnet_enabled", True)
+    monkeypatch.setattr(settings.frigate, "camera", ["feeder"])
+    monkeypatch.setattr(settings.frigate, "camera_audio_mapping", mapping)
+    running = {**mqtt_service.get_status(), "topic_message_counts": {"birdnet": 12}}
+    monkeypatch.setattr(mqtt_service, "get_status", lambda: running)
+    connected = MqttConnectionStatus(state="connected", server="broker", port=1883)
+    monkeypatch.setattr(mqtt_service.connection, "snapshot", lambda **_: connected)
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        body = (await client.get("/api/status")).json()
+
+    audio = next(verdict for verdict in body["subsystems"] if verdict["key"] == "audio")
+    assert (audio["state"], audio["cause"]) == ("ok", cause)
 
 
 @pytest.mark.asyncio

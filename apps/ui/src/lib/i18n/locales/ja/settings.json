@@ -332,6 +332,9 @@
       },
       "finder": {
         "not_downloaded": "未ダウンロード"
+      },
+      "audio": {
+        "hearing_unlinked": "カメラ未連携"
       }
     },
     "purpose": {
@@ -380,6 +383,7 @@
       },
       "audio": {
         "hearing": "YA-WAMF の起動後、BirdNET-Go から鳴き声が届いています。",
+        "hearing_unlinked": "BirdNET-Go から鳴き声が届いていますが、マイクと連携されたカメラがないため、訪問の確認には使えません。「センサーマッピング」で連携してください。",
         "nothing_heard": "YA-WAMF の起動後、鳴き声は届いていません。BirdNET-Go がまだ何も聞いていないだけかもしれません。",
         "broker_down": "鳴き声は MQTT 経由で届きますが、ブローカーに接続していません。",
         "disabled": "オーディオはオフです。"

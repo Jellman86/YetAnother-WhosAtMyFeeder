@@ -13,7 +13,7 @@ import asyncio
 import hashlib
 import json
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
@@ -85,6 +85,8 @@ class SystemStatusInputs:
     notification_channels_enabled: int = 0
     notification_dropped_jobs: int = 0
     birdnet_enabled: bool = False
+    # Whether a call can be matched to any visit at all: see `audio_reaches_a_camera`.
+    audio_reaches_a_camera: bool = True
     event_pipeline: dict[str, Any] | None = None
     db_pool_degraded: bool = False
     startup_warning_count: int = 0
@@ -175,6 +177,14 @@ def _finder_verdict(inputs: SystemStatusInputs) -> SubsystemVerdict:
     return SubsystemVerdict(key="finder", state="ok", cause="ready")
 
 
+def audio_reaches_a_camera(mapping: Mapping[str, str], watched_cameras: Collection[str]) -> bool:
+    """Whether a watched camera is linked to a microphone. With no cameras chosen, every camera is watched."""
+    return any(
+        microphone.strip() and (not watched_cameras or camera in watched_cameras)
+        for camera, microphone in mapping.items()
+    )
+
+
 def _audio_verdict(inputs: SystemStatusInputs) -> SubsystemVerdict:
     if not inputs.birdnet_enabled:
         return SubsystemVerdict(key="audio", state="off", cause="disabled")
@@ -182,6 +192,9 @@ def _audio_verdict(inputs: SystemStatusInputs) -> SubsystemVerdict:
         return SubsystemVerdict(key="audio", state="unknown", cause="broker_down")
     counts = inputs.mqtt_health.get("topic_message_counts")
     heard = int(counts.get("birdnet") or 0) if isinstance(counts, dict) else 0
+    if heard > 0 and not inputs.audio_reaches_a_camera:
+        # Said, but not a fault: the listening history works without a camera, and some want only that.
+        return SubsystemVerdict(key="audio", state="ok", cause="hearing_unlinked")
     if heard > 0:
         return SubsystemVerdict(key="audio", state="ok", cause="hearing")
     # Silence since start is not a fault: BirdNET-Go may simply have heard nothing yet.

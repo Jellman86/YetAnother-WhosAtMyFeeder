@@ -222,7 +222,7 @@ function replayedRecentCaptures(): unknown {
  * recording's own answers: the jobs, queue, connections and cameras shown are the replayed ones,
  * and the verdicts are judged from those connections and Health's reading, failures included.
  */
-function replayedStatus(overrides: Record<string, unknown>): unknown {
+export function replayedStatus(overrides: Record<string, unknown>): unknown {
     const reading = replayedHealth(overrides);
     const connections = reading.connections;
     const jobs = overrides['/api/jobs'] ?? recordedJson('/api/jobs?include_routine=true')

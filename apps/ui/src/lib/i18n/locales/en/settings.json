@@ -332,6 +332,9 @@
       },
       "finder": {
         "not_downloaded": "not downloaded"
+      },
+      "audio": {
+        "hearing_unlinked": "no camera linked"
       }
     },
     "purpose": {
@@ -380,6 +383,7 @@
       },
       "audio": {
         "hearing": "Calls have arrived from BirdNET-Go since YA-WAMF started.",
+        "hearing_unlinked": "Calls arrive from BirdNET-Go, but no camera is linked to a microphone, so they cannot confirm a visit. Link one under “BirdNET source mapping”.",
         "nothing_heard": "No call has arrived since YA-WAMF started. BirdNET-Go may simply have heard nothing yet.",
         "broker_down": "Calls come over MQTT, and the broker is not connected.",
         "disabled": "Audio is off."

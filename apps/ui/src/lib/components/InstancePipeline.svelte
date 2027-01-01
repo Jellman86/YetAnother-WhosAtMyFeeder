@@ -6,6 +6,7 @@
     import { detectionsStore } from '../stores/detections.svelte';
     import { settingsStore } from '../stores/settings.svelte';
     import { authStore } from '../stores/auth.svelte';
+    import { systemStatusStore, verdictFor } from '../stores/system_status.svelte';
     import { serviceConnectionsStore } from '../stores/service_connections.svelte';
     import { getErrorMessage, isTransientRequestError } from '../utils/error-handling';
     import { logger } from '../utils/logger';
@@ -201,6 +202,7 @@
     });
 
     const audioListening = $derived(serviceConnectionsStore.connections?.mqtt.state === 'connected');
+    const audioUnlinked = $derived(verdictFor(systemStatusStore.snapshot, 'audio')?.cause === 'hearing_unlinked');
 
     // The broker session as the server measured it; guests are not told, and an owner's
     // unread state stays "not checked" rather than borrowing a neighbour's green.
@@ -252,10 +254,12 @@
             // The sidebar's own words for the same reading: on is only "Listening" while the broker is connected.
             state: !birdnetEnabled
                 ? $_('status.state_off', { default: 'Off' })
-                : audioListening
-                  ? $_('status.state_listening', { default: 'Listening' })
-                  : $_('status.state_not_listening', { default: 'Not listening' }),
-            tone: (birdnetEnabled && audioListening ? 'ok' : 'off') as Tone
+                : !audioListening
+                  ? $_('status.state_not_listening', { default: 'Not listening' })
+                  : audioUnlinked
+                    ? $_('status.state_no_camera_linked', { default: 'No camera linked' })
+                    : $_('status.state_listening', { default: 'Listening' }),
+            tone: (birdnetEnabled && audioListening && !audioUnlinked ? 'ok' : 'off') as Tone
         },
         {
             key: 'store',

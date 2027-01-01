@@ -2,11 +2,10 @@
     import { _ } from 'svelte-i18n';
     import StatusChip from '../../ui/StatusChip.svelte';
     import StateBlock from '../../ui/StateBlock.svelte';
-    import type { Tone } from '../../ui/tone';
     import { systemStatusStore, verdictFor } from '../../../stores/system_status.svelte';
     import type { SubsystemKey, SubsystemVerdict } from '../../../api/status';
     import { toAppPath } from '../../../app/url-base';
-    import { showsCause, statusCauseKey, statusStateKey } from '../../../settings/status-words';
+    import { showsCause, statusCauseKey, statusStateKey, statusTone } from '../../../settings/status-words';
     import { isTestedSubsystem, sessionTests, type ShownTestResult, type TestedSubsystem } from '../../../settings/session-tests.svelte';
     import { formatTime } from '../../../utils/datetime';
     import { SETTINGS_SECTION_PARTS, settingsPartPath, type SettingsPart, type SettingsSection } from '../../../settings/settings-route';
@@ -38,14 +37,6 @@
         display: []
     };
 
-    const STATE_TONE: Readonly<Record<SubsystemVerdict['state'], Tone>> = {
-        ok: 'ok',
-        degraded: 'attention',
-        error: 'fail',
-        off: 'neutral',
-        unknown: 'neutral'
-    };
-
     const keys = $derived(STATUS_KEYS[section]);
     const snapshot = $derived(systemStatusStore.snapshot);
     const verdicts = $derived(keys.map((key) => ({ key, verdict: verdictFor(snapshot, key) })));
@@ -60,7 +51,7 @@
     const detailed = $derived(placement === 'side');
 
     function causeText(key: SubsystemKey, verdict: SubsystemVerdict | null): string | null {
-        if (!verdict || !showsCause(verdict, { detailed, stale: systemStatusStore.stale })) return null;
+        if (!verdict || !showsCause(key, verdict, { detailed, stale: systemStatusStore.stale })) return null;
         const causeKey = statusCauseKey(key, verdict.cause);
         return causeKey ? $_(causeKey) : null;
     }
@@ -118,7 +109,7 @@
                 {@const cause = causeText(key, verdict)}
                 <li class={detailed ? 'space-y-1' : ''} data-section-status-item={key}>
                     <StatusChip
-                        tone={STATE_TONE[verdict?.state ?? 'unknown']}
+                        tone={statusTone(key, verdict)}
                         label={$_('settings.status.chip', {
                             values: { name: $_(`settings.status.subsystem.${key}`), state: stateLabel(key, verdict) },
                             default: '{name}: {state}'

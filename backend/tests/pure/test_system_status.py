@@ -15,6 +15,7 @@ from app.models.system_status import CameraHealth, CameraHealthReading, Telemetr
 from app.services.system_status import (
     SystemStatusInputs,
     SystemStatusService,
+    audio_reaches_a_camera,
     derive_system_status,
     material_key,
     should_publish,
@@ -198,6 +199,35 @@ def test_silence_since_start_is_unmeasured_not_a_fault():
     inputs = healthy(mqtt_health={"topic_message_counts": {"birdnet": 0}})
     assert verdicts(inputs)["audio"] == ("unknown", "nothing_heard")
     assert overall(inputs)[0] == "ok"
+
+
+def test_calls_that_reach_no_camera_say_so_without_becoming_a_fault():
+    # Listening alone is a fair way to run BirdNET-Go, so this is worded and never counted as an issue (#1397).
+    inputs = healthy(audio_reaches_a_camera=False)
+    assert verdicts(inputs)["audio"] == ("ok", "hearing_unlinked")
+    assert overall(inputs) == ("ok", "ok", None)
+
+
+def test_an_unlinked_camera_is_not_mentioned_before_a_call_has_arrived():
+    silent = healthy(audio_reaches_a_camera=False, mqtt_health={"topic_message_counts": {"birdnet": 0}})
+    assert verdicts(silent)["audio"] == ("unknown", "nothing_heard")
+    assert verdicts(healthy(audio_reaches_a_camera=False, birdnet_enabled=False))["audio"] == ("off", "disabled")
+
+
+@pytest.mark.parametrize(
+    "mapping, watched, reaches",
+    [
+        ({}, ["feeder"], False),
+        ({"feeder": "mic"}, ["feeder"], True),
+        ({"feeder": "*"}, ["feeder", "pond"], True),
+        ({"feeder": "  "}, ["feeder"], False),
+        ({"old-camera": "mic"}, ["feeder"], False),
+        ({"feeder": "mic"}, [], True),
+        ({}, [], False),
+    ],
+)
+def test_audio_reaches_a_camera_when_a_watched_camera_has_a_microphone(mapping, watched, reaches):
+    assert audio_reaches_a_camera(mapping, watched) is reaches
 
 
 def test_dropped_notifications_degrade():

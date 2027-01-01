@@ -271,7 +271,9 @@ curl -N "http://localhost:9852/api/sse?ticket=$TICKET"
     `degraded` with that cause. A chosen bird finder that is not downloaded is `finder`
     `degraded` `not_downloaded`, judged on the chosen finder even when an installed one stands in
     (`crop_detector.chosen_installed` in the classifier status). A finder is optional and never
-    bundled, so this cause alone leaves `overall` as it was.
+    bundled, so this cause alone leaves `overall` as it was. `audio` is `ok` `hearing_unlinked` when
+    calls arrive but no watched camera is linked to a microphone, so no call can confirm a visit; it
+    is a notice and never changes `overall`.
   - `jobs_summary`: the prominent work as one count (`running`, `queued`, from the lane totals,
     which count every job) and `progress`, set only when every running job counts the same unit
     towards a known total; the banner shows these counts. `jobs` is the
