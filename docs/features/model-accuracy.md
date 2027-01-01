@@ -189,8 +189,17 @@ mode. Intensive also searches overlapping tiles in large high-resolution frames.
 their classifications with the tracked visit's existing identity before choosing a stored
 photograph. The detection and review views show spatially distinct crops as separate photo choices,
 each with its own tentative model read; choosing a photo does not change the visit's species.
-Every scored crop from the completed still is kept in the bounded review list, even when another
-bird's crop scored higher.
+Every scored crop of a recognised visitor from the completed still is kept in the bounded review
+list, even when another bird's crop scored higher.
+
+The bird finder also proposes areas it is unsure of, so that faint birds are not missed, and some of
+these are food, leaves or parts of the feeder. Below 0.25 localization confidence, a crop is offered
+as a photo choice only if the species model recognised something in it: a bird's name or the visit's
+own species at 0.2 or more, or any animal at the naming threshold (at least 0.6). Other unsure crops
+stay saved as evidence for the visit's name but are not listed. If you later rename the visit to the
+animal a crop was read as, at 0.2 or more, that crop is listed again. The photo in use, the crop of a
+counted bird and a crop the species model never read are always listed.
+
 These crops remain candidates for one Frigate event, not separate visits, and several crops from
 one frame still count as one temporal observation. If only Frigate's regular, possibly pre-cropped
 snapshot is available, it needs a matching classification before it can replace the current

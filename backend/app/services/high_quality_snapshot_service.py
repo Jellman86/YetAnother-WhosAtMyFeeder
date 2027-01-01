@@ -39,6 +39,7 @@ from app.services.hq_classification_refinement import (
 from app.services.media_cache import media_cache, validate_film_alignment
 from app.services.photo_choice_actions import photo_choice_lock
 from app.services.saved_photo_identity import AS_RECORDED_SOURCES
+from app.services.unrecognised_crops import unrecognised_crop_ids
 from app.services.snapshot_evidence_commit import SnapshotEvidenceCommitPlan, build_snapshot_evidence_commit_plan
 from app.services.video_scene_cache import VideoSceneCache
 from app.services.classification_input_provenance import cached_snapshot_input_provenance
@@ -936,6 +937,7 @@ class HighQualitySnapshotService:
         if correct_whole_frame_identity:
             await self._apply_classification_refinement(event_id, scored, whole_frame_correction_only=True)
         expected_labels = await self._load_expected_species_labels(event_id)
+        unrecognised_ids = await unrecognised_crop_ids(scored, visit_species=expected_labels)
         if expected_labels and await self._whole_frame_identity_disputed_by_crops(event_id, scored):
             # The name came from one whole frame and every crop names another species, so it
             # is not evidence for choosing the photo: choose as if the visit were unnamed.
@@ -997,6 +999,7 @@ class HighQualitySnapshotService:
             selected_candidate=selected_candidate,
             count_full_frame_candidate_id=bird_selection.full_frame_candidate_id if bird_selection else None,
             count_candidate_ids={bird.candidate_id for bird in bird_selection.birds} if bird_selection else set(),
+            unrecognised_ids=unrecognised_ids,
         )
         selected_candidate_id = str((selected_candidate or {}).get("candidate_id") or "")
         for candidate in persisted:
@@ -1367,10 +1370,16 @@ class HighQualitySnapshotService:
         selected_candidate: Optional[dict[str, Any]],
         count_full_frame_candidate_id: str | None = None,
         count_candidate_ids: set[str] | None = None,
+        unrecognised_ids: frozenset[str] = frozenset(),
     ) -> list[dict[str, Any]]:
-        """Retain leaders plus the canonical and auditable Frigate baselines."""
+        """Retain leaders plus the canonical and auditable Frigate baselines.
+
+        Crops with no recognised visitor are evidence, not photo choices, so they only fill places
+        that no photo choice needs.
+        """
         if len(ranked) <= HQ_MAX_PERSISTED_CANDIDATES:
             return list(ranked)
+        ranked = sorted(ranked, key=lambda item: item.get("candidate_id") in unrecognised_ids)
 
         best_full_frame = next(
             (item for item in ranked if str(item.get("source_mode") or "full_frame") == "full_frame"),
@@ -1392,7 +1401,10 @@ class HighQualitySnapshotService:
                     None,
                 )
         final_snapshot_candidates = [
-            item for item in ranked if str(item.get("clip_variant") or "") == "frigate_snapshot"
+            item
+            for item in ranked
+            if str(item.get("clip_variant") or "") == "frigate_snapshot"
+            and item.get("candidate_id") not in unrecognised_ids
         ]
         count_full_frame = next(
             (item for item in ranked if item.get("candidate_id") == count_full_frame_candidate_id), None
@@ -1427,7 +1439,7 @@ class HighQualitySnapshotService:
         for candidate in ranked:
             candidate_id = str(candidate.get("candidate_id") or "")
             label = self._candidate_label_key(candidate.get("classifier_label"))
-            if not label or candidate_id in persisted_ids:
+            if not label or candidate_id in persisted_ids or candidate_id in unrecognised_ids:
                 continue
             label_counts = Counter(self._candidate_label_key(item.get("classifier_label")) for item in persisted)
             if label_counts[label]:
