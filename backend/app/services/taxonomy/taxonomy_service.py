@@ -9,13 +9,14 @@ from app.services.localized_names import localized_names
 from app.services.model_output_mapping import model_output_mapping
 from app.services.owner_species_names import cached_names_of_species, owner_name_for
 from app.services.species_reference import species_reference
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from typing import Any, Optional, Dict
 from datetime import datetime
 from app.database import pooled_connection_held, get_db
 from app.config import settings
 from app.services.ebird_service import ebird_service
 from app.utils.enrichment import get_effective_enrichment_settings
+from app.utils.sqlite_names import NAMES_PER_READ, sqlite_lower
 
 log = structlog.get_logger()
 
@@ -450,6 +451,34 @@ class TaxonomyService:
                     found["provider_lookup_due"] = _negative_entry_expired(row[5])
                 return found
         return None
+
+    async def cached_taxa_ids(self, db: aiosqlite.Connection, names: Collection[str]) -> dict[str, int]:
+        """The taxon `_query_cache` finds for each name, read for all of them together.
+
+        Names with no cached taxon are left out. A name may be a scientific, common or owner's name.
+        """
+        folded = {name: sqlite_lower(name) for name in names}
+        wanted = sorted(set(folded.values()))
+        best: dict[str, int | None] = {}
+        for offset in range(0, len(wanted), NAMES_PER_READ):
+            chunk = wanted[offset : offset + NAMES_PER_READ]
+            marks = ",".join("?" * len(chunk))
+            async with db.execute(
+                f"""SELECT LOWER(scientific_name), LOWER(common_name), LOWER(manual_common_name),
+                          taxa_id, is_not_found, last_updated
+                   FROM taxonomy_cache
+                   WHERE LOWER(scientific_name) IN ({marks})
+                      OR LOWER(common_name) IN ({marks})
+                      OR LOWER(manual_common_name) IN ({marks})
+                   ORDER BY is_not_found ASC, last_updated DESC""",
+                chunk * 3,
+            ) as cursor:
+                in_chunk = set(chunk)
+                async for *row_names, taxa_id, is_not_found, last_updated in cursor:
+                    expired = bool(is_not_found) and _negative_entry_expired(last_updated)
+                    for name in in_chunk.intersection(row_names):
+                        best.setdefault(name, None if expired else taxa_id)
+        return {name: int(taxon) for name, key in folded.items() if (taxon := best.get(key))}
 
     async def _save_to_cache(
         self,
