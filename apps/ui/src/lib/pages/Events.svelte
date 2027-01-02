@@ -514,11 +514,8 @@
                 }
             }
         } catch (e) {
+            // A read replaced by a newer one is no longer current, so what is left here failed or timed out.
             if (!load.isCurrent()) return;
-            if (e instanceof Error && e.name === 'AbortError') {
-                // Request cancellation is expected when filter changes trigger a newer fetch.
-                return;
-            }
             // Events can look "empty" when the API is unreachable; surface a visible error instead.
             if (authStore.isGuest) {
                 events = [];
@@ -1081,7 +1078,7 @@
             // The page may have turned, or closed, while an earlier one was read.
             if (!row || explorerPath === null) continue;
             try {
-                const [capture] = await fetchEvents({ eventId: id, includeHidden: true, limit: 1, fields: 'list', requestKey: null });
+                const [capture] = await fetchEvents({ eventId: id, includeHidden: true, limit: 1, fields: 'detail', requestKey: null });
                 const hidden = capture?.is_hidden === true;
                 noteLiveChange({ kind: capture && !hidden && !waitsForOwner(capture) ? 'updated' : 'left', id, capture: capture ?? null, previous: row, at: row.detection_time, hidden, own: false });
                 if (capture) mergeIntoRows((event) => (event.frigate_event === id ? capture : undefined));
@@ -1902,7 +1899,7 @@
         if (favoritesOnly || showHidden || multipleSpeciesOnly || ownerConfirmedOnly || audioConfirmedOnly) {
             return $_('events.heard.blocked_visit_filter', { default: 'Heard calls are hidden while Favourites, Hidden, Multiple species, Owner confirmed or Matching call is on. Those only describe camera visits.' });
         }
-        if (speciesFilter.startsWith('taxa:') || taxonFilter !== null) return $_('events.heard.blocked_group', { default: 'Heard calls are hidden while a group of species is chosen. Choose one species to see its calls.' });
+        if (taxonFilter !== null) return $_('events.heard.blocked_group', { default: 'Heard calls are hidden while a group of species is chosen. Choose one species to see its calls.' });
         if (sortOrder === 'confidence') return $_('events.heard.blocked_sort', { default: 'Heard calls show between visits only when visits are in time order.' });
         return null;
     });
@@ -1954,7 +1951,6 @@
             heardFailed = false;
         } catch (e) {
             if (generation !== heardLoadGeneration) return;
-            if (e instanceof Error && e.name === 'AbortError') return;
             heardGroups = null;
             heardFailed = true;
             console.error('Failed to load heard calls', e);
@@ -2130,8 +2126,7 @@
             }, signal);
             return generation === gardenLoadGeneration ? { kind: 'page', page: timeline, window: page.window } : { kind: 'superseded' };
         } catch (e) {
-            if (generation !== gardenLoadGeneration) return { kind: 'superseded' };
-            if (e instanceof Error && e.name === 'AbortError') return { kind: 'superseded' };
+            if (generation !== gardenLoadGeneration || signal?.aborted) return { kind: 'superseded' };
             console.error('Failed to load Garden captures', e);
             return { kind: 'failed' };
         }

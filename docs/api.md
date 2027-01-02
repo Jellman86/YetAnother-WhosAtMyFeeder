@@ -412,7 +412,9 @@ An instant outranks the day on the same side, so `start_time` replaces `start_da
 replaces `end_date`. Both bounds are inclusive, as with days, and keep microseconds. The window is
 checked as the caller sent it, before a guest's shared window narrows it: an end before the start,
 or an end more than 365 days (of elapsed time, whatever the viewer's zone) after the start, is
-rejected with `400`. A well-formed window that lies outside a guest's shared window reads nothing:
+rejected with `400`. When one bound is a day and the other an instant, the days are counted on the
+viewer's clock instead, so the longest range of days can also be read up to an instant of its last
+day. A well-formed window that lies outside a guest's shared window reads nothing:
 `GET /api/events` and `GET /api/visits` answer `200` with an empty list, and `GET /api/events/count`
 answers `200` with a count of `0`. `GET /api/visits/{visit_id}/captures` answers `404` instead,
 because the visit is not available in the window that remains. The Explorer's "Last 24 hours" fixes one pair of instants for each read and sends

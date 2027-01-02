@@ -210,6 +210,20 @@ async def test_the_exact_range_limit_is_the_same_in_every_viewer_zone(client, zo
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("zone", ["Europe/Berlin", "Pacific/Kiritimati", "Pacific/Pago_Pago"])
+async def test_the_longest_range_of_days_can_be_read_up_to_an_instant_of_its_last_day(client, zone):
+    """The Explorer reads such a range again as its first day and the moment the list was read."""
+    days = "start_date=2033-03-10&end_date=2034-03-10"
+    until_the_list_was_read = "start_date=2033-03-10&end_time=2034-03-10T09:45:00Z"
+    a_day_too_long = "start_date=2033-03-08&end_time=2034-03-10T09:45:00Z"
+    headers = {"X-Timezone": zone}
+    for route in WINDOW_ROUTES:
+        assert await _status(client, route, days, headers) == 200, route
+        assert await _status(client, route, until_the_list_was_read, headers) == 200, route
+        assert await _status(client, route, a_day_too_long, headers) == 400, route
+
+
+@pytest.mark.asyncio
 async def test_an_end_before_the_start_is_refused(client):
     query = "start_time=2034-03-10T23:30:00Z&end_time=2034-03-10T12:00:00Z"
     for route in WINDOW_ROUTES:

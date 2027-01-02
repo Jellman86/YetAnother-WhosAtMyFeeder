@@ -328,16 +328,17 @@ async def _abandon(port: int, path: str, started: asyncio.Event) -> None:
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("history_pool")
 @pytest.mark.parametrize(
-    "abandoned",
+    ("abandoned", "next_page"),
     [
-        "/api/visits?limit=24&offset=0",
-        "/api/visits/visit-1/captures",
-        "/api/events/count",
-        "/api/events/count?with_visit_count=true",
-        "/api/events/filters?unit=visits&force_refresh=true",
+        ("/api/visits?limit=24&offset=0", "/api/visits?limit=24&offset=24"),
+        ("/api/visits/visit-1/captures", "/api/visits?limit=24&offset=24"),
+        ("/api/events?limit=24&offset=0&fields=list", "/api/events?limit=24&offset=24&fields=list"),
+        ("/api/events/count", "/api/visits?limit=24&offset=24"),
+        ("/api/events/count?with_visit_count=true", "/api/visits?limit=24&offset=24"),
+        ("/api/events/filters?unit=visits&force_refresh=true", "/api/visits?limit=24&offset=24"),
     ],
 )
-async def test_the_next_page_does_not_wait_for_a_read_the_browser_gave_up_on(monkeypatch, abandoned):
+async def test_the_next_page_does_not_wait_for_a_read_the_browser_gave_up_on(monkeypatch, abandoned, next_page):
     monkeypatch.delenv("YAWAMF_READ_CACHE", raising=False)
     monkeypatch.setattr(settings.auth, "enabled", False)
     monkeypatch.setattr(settings.public_access, "enabled", False)
@@ -357,6 +358,11 @@ async def test_the_next_page_does_not_wait_for_a_read_the_browser_gave_up_on(mon
         if offset == 0:
             await slow(self)
         return VisitPage([], 30, 30)
+
+    async def get_all(self, *, offset, **_):
+        if offset == 0:
+            await slow(self)
+        return []
 
     async def facet_counts(self, facets, **_):
         await slow(self)
@@ -378,12 +384,13 @@ async def test_the_next_page_does_not_wait_for_a_read_the_browser_gave_up_on(mon
     monkeypatch.setattr(VisitRepository, "visit_captures", visit_captures)
     monkeypatch.setattr(VisitRepository, "capture_and_visit_counts", capture_and_visit_counts)
     monkeypatch.setattr(DetectionRepository, "get_count", get_count)
+    monkeypatch.setattr(DetectionRepository, "get_all", get_all)
     monkeypatch.setattr(ExplorerFacetRepository, "facet_counts", facet_counts)
     try:
         async with _served() as port, AsyncClient(base_url=f"http://127.0.0.1:{port}") as client:
             await _abandon(port, abandoned, started)
             asked = time.monotonic()
-            page_2 = await client.get("/api/visits?limit=24&offset=24", timeout=20)
+            page_2 = await client.get(next_page, timeout=20)
             assert page_2.status_code == 200
             assert time.monotonic() - asked < PROMPT_SECONDS
             await _until(stopped.is_set)

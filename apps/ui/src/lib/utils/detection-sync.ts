@@ -51,8 +51,8 @@ export function isOlderVideoReading(current: Detection, incoming: Partial<Detect
  * `current` with the fields a live update defined, or `current` itself when nothing shown changed,
  * so a caller can compare identities and skip a redraw. A row describing an older video reading
  * (the list read before the record read its own detail) keeps its other fields but cannot roll the
- * record's video reading back. A patch without a common name leaves the shown one alone, unless the
- * bird itself changed: the old bird's name never stands beside the new one.
+ * record's video reading back. A patch without the bird's names or identity leaves the shown ones
+ * alone, unless the bird itself changed: nothing of the old bird stands beside the new one.
  */
 export function withLiveFields(current: Detection, patch: Partial<Detection> | undefined): Detection {
     if (!patch) return current;
@@ -60,7 +60,7 @@ export function withLiveFields(current: Detection, patch: Partial<Detection> | u
     const defined = Object.fromEntries(
         Object.entries(patch).filter(([key, value]) => value !== undefined && !(olderVideo && key.startsWith('video_classification_')))
     ) as Partial<Detection>;
-    const staleName = defined.common_name === undefined && namesAnotherSpecies(current, defined);
-    const merged = { ...current, ...(staleName ? { common_name: undefined } : {}), ...defined } as Detection;
+    const oldBird = namesAnotherSpecies(current, defined) ? { scientific_name: undefined, common_name: undefined, taxa_id: undefined } : {};
+    const merged = { ...current, ...oldBird, ...defined } as Detection;
     return detectionSyncSignature(merged) === detectionSyncSignature(current) ? current : merged;
 }

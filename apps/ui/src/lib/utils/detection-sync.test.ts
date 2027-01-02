@@ -24,6 +24,16 @@ describe('an open record follows the live store', () => {
         expect(next.score).toBe(0.8);
     });
 
+    it('never leaves the old bird’s names or identity beside a new bird', () => {
+        const finch = { ...record, display_name: 'House Finch', category_name: 'House Finch', scientific_name: 'Haemorhous mexicanus', common_name: 'House Finch', taxa_id: 1001 } as Detection;
+        // A light read of the row says which bird it is now, without its scientific name or identity.
+        const next = withLiveFields(finch, { display_name: 'Poecile atricapillus', category_name: 'Poecile atricapillus' });
+        expect(next).toMatchObject({ display_name: 'Poecile atricapillus', category_name: 'Poecile atricapillus' });
+        expect([next.scientific_name, next.common_name, next.taxa_id]).toEqual([undefined, undefined, undefined]);
+        // A patch that says nothing about the bird leaves them alone.
+        expect(withLiveFields(finch, { score: 0.9 })).toMatchObject({ scientific_name: 'Haemorhous mexicanus', common_name: 'House Finch', taxa_id: 1001 });
+    });
+
     it('notices a finished video reading and a changed comparison of the two readings', () => {
         expect(withLiveFields(record, { video_classification_timestamp: '2026-11-26T08:05:00Z' })).not.toBe(record);
         expect(withLiveFields(record, { reading_agreement: 'disagree' })).not.toBe(record);

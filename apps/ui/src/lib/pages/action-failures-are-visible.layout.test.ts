@@ -17,7 +17,8 @@ function silentCatches(source: string): string[] {
         let end = index;
         while (end < lines.length && !/^\s*\}/.test(lines[end])) end += 1;
         const block = lines.slice(Math.max(0, index - 4), end).join(' ');
-        const tellsUser = /toastStore|error\s*=|errorMessage/.test(block);
+        // A failed read is shown where its results would be, from the state it leaves behind.
+        const tellsUser = /toastStore|error\s*=|errorMessage|\w*Failed\s*=\s*true|kind: 'failed'/.test(block);
         // A fallback that still gives the person a usable result is not a silent failure.
         const degradesGracefully = /bulkSearchResults\s*=|AbortError/.test(block);
         if (!tellsUser && !degradesGracefully) offenders.push(lines[index].trim());

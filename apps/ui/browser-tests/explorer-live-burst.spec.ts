@@ -298,6 +298,47 @@ test('a capture renamed, checked or removed on screen shows it in place, without
     expect(errors).toEqual([]);
 });
 
+test('a clip check that changes the bird shows the new bird’s name on its card', async ({ page }) => {
+    // As the server answers: the light list fields leave out the names and the video reading.
+    const LIST_FIELDS = ['frigate_event', 'display_name', 'camera_name', 'detection_time', 'score', 'has_clip'];
+    const checked = { ...houseFinchVisit(2).representative, ...CHICKADEE, display_name: 'Poecile atricapillus', score: 0.97 };
+    const { requests, errors } = await openFilteredExplorer(page, {
+        record: (url) => [url.searchParams.get('fields') === 'list' ? Object.fromEntries(Object.entries(checked).filter(([field]) => LIST_FIELDS.includes(field))) : checked]
+    });
+    await expect(card(page, 'hf-2')).toContainText('House Finch');
+
+    await live(page, 'startReclassification', 'hf-2', 15, 'video');
+    await live(page, 'completeReclassification', 'hf-2', [], 'success');
+
+    await expect(card(page, 'hf-2')).toContainText('97%');
+    await expect(card(page, 'hf-2')).toContainText('Black-capped Chickadee');
+    await expect(card(page, 'hf-2')).not.toContainText('House Finch');
+    expect(requests.events).toHaveLength(1);
+    expect(errors).toEqual([]);
+});
+
+for (const { name, width, size } of [{ name: '390px', width: 390, size: '100%' }, { name: '320px with text at 200%', width: 320, size: '200%' }]) {
+    test(`on a phone at ${name} the notice covers nothing and moves nothing`, async ({ page }) => {
+        await page.setViewportSize({ width, height: 800 });
+        // The longest wording of any language.
+        await page.addInitScript(() => localStorage.setItem('preferred-language', 'fr'));
+        await openFilteredExplorer(page);
+        await page.evaluate((fontSize) => { document.documentElement.style.fontSize = fontSize; }, size);
+        const search = page.locator('[data-explorer-search]').first();
+        const top = async () => Math.round((await search.boundingBox())?.y ?? 0);
+        const before = await top();
+
+        await arrive(page, 'hf-new', HOUSE_FINCH);
+
+        await expect(notice(page)).toHaveText('Afficher les nouvelles captures');
+        const box = await notice(page).boundingBox();
+        expect(await top()).toBe(before);
+        expect(Math.round((box?.y ?? 0) + (box?.height ?? 0))).toBeLessThanOrEqual(before);
+        expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(width);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    });
+}
+
 test('a record removed elsewhere leaves the selection (#1390)', async ({ page }) => {
     const rows = HOUSE_FINCH_VISITS.map((visit) => visit.representative);
     await openFilteredExplorer(page, { record: () => rows.slice(0, 24) });
