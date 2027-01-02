@@ -42,7 +42,16 @@
     "infraclass": "下綱",
     "infraorder": "下目",
     "parvorder": "小目",
-    "subtribe": "亜族"
+    "subtribe": "亜族",
+    "gigaclass": "巨綱",
+    "subterclass": "亜次綱",
+    "nanorder": "微目",
+    "series zoology": "列",
+    "section zoology": "節",
+    "subsection zoology": "亜節",
+    "supertribe": "上族",
+    "infratribe": "下族",
+    "section botany": "節"
   },
   "reference_photo": "参考写真",
   "no_reference_photo": "参考写真なし",

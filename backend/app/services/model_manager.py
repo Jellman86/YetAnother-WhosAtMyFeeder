@@ -908,16 +908,13 @@ class ModelManager:
         if os.path.isdir(target_dir):
             if self._is_family_model(model_meta):
                 resolved = self._resolve_installed_family_variant(target_dir, model_meta)
-                return bool(
-                    resolved
-                    and os.path.exists(str(resolved.get("model_path") or ""))
-                    and (
-                        _catalogue_labels_available(
-                            self._resolve_family_variant_meta(model_meta, override=resolved.get("resolved_region"))
-                        )
-                        or os.path.exists(str(resolved.get("labels_path") or ""))
-                    )
-                )
+                if not resolved:
+                    return False
+                complete, reason = self._family_variant_install_status(model_meta, resolved)
+                if complete or reason == "catalogue_unavailable":
+                    model_path = str(resolved.get("model_path") or "")
+                    return not resolved.get("weights_url") or os.path.exists(f"{model_path}.data")
+                return False
             complete, reason = self._model_install_status(model_meta, target_dir)
             if complete or reason == "catalogue_unavailable":
                 runtime = str(model_meta.get("runtime") or "tflite")
@@ -928,11 +925,11 @@ class ModelManager:
 
         if canonical_id != "mobilenet_v2_birds":
             return False
-        return any(
-            os.path.exists(os.path.join(base_dir, "model.tflite"))
-            and (_catalogue_labels_available(model_meta) or os.path.exists(os.path.join(base_dir, "labels.txt")))
-            for base_dir in (MODELS_DIR, BUNDLED_MODELS_DIR)
-        )
+        for base_dir in (MODELS_DIR, BUNDLED_MODELS_DIR):
+            complete, reason = self._flat_bundled_install_status(model_meta, base_dir)
+            if complete or reason == "catalogue_unavailable":
+                return True
+        return False
 
     async def reconcile_retired_model_selection(self) -> Optional[str]:
         """Move a retired saved selection to a current, installed classifier.
@@ -1059,6 +1056,10 @@ class ModelManager:
             {**variant_meta, "model_config_url": None},
             str(Path(resolved["model_path"]).parent),
         )
+
+    def _flat_bundled_install_status(self, model_meta: dict[str, Any], base_dir: str) -> tuple[bool, str]:
+        """Judge a flat persistent or bundled `model.tflite` install without requiring a sidecar config."""
+        return self._model_install_status({**model_meta, "model_config_url": None}, base_dir)
 
     def _is_model_install_complete(self, model_meta: dict[str, Any], model_dir: str) -> bool:
         complete, _reason = self._model_install_status(model_meta, model_dir)
@@ -1642,9 +1643,8 @@ class ModelManager:
             for base_dir in (MODELS_DIR, BUNDLED_MODELS_DIR):
                 bundled_model_path = os.path.join(base_dir, "model.tflite")
                 bundled_labels_path = os.path.join(base_dir, "labels.txt")
-                if os.path.exists(bundled_model_path) and (
-                    _catalogue_labels_available(model_meta) or os.path.exists(bundled_labels_path)
-                ):
+                complete, reason = self._flat_bundled_install_status(model_meta, base_dir)
+                if complete or reason == "catalogue_unavailable":
                     bundled_spec = {
                         "model_id": "mobilenet_v2_birds",
                         "model_path": bundled_model_path,
@@ -1882,12 +1882,18 @@ class ModelManager:
 
                 if os.path.exists(flat_model):
                     metadata = available_map.get(default_id)
+                    ready = True
+                    reason = "ready"
+                    if metadata:
+                        ready, reason = self._flat_bundled_install_status(metadata.model_dump(), base_dir)
                     installed.append(
                         InstalledModel(
                             id=default_id,
                             path=flat_model,
                             labels_path=flat_labels,
                             is_active=(default_id == self.active_model_id),
+                            ready=ready,
+                            reason=reason,
                             bundled=is_bundled,
                             metadata=metadata,
                         )

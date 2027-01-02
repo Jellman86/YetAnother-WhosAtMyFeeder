@@ -228,6 +228,42 @@ class TestActivationCheck:
         assert check["verdict"] == "incomplete_rows"
         assert check["structural_ready"] is False
 
+    def test_garden_blank_label_on_mapped_species_is_ready_while_unmapped_or_non_garden_fails(self, catalog):
+        connection = sqlite3.connect(catalog)
+        try:
+            # Non-garden artifact with blank label on a mapped species row must still fail.
+            connection.execute("UPDATE model_output_taxa SET source_label = '' WHERE output_index = 0")
+            connection.commit()
+        finally:
+            connection.close()
+        non_garden = SpeciesCatalogStatus(catalog).activation_check("a" * 64, tensor_width=4)
+        assert non_garden["verdict"] == "incomplete_rows"
+        assert non_garden["structural_ready"] is False
+
+        connection = sqlite3.connect(catalog)
+        try:
+            connection.execute(
+                "UPDATE model_artifacts SET registry_id = 'garden/speciesnet-4.0.3a' WHERE model_sha256 = ?",
+                ("a" * 64,),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        garden_mapped = SpeciesCatalogStatus(catalog).activation_check("a" * 64, tensor_width=4)
+        assert garden_mapped["verdict"] == "ready"
+        assert garden_mapped["structural_ready"] is True
+
+        # Unmapped unknown row with blank label still fails even on a garden artifact.
+        connection = sqlite3.connect(catalog)
+        try:
+            connection.execute("UPDATE model_output_taxa SET source_label = '' WHERE output_index = 3")
+            connection.commit()
+        finally:
+            connection.close()
+        garden_unmapped = SpeciesCatalogStatus(catalog).activation_check("a" * 64, tensor_width=4)
+        assert garden_unmapped["verdict"] == "incomplete_rows"
+        assert garden_unmapped["structural_ready"] is False
+
     def test_tampered_labels_fail_with_checksum_mismatch(self, catalog, monkeypatch):
         from app.services import model_manager
 

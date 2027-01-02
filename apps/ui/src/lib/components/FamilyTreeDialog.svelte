@@ -14,6 +14,7 @@
     import { buildTreeLineage, extractSearchHighlight } from '../taxonomy/lineage-model';
     import { currentNamingStyle } from '../taxonomy/naming-style';
     import { taxonNames, type NamePart, withRecordName } from '../taxonomy/nomenclature';
+    import { createSearchRevealController } from '../taxonomy/search-reveal';
     import { elbowPath, fanLinkPath, fanPoint, layoutTree, type PlacedNode } from '../taxonomy/tree-layout';
     import { nodeMarker, visibleTree, type BranchState, type NodeMarker, type TreeItem } from '../taxonomy/tree-model';
     import { heardCount, ownPhoto } from '../taxonomy/taxon-facts';
@@ -86,6 +87,7 @@
     let searchInput = $state<HTMLInputElement | null>(null);
     let searchBox = $state<HTMLElement | null>(null);
     let lastSearchPointer = { x: -1, y: -1 };
+    const searchReveal = createSearchRevealController();
     const highlightedNames = $derived(highlightedTaxon ? taxonNames(highlightedTaxon, style) : null);
 
     function setBranch(id: number, change: Partial<BranchState>): void {
@@ -176,40 +178,51 @@
     });
 
     async function revealSearchHit(hit: TaxonSearchHit): Promise<void> {
-        if (!root) return;
+        const rootId = root?.taxon_id;
+        if (rootId == null) return;
         peek.close();
         searchOpen = false;
         searchNotice = null;
-        try {
-            const response = await fetchTaxonLineage(hit.taxon.taxon_id);
-            const highlight = extractSearchHighlight(response.lineage, root.taxon_id);
-            if (!highlight) {
-                searchNotice = $_('taxonomy.search_outside_tree', {
-                    default: 'That taxon belongs to another branch outside this tree.'
-                });
-                return;
+        await searchReveal.reveal({
+            load: async (signal) => {
+                const response = await fetchTaxonLineage(hit.taxon.taxon_id, signal);
+                return extractSearchHighlight(response.lineage, rootId);
+            },
+            apply: async (highlight) => {
+                if (!highlight) {
+                    searchNotice = $_('taxonomy.search_outside_tree', {
+                        default: 'That taxon belongs to another branch outside this tree.'
+                    });
+                    return false;
+                }
+                highlightedId = highlight.targetId;
+                highlightedPath = highlight.pathIds;
+                highlightedTaxon = hit.taxon;
+                const nextExpanded = new Set(expanded);
+                for (const ancestorId of highlight.ancestorsToExpand) {
+                    nextExpanded.add(ancestorId);
+                }
+                expanded = nextExpanded;
+                facts.request([...highlight.pathIds]);
+                await Promise.all(highlight.ancestorsToExpand.map((ancestorId) => load(ancestorId)));
+                await tick();
+                return true;
+            },
+            focus: async (highlight) => {
+                if (!highlight) return;
+                const targetNodeId = `taxon:${highlight.targetId}`;
+                centreOnNode(targetNodeId);
+                await focusNode(targetNodeId);
+            },
+            onError: (error) => {
+                logger.warn('Family tree search target unavailable', { taxon: hit.taxon.taxon_id, error });
+                searchNotice = $_('taxonomy.search_failed', { default: 'Search could not load.' });
             }
-            highlightedId = highlight.targetId;
-            highlightedPath = highlight.pathIds;
-            highlightedTaxon = hit.taxon;
-            const nextExpanded = new Set(expanded);
-            for (const ancestorId of highlight.ancestorsToExpand) {
-                nextExpanded.add(ancestorId);
-            }
-            expanded = nextExpanded;
-            facts.request([...highlight.pathIds]);
-            await Promise.all(highlight.ancestorsToExpand.map((ancestorId) => load(ancestorId)));
-            await tick();
-            const targetNodeId = `taxon:${highlight.targetId}`;
-            centreOnNode(targetNodeId);
-            await focusNode(targetNodeId);
-        } catch (error) {
-            logger.warn('Family tree search target unavailable', { taxon: hit.taxon.taxon_id, error });
-            searchNotice = $_('taxonomy.search_failed', { default: 'Search could not load.' });
-        }
+        });
     }
 
     function clearSearchInput(): void {
+        searchReveal.cancel();
         searchQuery = '';
         searchResults = [];
         searchTruncated = false;
@@ -221,6 +234,7 @@
     }
 
     function clearHighlight(): void {
+        searchReveal.cancel();
         highlightedId = null;
         highlightedPath = new Set();
         highlightedTaxon = null;
@@ -228,6 +242,7 @@
     }
 
     async function returnToSelected(): Promise<void> {
+        searchReveal.cancel();
         if (!current) return;
         const ancestors = pathTaxa.slice(0, -1).map((taxon) => taxon.taxon_id);
         const missing = ancestors.filter((id) => !expanded.has(id));
@@ -606,6 +621,7 @@
         window.addEventListener('resize', measureUnit);
         document.addEventListener('pointerdown', onOutsidePointer, true);
         return () => {
+            searchReveal.cancel();
             window.removeEventListener('keydown', onKey, true);
             window.removeEventListener('resize', measureUnit);
             document.removeEventListener('pointerdown', onOutsidePointer, true);

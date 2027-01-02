@@ -90,11 +90,40 @@ def test_reviewed_bird_family_names_are_accurate_and_distinct():
     assert petroicidae_fr is not None and "cassicans" not in petroicidae_fr.lower()
 
 
+def test_reviewed_japanese_french_and_cathartiformes_corrections():
+    assert higher_taxon_name("family", "Formicariidae", "ja") == "アリツグミ科"
+    assert higher_taxon_name("family", "Grallariidae", "ja") == "ジアリドリ科"
+    assert higher_taxon_name("family", "Alcippeidae", "ja") is None
+    assert higher_taxon_name("family", "Todidae", "fr") == "Todiers"
+    cathartiformes = higher_taxon_all_names("order", "Cathartiformes")
+    assert set(cathartiformes) == set(SUPPORTED_LOCALES)
+    assert cathartiformes["en"] == "New World Vultures"
+    assert cathartiformes["ja"] == "コンドル目"
+    assert cathartiformes["zh"] == "美洲鹫目"
+
+    families = load_higher_taxon_names()["family"]
+    seen_ja: dict[str, str] = {}
+    for family, locales in families.items():
+        ja = locales.get("ja")
+        if ja is None:
+            continue
+        assert not ja.endswith("亜科"), f"Subfamily suffix in Japanese family name for {family}: {ja}"
+        assert ja not in seen_ja, f"Duplicate Japanese family name {ja!r} for {seen_ja[ja]} and {family}"
+        seen_ja[ja] = family
+
+
+#: Higher-taxon names intentionally omitted where no published standard name exists in that locale.
+UNATTESTED_LOCALE_GAPS: dict[tuple[str, str], frozenset[str]] = {
+    ("family", "Alcippeidae"): frozenset({"ja"}),
+}
+
+
 def test_every_entry_is_clean_non_placeholder_and_uses_expected_script():
     catalog = load_higher_taxon_names()
     for rank, taxa in catalog.items():
         for scientific, locales in taxa.items():
-            assert set(locales) == set(SUPPORTED_LOCALES), f"{rank} {scientific} missing locales"
+            expected_locales = set(SUPPORTED_LOCALES) - UNATTESTED_LOCALE_GAPS.get((rank, scientific), frozenset())
+            assert set(locales) == expected_locales, f"{rank} {scientific} locale mismatch: {set(locales)}"
             for lang, value in locales.items():
                 assert isinstance(value, str) and value.strip() == value and value, (
                     f"Blank value: {rank} {scientific} {lang}"

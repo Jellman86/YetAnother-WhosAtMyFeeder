@@ -200,3 +200,35 @@ def test_a_garden_animal_lineage_reads_with_cased_names_and_no_placeholder_genus
     assert labels["class"] == ("Mammalia", "Mammal")
     assert labels["genus"] == ("Vulpes", None)
     assert labels["species"] == ("Vulpes vulpes", "Red Fox")
+
+
+def test_garden_models_are_ready_though_four_of_their_species_have_no_common_name(catalogue):
+    from app.services.species_catalog_status import SpeciesCatalogStatus
+
+    def artifacts() -> dict[str, dict]:
+        return {found["registry_id"]: found for found in SpeciesCatalogStatus(catalogue.path).status()["artifacts"]}
+
+    catalogue.initialize()
+    with sqlite3.connect(catalogue.path) as db:
+        unnamed = db.execute(
+            "SELECT DISTINCT output_index FROM model_output_taxa WHERE TRIM(source_label) = '' ORDER BY output_index"
+        ).fetchall()
+    assert unnamed == [(59,), (345,), (1473,), (1953,)]
+    ready = artifacts()
+    assert set(ready) == {"garden/speciesnet-4.0.3a", "garden/speciesnet-4.0.3b"}
+    for artifact in ready.values():
+        assert artifact["activation_verdict"] == "ready"
+        assert artifact["complete"] is True
+
+    with sqlite3.connect(catalogue.path) as db:
+        db.execute(
+            "DELETE FROM model_output_taxa WHERE output_index = 59"
+            " AND model_artifact_id = (SELECT id FROM model_artifacts WHERE registry_id = 'garden/speciesnet-4.0.3a')"
+        )
+        db.execute(
+            "UPDATE model_output_taxa SET class_kind = 'unknown', species_id = NULL WHERE output_index = 345"
+            " AND model_artifact_id = (SELECT id FROM model_artifacts WHERE registry_id = 'garden/speciesnet-4.0.3b')"
+        )
+    broken = artifacts()
+    assert broken["garden/speciesnet-4.0.3a"]["activation_verdict"] == "incomplete_rows"
+    assert broken["garden/speciesnet-4.0.3b"]["activation_verdict"] == "incomplete_rows"

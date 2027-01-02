@@ -64,7 +64,7 @@ def rank_taxon_hits(
             continue
         bird_species, bird_detections = birds.get(taxon.taxon_id, (0, 0))
         garden_species, garden_captures = garden.get(taxon.taxon_id, (0, 0))
-        if bird_species + garden_species == 0:
+        if bird_detections + garden_captures == 0:
             continue
         hit = TaxonHit(taxon, bird_species, bird_detections, garden_species, garden_captures)
         label = (taxon.name or taxon.scientific_name).casefold()

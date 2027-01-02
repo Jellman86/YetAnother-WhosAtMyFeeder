@@ -42,7 +42,16 @@
     "infraclass": "Инфракласс",
     "infraorder": "Инфраотряд",
     "parvorder": "Парвотряд",
-    "subtribe": "Подтриба"
+    "subtribe": "Подтриба",
+    "gigaclass": "Гигакласс",
+    "subterclass": "Субтеркласс",
+    "nanorder": "Нанотряд",
+    "series zoology": "Серия",
+    "section zoology": "Секция",
+    "subsection zoology": "Подсекция",
+    "supertribe": "Надтриба",
+    "infratribe": "Инфратриба",
+    "section botany": "Секция"
   },
   "reference_photo": "Эталонное фото",
   "no_reference_photo": "Нет эталонного фото",

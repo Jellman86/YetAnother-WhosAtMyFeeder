@@ -56,4 +56,14 @@ def test_equally_close_matches_rank_by_bird_and_garden_counts_then_name() -> Non
 def test_unseen_taxa_and_empty_queries_produce_no_matches() -> None:
     taxa = [taxon(1, "Great Tit")]
     assert rank_taxon_hits("tit", taxa, {}, {}) == []
+    assert rank_taxon_hits("tit", taxa, {}, {1: (0, 0)}) == []
     assert rank_taxon_hits(" ", taxa, {1: (1, 3)}, {}) == []
+
+
+def test_coarser_garden_taxon_with_captures_but_no_species_is_found() -> None:
+    family = NamedTaxon(10, "family", "Sciuridae", "Squirrels", ("Squirrels", "Sciuridae"))
+    hits = rank_taxon_hits("sciur", [family], {}, {10: (0, 3)})
+    assert len(hits) == 1
+    assert hits[0].taxon == family
+    assert (hits[0].bird_species, hits[0].bird_detections) == (0, 0)
+    assert (hits[0].garden_species, hits[0].garden_captures) == (0, 3)

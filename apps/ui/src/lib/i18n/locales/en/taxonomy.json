@@ -42,7 +42,16 @@
     "infraclass": "Infraclass",
     "infraorder": "Infraorder",
     "parvorder": "Parvorder",
-    "subtribe": "Subtribe"
+    "subtribe": "Subtribe",
+    "gigaclass": "Gigaclass",
+    "subterclass": "Subterclass",
+    "nanorder": "Nanorder",
+    "series zoology": "Series",
+    "section zoology": "Section",
+    "subsection zoology": "Subsection",
+    "supertribe": "Supertribe",
+    "infratribe": "Infratribe",
+    "section botany": "Section"
   },
   "reference_photo": "Reference photo",
   "no_reference_photo": "No reference photo",

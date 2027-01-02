@@ -220,6 +220,15 @@ export function explorerSearchGroups(input: {
     return groups;
 }
 
+/** What a taxon row shows beside its rank: species count only when species were seen, and Garden marker when Garden-only. */
+export function explorerTaxonNote(taxon: ExplorerSearchTaxon): { speciesSeen: number | null; gardenOnly: boolean } {
+    const species = taxon.bird_species + taxon.garden_species;
+    return {
+        speciesSeen: taxon.rank !== 'species' && species > 0 ? species : null,
+        gardenOnly: taxon.garden_captures > 0 && taxon.bird_detections === 0
+    };
+}
+
 /** A taxon filter as the Explorer holds it: its id for the reads, its name for the token. */
 export interface TaxonChoice {
     id: number;
@@ -229,12 +238,18 @@ export interface TaxonChoice {
     /** The species the search found beneath it; unknown when a link names only the id. */
     birdSpecies?: number;
     gardenSpecies?: number;
+    birdDetections?: number;
+    gardenCaptures?: number;
 }
 
 /** Whether a chosen group can still match anything once the view shows these visitors. */
 export function taxonAppliesTo(taxon: TaxonChoice, subjects: ExplorerSubjects): boolean {
-    if (taxon.birdSpecies === undefined || taxon.gardenSpecies === undefined) return true;
-    return (subjects !== 'garden' && taxon.birdSpecies > 0) || (subjects !== 'birds' && taxon.gardenSpecies > 0);
+    const hasBirdCounts = taxon.birdSpecies !== undefined || taxon.birdDetections !== undefined;
+    const hasGardenCounts = taxon.gardenSpecies !== undefined || taxon.gardenCaptures !== undefined;
+    if (!hasBirdCounts || !hasGardenCounts) return true;
+    const hasBirds = (taxon.birdSpecies ?? 0) > 0 || (taxon.birdDetections ?? 0) > 0;
+    const hasGarden = (taxon.gardenSpecies ?? 0) > 0 || (taxon.gardenCaptures ?? 0) > 0;
+    return (subjects !== 'garden' && hasBirds) || (subjects !== 'birds' && hasGarden);
 }
 
 export type SearchChoice =
@@ -271,11 +286,23 @@ export function explorerSearchChoice(
             return { kind: 'open', record: option.record };
         case 'taxon': {
             const { taxon } = option;
-            const subjects = subjectsFor(context.subjects, { birds: taxon.bird_species > 0, garden: taxon.garden_species > 0 }, context.gardenAvailable);
-            if (option.facetValue && taxon.garden_species === 0) {
+            const hasBirds = taxon.bird_species > 0 || taxon.bird_detections > 0;
+            const hasGarden = taxon.garden_species > 0 || taxon.garden_captures > 0;
+            const subjects = subjectsFor(context.subjects, { birds: hasBirds, garden: hasGarden }, context.gardenAvailable);
+            if (option.facetValue && !hasGarden) {
                 return { kind: 'filter', subjects, speciesFilter: option.facetValue, taxon: null };
             }
-            return { kind: 'filter', subjects, speciesFilter: '', taxon: { id: taxon.taxon_id, rank: taxon.rank, name: taxon.name ?? null, scientificName: taxon.scientific_name, birdSpecies: taxon.bird_species, gardenSpecies: taxon.garden_species } };
+            const choice: TaxonChoice = {
+                id: taxon.taxon_id,
+                rank: taxon.rank,
+                name: taxon.name ?? null,
+                scientificName: taxon.scientific_name,
+                birdSpecies: taxon.bird_species,
+                gardenSpecies: taxon.garden_species
+            };
+            if (taxon.bird_detections > 0 && taxon.bird_species === 0) choice.birdDetections = taxon.bird_detections;
+            if (taxon.garden_captures > 0 && taxon.garden_species === 0) choice.gardenCaptures = taxon.garden_captures;
+            return { kind: 'filter', subjects, speciesFilter: '', taxon: choice };
         }
         case 'species':
             return { kind: 'filter', subjects: subjectsFor(context.subjects, { birds: true, garden: false }, context.gardenAvailable), speciesFilter: option.species.value, taxon: null };

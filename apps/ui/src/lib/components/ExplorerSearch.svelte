@@ -12,6 +12,7 @@
         classifyExplorerQuery,
         explorerDateWords,
         explorerSearchGroups,
+        explorerTaxonNote,
         type SearchFacetSpecies,
         type SearchGroupKey,
         type SearchOption
@@ -267,11 +268,12 @@
 
     /** What a group holds, beside its rank label; empty for a species seen only as birds. */
     function taxonNote(taxon: ExplorerSearchTaxon): string {
+        const note = explorerTaxonNote(taxon);
         const parts: string[] = [];
-        if (taxon.rank !== 'species') {
-            parts.push($_('events.search.species_seen', { values: { count: taxon.bird_species + taxon.garden_species }, default: '{count, plural, one {# species seen} other {# species seen}}' }));
+        if (note.speciesSeen !== null) {
+            parts.push($_('events.search.species_seen', { values: { count: note.speciesSeen }, default: '{count, plural, one {# species seen} other {# species seen}}' }));
         }
-        if (taxon.garden_captures > 0 && taxon.bird_detections === 0) parts.push($_('events.search.garden_marker', { default: 'Garden animals' }));
+        if (note.gardenOnly) parts.push($_('events.search.garden_marker', { default: 'Garden animals' }));
         return parts.join(' · ');
     }
 
