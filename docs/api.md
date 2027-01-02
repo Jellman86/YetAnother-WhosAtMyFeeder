@@ -1540,6 +1540,10 @@ carry.
 - `GET /api/taxonomy/{taxon_id}/children`: the taxa directly beneath one in the source's order
   (IOC sequence for birds, alphabetical by scientific name for Catalogue of Life branches), each
   with `species_count`. Query: `limit` (1 to 5000, default 500).
+- `GET /api/taxonomy/{taxon_id}/beneath`: everything the catalogue holds beneath one group,
+  recorded here or not, parents first and siblings in the source's order, in one read. The family
+  tree page uses it to show every species of a group. Returns `parent_id` and `taxa`; an id the
+  catalogue does not hold, or a species, has none. 422 for a group of more than 1000 taxa.
 
 Every taxon in these responses also carries what this feeder has seen beneath it: `seen_species`
 (distinct species) and `seen_count` (visible detections plus confirmed Garden captures while Garden
@@ -1547,8 +1551,18 @@ animals are on). The owner sees the whole history; a guest sees the window publi
 everywhere else. `authorship` is the accepted concept's authority and year exactly as the catalogue
 stores it (parentheses included when the source writes them), or null when unrecorded.
 
-- `GET /api/taxonomy/facts?ids=`: what this install recorded of each taxon, for one open level of
-  the family tree in one request. `ids` repeats, 1 to 100 catalogue ids (422 outside that); repeats
+- `GET /api/taxonomy/visitors`: everything recorded here as one tree, in one read: every taxon at or
+  above a species that was seen or heard, parents first and siblings in the source's order. Each
+  entry carries the fields above plus `visits`, `species_seen`, `first_seen`, `last_seen`, `heard`,
+  `last_heard` and `sources`, decided by the same rules as `/facts` below, and `stopped_here` (with
+  `visits`, `first_seen`, `last_seen` and `sources`) for visits identified as exactly that group and
+  no further. `scope` and `shared_days` are those of `/facts`; `kept_days` is how long a record is
+  kept before cleanup removes it, or null when records are kept for good; `catalogue_ready` is false
+  when the species catalogue could not be read, and `taxa` is then empty. Photographs are not in it:
+  ask `/facts` for those. Sets `Cache-Control: private, no-store`, and a visitor gets 403 while
+  public access is off.
+- `GET /api/taxonomy/facts?ids=`: what this install recorded of each of a list of taxa in one
+  request. `ids` repeats, 1 to 100 catalogue ids (422 outside that); repeats
   are answered once and an id the catalogue does not hold is left out. Per taxon: `visits` (bird
   visits by the shared visit rule plus confirmed Garden visits, 0 when none),
   `species_seen` (species at or beneath it with a visit), `first_seen`, `last_seen` (the most recent

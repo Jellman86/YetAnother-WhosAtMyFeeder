@@ -1,6 +1,7 @@
 # Family tree page: design for the first pass
 
-Status: approved on 2 January 2027. Builds on
+Status: approved on 2 January 2027 and built as described, except where [As built](#as-built) says
+otherwise. Builds on
 [`2026-10-04-taxonomy-tree-design.md`](2026-10-04-taxonomy-tree-design.md). Ships after 2.28.
 
 ## Why
@@ -128,8 +129,8 @@ neighbours.
 
 **Decisions are pure and tested on their own** in `apps/ui/src/lib/taxonomy/`: choosing the drawn taxa
 (trunk, folding, filters), the shared group and sentence for two taxa, the new-this-month rule, and
-reading and writing the address. Layout, keyboard movement, markers and names reuse `tree-layout.ts`,
-`tree-navigation.ts`, `tree-model.ts` and `nomenclature.ts`.
+reading and writing the address. Layout, keyboard movement and names reuse `tree-layout.ts`,
+`tree-navigation.ts` and `nomenclature.ts`.
 
 **Components.** `pages/FamilyTree.svelte` holds state and the address; the drawing and the panel are
 components of their own, taken out of the dialog. None of them should reach the dialog's 1,110 lines.
@@ -170,3 +171,30 @@ expected nearby but not yet seen, and live updates while the page is open (Refre
 - The endpoint is tested for an owner and a guest: the window, audio not shared, Garden not shared,
   hidden and held captures.
 - Opening the page makes one visitors request and no `children` requests.
+
+## As built
+
+Where the first pass differs from the sections above, and why.
+
+- **The page opens on List below 1280px, not below `lg`.** From 1024px to 1280px the panel leaves the
+  tree about 400px, which shows groups and no animals. The tree can still be chosen there and scrolls
+  sideways inside its own frame.
+- **A fork that only repeats the group above it is not drawn.** Every mammal at the feeder is
+  placental, so "Placental Mammals" would stand beside "Mammals" and say the same thing.
+- **The group where the classes meet (Tetrapods) is the last name of the breadcrumb**, not a node of
+  the tree. It can be chosen there, and it is ringed there when a bird is compared with a mammal. The
+  breadcrumb shows its two ends and opens in full on request.
+- **Birds are listed before other animals**, so a page about a feeder starts with its birds.
+- **Group counts follow the drawing.** With Heard only on, a group counts the birds that were only
+  heard too, because they are drawn beneath it. The panel still counts what was seen.
+- **Names in the fan.** Classes are always named. Any other group is named while it is chosen, shared,
+  focused or pointed at, because names on every group would cover the branches.
+- **On a phone, choosing raises a bar at the foot of the screen** that says who is chosen or what the
+  two share. The sheet opens from it on request, so the tree stays in reach for a second choice.
+- **Show all** opens a bird group of up to 500 species through its own read,
+  `GET /api/taxonomy/{taxon_id}/beneath`. Perching Birds alone holds 6,790.
+- **Species details** is offered for birds only; the dialog it opens does not describe Garden animals.
+- **Back reopens the record from Explorer**, whose address can carry one. From the Dashboard, the
+  Leaderboard and About it returns to the page, because their addresses hold no record.
+- The visitors read also returns `stopped_here`, `kept_days` and `catalogue_ready`, which the
+  "species not known" tips, the retention note and the missing-catalogue state need.

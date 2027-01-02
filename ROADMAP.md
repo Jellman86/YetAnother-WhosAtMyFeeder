@@ -403,6 +403,10 @@ Show where each bird belongs within Animalia, from kingdom and phylum through cl
 order, suborder, family, genus and species. Include intermediate groups when the chosen
 taxonomy supports them, and make it easy to discover related birds.
 
+The [family tree page](docs/plans/2027-01-02-family-tree-page-design.md) is the second pass:
+everything recorded here on one tree, where two animals can be compared. It replaces the dialog
+that was centred on one bird.
+
 - Open a bird's place in the hierarchy from its species page, with common and scientific
   names and a breadcrumb back to Animalia.
 - Explore a large, zoomable family-tree view with expandable branches, search by either

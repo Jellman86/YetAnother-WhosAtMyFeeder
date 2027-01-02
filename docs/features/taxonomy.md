@@ -141,39 +141,66 @@ The bundled reference is generated from the IOC World Bird List and redistribute
 
 ## The family tree
 
-A bird or Garden animal record shows where it sits, from its class down to its identified rank, and
-**Open the family tree** opens the whole classification around it. Coarser-than-species
-identifications (such as a genus, family, order, or class) stop cleanly at their actual rank with
-an explicit note rather than being dropped or forced into a species leaf, and any principal rank
-omitted by the source taxonomy is marked as not recorded rather than invented. Non-bird species
-and Garden animal classes join the pinned Catalogue of Life COL26.7 hierarchy back to Animalia
-(and Plantae or Fungi for non-animal model classes), without divergence dates or invented ancestry.
+**Family tree** shows everything recorded at your feeder on one tree: birds and Garden animals
+together, each with your own newest photograph and its visits. Open it from the button in
+**Explorer** or on the **Leaderboard**, or choose **Open the family tree** on a bird's or Garden
+animal's record or in its species details, which opens it with that animal chosen. From a record in
+Explorer, your browser's Back button opens the same record again.
 
-Inside the family tree dialog, use the search field to look up any taxon by common name (in your
-interface language or English), scientific name, or recorded synonym. Selecting a match expands
-only the branches needed to reveal it, highlights it distinctly by both shape and accent colour,
-and keeps the selected bird intact with a button to jump back to it.
+- **Choose an animal** to light up its branch. The panel beside the tree (on a phone, **Details** at
+  the foot of the screen) shows your photograph, its visits, when it was first and last seen, its
+  BirdNET calls, its IUCN Red List category where iNaturalist records one, a short description, its
+  names in other languages and the groups it belongs to. **See captures** opens Explorer on that
+  animal over all dates.
+- **Choose a second animal** to compare the two. Both branches light up, one solid and one dashed,
+  the group where they meet is ringed, and the panel says in words what they share and where they
+  part. A third choice takes the second one's place. Choose a lit animal again to let it go, or
+  **Clear** to start over.
+- **Choose a group**, such as *Crows, Jays*, to light up everything seen beneath it and read how many
+  of its species have been here, which visited most and which came last. **Show all** opens every
+  species of the group, including those never recorded here (for groups of up to 500 species).
+- **Search** finds any bird or animal in the catalogue by common name (in your language or English),
+  scientific name or recorded synonym. One never recorded here joins the tree while it is chosen,
+  marked **Not recorded here**, so you can see where it would sit.
 
-Higher taxonomic ranks (kingdoms, phyla, classes, all 44 IOC bird orders, all 254 IOC bird
-families, and Garden animal orders and families) carry curated common names in English and all
-supported interface languages, and placeholder labels from model taxonomies are filtered out.
+**Birds** and **Other animals** narrow the tree. **Heard only** adds the birds BirdNET-Go heard and no
+camera saw. **New this month** keeps the animals first seen in the last 30 days bright and dims the
+rest; it appears only once your history goes back far enough for "new" to mean something. The address
+holds what you chose, so you can bookmark or share a view.
 
-The tree is your feeder's: each species seen
-here shows your own newest photograph, its visits and, when BirdNET-Go recorded it, that it was heard.
-Point at or focus any name for its card:
+The tree comes in three layouts: **Tree**, **Fan** and **List**. A window narrower than 1280 pixels
+opens on the list, which needs no sideways scrolling, until you choose another.
+
+An identification that stopped above species (a genus, a family, an order) has a place of its own, for
+example *Deer, 5 visits, species not known*, and is never counted as a species or shown as one.
+The ranks above the tree are one line of text, and a rank in between that does not fork is left out
+of the drawing and named in the panel.
+
+Each record still shows where its bird or animal sits, from its class down to its identified rank,
+without leaving the record. Any principal rank the source leaves out is marked as not recorded rather
+than invented. Non-bird species and Garden animal classes join the pinned Catalogue of Life COL26.7
+hierarchy back to Animalia (and Plantae or Fungi for non-animal model classes). The tree shows how
+species are grouped. It holds no divergence dates and no measure of how closely two animals are
+related.
+
+Point at or focus any name on a record for its card:
 
 - **A species** shows your photograph (or the reference photograph when you have none), its visits,
-  first and last seen, its BirdNET calls, its IUCN Red List category where iNaturalist records one,
-  a short description and its names in the catalogue's other languages.
+  first and last seen, its BirdNET calls, its IUCN Red List category, a short description and its
+  names in the catalogue's other languages.
 - **A genus, family or order** shows how many of its species were seen here, their visits and the
   most recent one, pictured by your photograph of its most-seen member. Families and orders add a
   short description, taken only from the taxon of exactly that name and rank so it never describes
   something else with the same name.
 
-Visits use the same rule as the leaderboard; hidden records and unconfirmed Garden captures never
-count. Visitors see the window you share with them, and photographs and calls only if you share
-those. An authority and year appear when the species catalogue records one; the catalogue shipped
-today does not, so none show yet.
+Higher taxonomic ranks (kingdoms, phyla, classes, all 44 IOC bird orders, all 254 IOC bird
+families, and Garden animal orders and families) carry curated common names in English and all
+supported interface languages, and placeholder labels from model taxonomies are filtered out.
+
+Visits use the same rule as the leaderboard; hidden records, captures held for review and unconfirmed
+Garden captures never count. Guests see the window you share with them, and photographs and calls
+only if you share those. With public access off they see no tree. An authority and year appear when
+the species catalogue records one; the catalogue shipped today does not, so none show yet.
 
 ## The species catalogue
 

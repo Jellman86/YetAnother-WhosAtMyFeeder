@@ -48,7 +48,8 @@ ancestors, and a taxon with no recorded parent is shown as a gap.
   carries.
 - The small view (`TaxonomyLineage`) sits in the detection record: class to species, one line of
   family context, and the way into the full view.
-- The full view (`FamilyTreeDialog`): the horizontal tree centred on the bird with its path open,
+- The full view (`FamilyTreeDialog`, since replaced by the
+  [family tree page](2027-01-02-family-tree-page-design.md)): the horizontal tree centred on the bird with its path open,
   seen groups marked, the rest summed in a "more" node, and branches loaded as they open; the fan
   and an outline of disclosure buttons read the same visible tree. The layout and the visible-tree
   rules are pure (`taxonomy/tree-layout.ts`, `taxonomy/tree-model.ts`) and tested; the browser

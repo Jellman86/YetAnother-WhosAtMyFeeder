@@ -575,20 +575,11 @@ own Close, because there is no hover to lose.
 Beneath the identification, `TaxonomyLineage` shows where the bird sits: a ladder from class to
 species, one rank per row, each rank named in small tracked capitals (`.taxon-rank`) in a column of
 its own and joined to the rank above by one right-angled branch. It shows the family's species
-worldwide against those seen here, and "Open the family tree". It shows nothing when the catalogue
-does not hold the bird; a missing lineage is not an error worth the space. `FamilyTreeDialog` is the
-full view: a horizontal cladogram centred on the bird, with Animalia and Chordata as a ranked
-breadcrumb rather than branches and each rank named once at the head of its column. Its path is a
-heavy line with solid dots; groups seen at this feeder are green and say how many; everything else
-in an open group is summed in one "more" node. A group's label sits above its node so branches never
-cross it, and every node is a keyboard button with `aria-expanded`. The tree's whole row is the
-click target, 44px tall, not just its glyphs. The tree, the fan and the outline are one ARIA tree
-with one tab stop: the arrow keys move through the visible nodes, Right and Left open and close a
-group or step into and out of it, and Home and End reach the ends (`taxonomy/tree-navigation.ts`).
-A narrow screen opens on the outline until the reader picks another layout. A legend names every
-mark, and a mark is never colour alone: this bird is a ringed dot, a closed group carries a plus, a
-"more" node is a dashed ring (`TaxonMarker`, one drawing for the tree, the fan, the outline and the
-legend).
+worldwide against those seen here, and "Open the family tree", a link to the
+[family tree page](#classification-family-tree) with that taxon chosen. It shows nothing when the
+catalogue does not hold the bird; a missing lineage is not an error worth the space. A record passes
+its own address along, so Back from the tree opens the record again wherever the page's address can
+carry one (`returnTo` in `utils/modal-history.ts`).
 
 **Names follow the zoological convention, everywhere a taxon is named** (`taxonomy/nomenclature.ts`,
 set through `TaxonNameText`): the genus and every rank beneath it is italic, a genus is capitalised
@@ -601,20 +592,16 @@ invents what the classification does not hold: an authority and year appear only
 stores them (upright, after the italic name, parentheses only where the source wrote them), and
 there are no dates or branch lengths and nothing about how individual birds relate.
 
-**It is this feeder's tree.** What the install recorded comes from `/api/taxonomy/facts`, one request
-per open level (`utils/taxon-facts.svelte.ts`, one store per surface shared by the ladder, its card and
-the tree; decisions in `taxonomy/taxon-facts.ts`). A species node seen here shows this install's own
-photograph beside its marker, its visits, and "heard" when BirdNET recorded it. Visits are the shared
-visit rule plus confirmed Garden visits; unconfirmed captures and hidden records never count. The
-legend names the window the counts cover (all history, or the days shared with visitors).
+**It is this feeder's classification.** What the install recorded comes from `/api/taxonomy/facts`
+(`utils/taxon-facts.svelte.ts`, one store per surface shared by the ladder and its card; decisions in
+`taxonomy/taxon-facts.ts`). Visits are the shared visit rule plus confirmed Garden visits; unconfirmed
+captures and hidden records never count.
 
-**Counts are stated one way.** A group says "N species, M seen here" on its node, in its card and in
-the outline; a species says "N visits", and its card says "No visits recorded" rather than a zero. A
+**Counts are stated one way.** A group says "N species, M seen here" in the ladder and in its card; a species says "N visits", and its card says "No visits recorded" rather than a zero. A
 Garden animal's group says only what was seen ("1 seen here"): its catalogue holds the model's animals,
 so its sizes are not worldwide counts.
 
-Every name in the ladder, the tree and the outline opens a `TaxonCard` under the §4 contract, one
-card per surface driven by `utils/taxon-peek.svelte.ts`. The card is set like a specimen label, in
+Every name in the ladder opens a `TaxonCard` under the §4 contract, one card per surface driven by `utils/taxon-peek.svelte.ts`. The card is set like a specimen label, in
 this order: the photograph; rank, name in the display face, the second name with its authority; the
 heard and IUCN badges, each in words (the category is spelled out with its code, never a colour); what
 was recorded here as a row of figures, label above figure (visits, first and last seen, or for a group
@@ -634,18 +621,62 @@ article's own subject (`services/reference_identity.py`). An article that only m
 parasite its host, a predator its prey, a genus its species) is rejected before it is cached, a
 renamed taxon is recognised through the catalogue's recorded synonyms, and a cached description is
 held to the same rule before it is shown. The card shows no description rather than a wrong one. The species a record is about is
-named in its ladder, its tree's title and its node in every tree layout as the record's heading names it (`withRecordName` in
+named in its ladder as the record's heading names it (`withRecordName` in
 `taxonomy/nomenclature.ts`), so one bird has one name on one screen. Every fact has its own loading, absent and failed state; a failed one
-offers Try again, and one that is not known is left out. The card stays inside the dialog its name sits in (the family
-tree, a record), else the window, and never covers the name it describes: below it, else above, else
+offers Try again, and one that is not known is left out. The card stays inside the dialog its name sits in, else the window, and never covers the name it describes: below it, else above, else
 beside it on the roomier side, else on the roomier side with its own scroll (`taxonomy/card-placement.ts`).
 A card that scrolls inside fades into the surface at its foot until its end, so cut-off text never
 reads as the whole card. Garden animals are named as the Garden record names them: the taxonomy
 routes case SpeciesNet's lowercase names with the same `vernacular_case` the Field log and Explorer
 use, and scientific names are never re-cased. A pinned card takes Tab into its controls; Tab past them, or Escape, hands focus back to the
-name without reopening the card. Selecting a species, which has nothing to open, pins its card; the
-species details show the same ladder. The tree is a ranked classification, and the footer says so: it
-shows grouping, not divergence.
+name without reopening the card. Selecting a name pins its card; the species details show the same
+ladder.
+
+### Classification (Family tree)
+
+```
+header: title, Refresh
+one sentence: how many kinds of animal, and the newest; the layout (Tree, Fan, List) at its right
+search of the whole catalogue, then what to show: Everything, Birds, Other animals; New this month; Heard only
+tree (card): the ranks above it as one line of text, then the drawing
+panel (beside the tree from 1024 px, 20 to 22 rem, sticky): what is chosen, or how to start
+  (on a phone a bar at the foot says who is chosen and opens the same panel as a sheet)
+```
+
+Everything recorded here is on one tree, open from the start, from one read
+(`GET /api/taxonomy/visitors`); photographs follow in batches once the tree is drawn. What is drawn is
+decided in `taxonomy/visitor-tree.ts`: class, order, family and species always, any other rank only
+where it forks. The single line of ranks above the first fork is text, never a chain of dots. An
+identification that stopped above species ends its own branch, says "species not known", and is
+pictured only by its own photograph, never by a member of its group.
+
+**Choosing is the page's one gesture.** A click, Enter or a search result chooses; the first choice is
+described, a second is compared with it, a third takes the second's place, and choosing again lets go.
+The chosen branches are bright and the rest is dimmed, still at AA contrast. The two branches differ by
+line as well as colour: solid and dashed, with the same line round each photograph, and the group they
+share has a heavy ring. The comparison is a sentence first and a table of ranks second, and it says
+only what the classification holds: shared groups and where they part, with no dates and no score. The
+sentence is announced (`aria-live`).
+
+**The three layouts are one ARIA tree** with one tab stop: Up and Down step through the nodes, Right
+and Left step into and out of a group, Home and End reach the ends, Enter or Space chooses, Escape lets
+go (`taxonomy/tree-navigation.ts`, `family-tree/FamilyTreeDrawing.svelte`). In the tree and the
+list every node is a 44px row with nothing over it; in the fan, where names stand close, an animal's
+target is at least 24px. In the tree, classes, orders and families line up and every animal stands in the
+last column; names are measured in the reader's own typeface (`taxonomy/visitor-geometry.ts`), so a
+longer language wraps and never collides. Short of room the drawing scrolls sideways inside its frame
+and the page never does. A narrow window opens on the list until the reader picks another layout.
+
+**A mark is never colour alone.** A photograph is an animal seen here; without one the marker is solid
+for seen, a ring with a sound wave for heard only, and dashed for never recorded, and the words beside
+it say the same. New is a diamond and the word "new". The panel names the window the counts cover and,
+with a retention limit, that first seen means the first record still kept. The page shows grouping,
+not divergence, and says so at the foot of the panel.
+
+The address holds the choice and the switches (`taxonomy/family-tree-query.ts`), so a view can be
+linked, reloaded and returned to. A switch never hides what is chosen without letting go of it. The
+ways in are `FamilyTreeLink`: in Explorer's controls, on the Leaderboard and under a record's ladder.
+There is no sidebar entry. The panel and `TaxonCard` share their parts (`components/taxon/`).
 
 ### Standing (Leaderboard)
 
