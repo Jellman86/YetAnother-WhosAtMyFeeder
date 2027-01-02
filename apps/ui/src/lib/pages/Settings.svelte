@@ -912,15 +912,15 @@
             { field: 'auth_enabled', draft: authEnabled, saved: s.auth_enabled ?? false },
             { field: 'auth_username', draft: authUsername, saved: s.auth_username || 'admin' },
             { field: 'auth_recovery_email', draft: authRecoveryEmail.trim().toLowerCase(), saved: (s.auth_recovery_email || '').trim().toLowerCase() },
-            { field: 'auth_sso_google_enabled', draft: authSsoGoogleEnabled, saved: s.auth_sso_google_enabled ?? false },
+            { field: 'auth_sso_google_enabled', draft: authEnabled ? authSsoGoogleEnabled : false, saved: (s.auth_enabled ?? false) ? (s.auth_sso_google_enabled ?? false) : false },
             { field: 'auth_sso_google_client_id', draft: authSsoGoogleClientId.trim(), saved: (s.auth_sso_google_client_id || '').trim() },
             { field: 'auth_sso_google_client_secret', draft: authSsoGoogleClientSecret, saved: normalizeSecret(s.auth_sso_google_client_secret) },
             { field: 'auth_sso_google_allowed_identities', draft: JSON.stringify(parseIdentityList(authSsoGoogleAllowedIdentities)), saved: JSON.stringify(s.auth_sso_google_allowed_identities ?? []) },
-            { field: 'auth_sso_github_enabled', draft: authSsoGithubEnabled, saved: s.auth_sso_github_enabled ?? false },
+            { field: 'auth_sso_github_enabled', draft: authEnabled ? authSsoGithubEnabled : false, saved: (s.auth_enabled ?? false) ? (s.auth_sso_github_enabled ?? false) : false },
             { field: 'auth_sso_github_client_id', draft: authSsoGithubClientId.trim(), saved: (s.auth_sso_github_client_id || '').trim() },
             { field: 'auth_sso_github_client_secret', draft: authSsoGithubClientSecret, saved: normalizeSecret(s.auth_sso_github_client_secret) },
             { field: 'auth_sso_github_allowed_identities', draft: JSON.stringify(parseIdentityList(authSsoGithubAllowedIdentities)), saved: JSON.stringify(s.auth_sso_github_allowed_identities ?? []) },
-            { field: 'auth_sso_oidc_enabled', draft: authEnabled ? authSsoOidcEnabled : false, saved: s.auth_sso_oidc_enabled ?? false },
+            { field: 'auth_sso_oidc_enabled', draft: authEnabled ? authSsoOidcEnabled : false, saved: (s.auth_enabled ?? false) ? (s.auth_sso_oidc_enabled ?? false) : false },
             { field: 'auth_sso_oidc_display_name', draft: authSsoOidcDisplayName.trim() || 'OpenID Connect', saved: (s.auth_sso_oidc_display_name || 'OpenID Connect').trim() },
             { field: 'auth_sso_oidc_issuer_url', draft: authSsoOidcIssuerUrl.trim(), saved: (s.auth_sso_oidc_issuer_url || '').trim() },
             { field: 'auth_sso_oidc_client_id', draft: authSsoOidcClientId.trim(), saved: (s.auth_sso_oidc_client_id || '').trim() },
@@ -3049,7 +3049,7 @@
         authPassword = '';
         authPasswordConfirm = '';
         authRecoveryEmail = settings.auth_recovery_email ?? '';
-        authSsoGoogleEnabled = settings.auth_sso_google_enabled ?? false;
+        authSsoGoogleEnabled = authEnabled ? (settings.auth_sso_google_enabled ?? false) : false;
         authSsoGoogleClientId = settings.auth_sso_google_client_id ?? '';
         if (settings.auth_sso_google_client_secret === '***REDACTED***') {
             authSsoGoogleClientSecretSaved = true;
@@ -3061,7 +3061,7 @@
         authSsoGoogleAllowedIdentities = Array.isArray(settings.auth_sso_google_allowed_identities)
             ? settings.auth_sso_google_allowed_identities.join(', ')
             : '';
-        authSsoGithubEnabled = settings.auth_sso_github_enabled ?? false;
+        authSsoGithubEnabled = authEnabled ? (settings.auth_sso_github_enabled ?? false) : false;
         authSsoGithubClientId = settings.auth_sso_github_client_id ?? '';
         if (settings.auth_sso_github_client_secret === '***REDACTED***') {
             authSsoGithubClientSecretSaved = true;
@@ -3073,7 +3073,7 @@
         authSsoGithubAllowedIdentities = Array.isArray(settings.auth_sso_github_allowed_identities)
             ? settings.auth_sso_github_allowed_identities.join(', ')
             : '';
-        authSsoOidcEnabled = settings.auth_sso_oidc_enabled ?? false;
+        authSsoOidcEnabled = authEnabled ? (settings.auth_sso_oidc_enabled ?? false) : false;
         authSsoOidcDisplayName = settings.auth_sso_oidc_display_name ?? 'OpenID Connect';
         authSsoOidcIssuerUrl = settings.auth_sso_oidc_issuer_url ?? '';
         authSsoOidcClientId = settings.auth_sso_oidc_client_id ?? '';
@@ -3528,11 +3528,11 @@
             auth_username: authUsername,
             auth_password: authPassword || undefined,
             auth_recovery_email: authRecoveryEmail.trim() || null,
-            auth_sso_google_enabled: authSsoGoogleEnabled,
+            auth_sso_google_enabled: authEnabled ? authSsoGoogleEnabled : false,
             auth_sso_google_client_id: authSsoGoogleClientId.trim() || null,
             auth_sso_google_client_secret: authSsoGoogleClientSecret || undefined,
             auth_sso_google_allowed_identities: parseIdentityList(authSsoGoogleAllowedIdentities),
-            auth_sso_github_enabled: authSsoGithubEnabled,
+            auth_sso_github_enabled: authEnabled ? authSsoGithubEnabled : false,
             auth_sso_github_client_id: authSsoGithubClientId.trim() || null,
             auth_sso_github_client_secret: authSsoGithubClientSecret || undefined,
             auth_sso_github_allowed_identities: parseIdentityList(authSsoGithubAllowedIdentities),

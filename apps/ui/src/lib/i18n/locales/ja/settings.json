@@ -1888,7 +1888,8 @@
     "notifications_email_outlook_client_secret": "Outlook クライアントシークレット",
     "notifications_email_smtp_password": "SMTP パスワード",
     "auth_sso_google_client_secret": "Google SSO クライアントシークレット",
-    "auth_sso_github_client_secret": "GitHub SSO クライアントシークレット"
+    "auth_sso_github_client_secret": "GitHub SSO クライアントシークレット",
+    "auth_sso_oidc_client_secret": "OpenID Connect クライアントシークレット"
   },
   "models": {
     "testing_open": "モデル評価を開く",

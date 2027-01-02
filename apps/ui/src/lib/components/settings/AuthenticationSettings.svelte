@@ -223,7 +223,14 @@
                 checked={authEnabled}
                 labelledBy="security-auth-title"
                 srLabel={$_('settings.auth.title')}
-                onchange={(v) => (authEnabled = v)}
+                onchange={(v) => {
+                    authEnabled = v;
+                    if (!v) {
+                        authSsoGoogleEnabled = false;
+                        authSsoGithubEnabled = false;
+                        authSsoOidcEnabled = false;
+                    }
+                }}
             />
         {/snippet}
         {#if !authEnabled}

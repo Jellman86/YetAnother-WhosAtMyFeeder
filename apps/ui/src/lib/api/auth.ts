@@ -1,5 +1,5 @@
 import { API_BASE, ApiRequestError, apiFetch, setAuthToken } from './core';
-import { readApiErrorMessage } from './error-message';
+import { readApiError, readApiErrorMessage } from './error-message';
 import type { paths } from './generated/openapi';
 
 export type AuthStatusResponse = paths['/api/auth/status']['get']['response'];
@@ -71,7 +71,8 @@ export async function confirmPasswordReset(token: string, newPassword: string): 
     });
 
     if (!response.ok) {
-        throw new ApiRequestError(await readApiErrorMessage(response, 'Password reset failed'), response.status);
+        const { message, validationFields } = await readApiError(response, 'Password reset failed');
+        throw new ApiRequestError(message, response.status, validationFields);
     }
 
     return response.json();

@@ -148,9 +148,21 @@ function describe(field: string, detail: ValidationDetail): SettingsFieldError {
     if (type === 'float_parsing' || type === 'float_type') {
         return { field, key: 'settings.field_errors.number', fallback: 'Enter a number.' };
     }
+    const text = serverText(detail.msg);
+    if (
+        (field === 'notifications_instance_url' || field === 'public_access_external_base_url') &&
+        text &&
+        !text.includes('http://')
+    ) {
+        return {
+            field,
+            key: 'settings.field_errors.refused',
+            values: { reason: text },
+            fallback: 'Not accepted: {reason}. Change the value and save again.'
+        };
+    }
     const known = FIELD_MESSAGES[field];
     if (known) return { field, ...known };
-    const text = serverText(detail.msg);
     return {
         field,
         key: 'settings.field_errors.refused',
