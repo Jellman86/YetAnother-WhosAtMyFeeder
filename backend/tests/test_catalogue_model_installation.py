@@ -283,3 +283,96 @@ def test_a_trial_puts_back_a_chosen_model_that_can_no_longer_be_activated(
     chosen._restore_active_model_sync("deleted_model")
 
     assert module.ModelManager().active_model_id == "deleted_model"
+
+
+@pytest.mark.asyncio
+async def test_family_and_bundled_models_stay_installed_but_not_ready_when_catalogue_is_unavailable(
+    manager, tmp_path, monkeypatch
+):
+    """When the catalogue is missing or damaged, family models and bundled MobileNet must still
+    count as installed (so saved selections and imports are preserved) while reporting not ready
+    with catalogue_unavailable."""
+    bundled_dir = tmp_path / "bundled"
+    bundled_dir.mkdir()
+    (bundled_dir / "model.tflite").write_bytes(b"bundled-tflite")
+    monkeypatch.setattr(module, "BUNDLED_MODELS_DIR", str(bundled_dir))
+    monkeypatch.setattr("app.services.catalogue_labels.catalogue_labels_for_model", lambda _sha: None)
+
+    _install_family_variant(tmp_path, "small_birds", "eu")
+    _install_family_variant(tmp_path, "medium_birds", "eu")
+
+    assert manager.is_classifier_installed("small_birds") is True
+    assert manager.is_classifier_installed("medium_birds") is True
+    assert manager.is_classifier_installed("mobilenet_v2_birds") is True
+    assert manager.get_model_spec("mobilenet_v2_birds") is not None
+
+    installed = {model.id: model for model in await manager.list_installed_models()}
+    for model_id in ("small_birds", "medium_birds", "mobilenet_v2_birds"):
+        assert model_id in installed
+        assert (installed[model_id].ready, installed[model_id].reason) == (False, "catalogue_unavailable")
+
+    # Even when bundled assets also carry a legacy labels.txt, a missing catalogue still
+    # marks mobilenet_v2_birds as not ready for the catalogue reason.
+    (bundled_dir / "labels.txt").write_text("Bird\n")
+    installed_with_labels = {model.id: model for model in await manager.list_installed_models()}
+    assert (installed_with_labels["mobilenet_v2_birds"].ready, installed_with_labels["mobilenet_v2_birds"].reason) == (
+        False,
+        "catalogue_unavailable",
+    )
+
+
+@pytest.mark.asyncio
+async def test_deleting_one_family_variant_preserves_second_opinion_when_catalogue_is_unavailable(
+    tmp_path, monkeypatch
+):
+    from app.auth import AuthContext, AuthLevel
+    from app.routers import models as models_router
+    from app.services.second_opinion_service import second_opinion_service
+
+    monkeypatch.setattr(module, "MODELS_DIR", str(tmp_path))
+    monkeypatch.setattr("app.services.catalogue_labels.catalogue_labels_for_model", lambda _sha: None)
+    _install_family_variant(tmp_path, "small_birds", "eu")
+    _install_family_variant(tmp_path, "small_birds", "na")
+
+    mgr = module.ModelManager()
+    monkeypatch.setattr(models_router, "model_manager", mgr)
+    monkeypatch.setattr(models_router.settings.classification, "secondary_model_id", "small_birds")
+    monkeypatch.setattr(second_opinion_service, "invalidate", AsyncMock())
+
+    commits = []
+
+    async def fake_commit(fn):
+        commits.append(fn)
+
+    monkeypatch.setattr(models_router, "commit_settings_change", fake_commit)
+
+    result = await models_router.delete_model("small_birds/na", auth=AuthContext(auth_level=AuthLevel.OWNER))
+    assert result["status"] == "deleted"
+    assert commits == []
+
+
+@pytest.mark.asyncio
+async def test_reconcile_retired_model_keeps_active_family_model_when_catalogue_is_unavailable(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(module, "MODELS_DIR", str(tmp_path))
+    monkeypatch.setattr("app.services.catalogue_labels.catalogue_labels_for_model", lambda _sha: None)
+    _install_family_variant(tmp_path, "small_birds", "eu")
+
+    mgr = module.ModelManager()
+    mgr._save_active_model_id("small_birds")
+    monkeypatch.setattr(module.settings.classification, "model", "moganet_s_eu_common")
+
+    chosen_models = []
+
+    async def fake_commit(mutator):
+        candidate = module.settings.model_copy(deep=True)
+        mutator(candidate)
+        chosen_models.append(candidate.classification.model)
+
+    monkeypatch.setattr(module, "commit_settings_change", fake_commit)
+
+    replacement = await mgr.reconcile_retired_model_selection()
+    assert replacement == "small_birds"
+    assert chosen_models == ["small_birds"]
+    assert mgr.active_model_id == "small_birds"
