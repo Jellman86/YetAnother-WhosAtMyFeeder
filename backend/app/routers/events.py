@@ -179,16 +179,22 @@ MAX_FILTER_DATE_RANGE_DAYS = 365
 MAX_EXACT_WINDOW = timedelta(days=MAX_FILTER_DATE_RANGE_DAYS)
 
 
-def _enforce_exact_window(start: Optional[datetime], end: Optional[datetime]) -> None:
+def _enforce_exact_window(
+    start: Optional[datetime], end: Optional[datetime], *, names_a_day: bool, zone: tzinfo
+) -> None:
     """Check the caller's own exact window, before any guest allowance narrows it.
 
-    Its length is elapsed time, so the viewer's zone cannot turn one request into two answers.
+    Between two instants its length is elapsed time, so the viewer's zone cannot turn one request
+    into two answers. A bound named as a day already lies on the viewer's clock, so the window keeps
+    the calendar rule: the longest range of days can also be read up to an instant of its last day.
     """
     if start is None or end is None:
         return
     if end < start:
         raise HTTPException(status_code=400, detail="The end time is before the start time")
-    if end - start > MAX_EXACT_WINDOW:
+    if names_a_day:
+        _enforce_max_date_range(local_date(start, zone=zone), local_date(end, zone=zone))
+    elif end - start > MAX_EXACT_WINDOW:
         raise HTTPException(
             status_code=400,
             detail=f"The end time must be at most {MAX_FILTER_DATE_RANGE_DAYS} days after the start time",
@@ -282,7 +288,7 @@ def visible_request_window(
         return visible_history_window(auth, day_start, day_end, zone)
     start = utc_naive_datetime(start_time) if start_time else day_start
     end = utc_naive_datetime(end_time) if end_time else day_end
-    _enforce_exact_window(start, end)
+    _enforce_exact_window(start, end, names_a_day=start_time is None or end_time is None, zone=zone)
     return guest_history_window(auth, start, end)
 
 
@@ -1173,7 +1179,7 @@ async def get_events(
     async def _compute() -> tuple[list[DetectionResponse] | list[dict[str, object]], str | None]:
         species_ids = await bird_taxon_members(taxon) if taxon else None
 
-        async with get_db() as db:
+        async with get_db() as db, interrupt_if_cancelled(db):
             repo = DetectionRepository(db)
 
             species_name, taxa_id = parse_species_filter(species)
@@ -1222,7 +1228,7 @@ async def get_events(
     )
 
     if event_id is not None or not list_read_cache_enabled():
-        presented, next_offset = await _compute()
+        presented, next_offset = await run_while_connected(request, _compute())
     else:
         user_tz = calendar_timezone(request)
         zone_key = getattr(user_tz, "key", None) or str(user_tz)
@@ -1255,7 +1261,9 @@ async def get_events(
             bool(only_hidden),
             fields,
         )
-        presented, next_offset = await events_list_cache.get_or_compute(cache_key, _compute)
+        presented, next_offset = await run_while_connected(
+            request, events_list_cache.get_or_compute(cache_key, _compute)
+        )
 
     if next_offset is not None:
         response.headers[NEXT_OFFSET_HEADER] = next_offset

@@ -16,7 +16,7 @@ import { namesAnotherSpecies } from './species-identity';
  * page can say so and let its reader choose when to read it again.
  */
 
-/** The value the species filter holds for birds without a species. */
+/** The value the species filter holds for birds without a species, beside the name a link gives them. */
 const UNKNOWN_BIRD_FILTER = 'alias:unknown_bird';
 
 /** The list's filters, as far as one capture can be judged against them. */
@@ -56,7 +56,7 @@ export function liveView(filters: {
             ? {
                   taxaId: taxaId === undefined ? null : Number(taxaId),
                   names: filters.speciesNames ?? new Set(),
-                  unknown: filters.speciesFilter === UNKNOWN_BIRD_FILTER
+                  unknown: filters.speciesFilter === UNKNOWN_BIRD_FILTER || isUnknownBirdLabel(filters.speciesFilter)
               }
             : null,
         camera: filters.cameraFilter,

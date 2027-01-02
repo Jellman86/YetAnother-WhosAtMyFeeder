@@ -59,6 +59,13 @@ describe('whether a live capture belongs in the list on screen', () => {
         expect(liveFit(capture('a'), unknown)).toBe('no');
     });
 
+    it('reads the name a species link carries for unknown birds as the same filter', () => {
+        // The Leaderboard names them as they are shown; the option's own value is known only once the options are.
+        const linked = view({ speciesFilter: 'Unknown Bird', speciesNames: new Set(['unknown bird']) });
+        expect(liveFit(capture('a', { display_name: 'background', scientific_name: undefined, common_name: undefined, taxa_id: undefined }), linked)).toBe('yes');
+        expect(liveFit(capture('a'), linked)).toBe('no');
+    });
+
     it('does not guess where only the server can tell', () => {
         expect(liveFit(capture('a'), view({ taxonFilter: 7 }))).toBe('maybe');
         expect(liveFit(capture('a'), view({ multipleSpeciesOnly: true }))).toBe('maybe');

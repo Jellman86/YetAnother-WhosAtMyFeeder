@@ -94,6 +94,40 @@ test('a failed first read says so with Try again, never "No events yet" or "0 vi
     expect(errors).toEqual([]);
 });
 
+test('a first read that never answers ends in the same error, not an empty page', async ({ page }) => {
+    await page.clock.install();
+    let asked = 0;
+    const errors = await openExplorer(page, { visits: () => { asked += 1; } });
+    await expect.poll(() => asked).toBe(1);
+    await page.clock.fastForward(31_000);
+    const alert = page.getByRole('alert').filter({ hasText: 'The visits could not be loaded. Your history is unchanged.' });
+    await expect(alert.getByRole('button', { name: 'Try again' })).toBeVisible();
+    await expect(page.locator('[data-explorer-empty]')).toHaveCount(0);
+    expect(errors).toEqual([]);
+});
+
+test('one species chosen from the filters keeps its heard calls between the visits', async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('yawamf:explorer-heard', 'on'));
+    const dunnock = { value: 'taxa:13988', display_name: 'Dunnock', common_name: 'Dunnock', scientific_name: 'Prunella modularis', taxa_id: 13988, count: 2 };
+    const heard = (species: string, scientific: string) => ({
+        species, scientific_name: scientific, first_heard: minutesAgo(13), last_heard: minutesAgo(12), call_count: 3,
+        best_confidence: 0.9, best_heard: minutesAgo(12), best_birdnet_id: null, source_name: null
+    });
+    await openExplorer(page, {
+        other: (path) => {
+            if (path.endsWith('/filters')) return { species: [dunnock], cameras: [], camera_counts: {}, totals: { total: 2, favorites: 0, audio_matched: 0 } };
+            if (path === '/api/audio/heard-groups') {
+                return { groups: [heard('Dunnock', 'Prunella modularis'), heard('Great Tit', 'Parus major')], matched_visits: [], call_count: 6, truncated: false, gap_seconds: 300, correlation_window_seconds: 300 };
+            }
+            return undefined;
+        }
+    }, '&species=taxa:13988&birdnet=1');
+    const band = page.locator('[data-heard-band-card], [data-heard-band]').first();
+    await expect(band).toContainText('Dunnock');
+    await expect(band).not.toContainText('Great Tit');
+    await expect(page.getByText('Heard calls are hidden while a group of species is chosen.')).toHaveCount(0);
+});
+
 test('a failed refresh keeps the earlier results, dimmed, beneath the alert', async ({ page }) => {
     const errors = await openExplorer(page, { events: route => route.fulfill({ status: 500, json: { detail: 'boom' } }) });
     await expect(page.locator('[data-explorer-visit="v0"] [data-detection-card]')).toBeVisible();
