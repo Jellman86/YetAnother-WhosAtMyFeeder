@@ -28786,6 +28786,28 @@
         "title": "SystemTelemetryResponse",
         "type": "object"
       },
+      "TaxonBeneathResponse": {
+        "properties": {
+          "parent_id": {
+            "title": "Parent Id",
+            "type": "integer"
+          },
+          "taxa": {
+            "description": "Everything beneath the taxon, parents first and siblings in the source's order",
+            "items": {
+              "$ref": "#/components/schemas/TaxonResponse"
+            },
+            "title": "Taxa",
+            "type": "array"
+          }
+        },
+        "required": [
+          "parent_id",
+          "taxa"
+        ],
+        "title": "TaxonBeneathResponse",
+        "type": "object"
+      },
       "TaxonChildrenResponse": {
         "properties": {
           "children": {
@@ -29239,6 +29261,307 @@
           "truncated"
         ],
         "title": "TaxonSearchResponse",
+        "type": "object"
+      },
+      "TaxonStoppedResponse": {
+        "properties": {
+          "first_seen": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Seen"
+          },
+          "last_seen": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen"
+          },
+          "sources": {
+            "items": {
+              "enum": [
+                "camera",
+                "garden"
+              ],
+              "type": "string"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "visits": {
+            "title": "Visits",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "visits",
+          "sources"
+        ],
+        "title": "TaxonStoppedResponse",
+        "type": "object"
+      },
+      "TaxonVisitorResponse": {
+        "properties": {
+          "authorship": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The accepted concept's authority and year exactly as the catalogue stores it",
+            "title": "Authorship"
+          },
+          "first_seen": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The first visit at or beneath this taxon still kept",
+            "title": "First Seen"
+          },
+          "heard": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "BirdNET-Go detections at or beneath this taxon; null when audio is not shared with the reader",
+            "title": "Heard"
+          },
+          "last_heard": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Heard"
+          },
+          "last_seen": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The most recent visit at or beneath this taxon",
+            "title": "Last Seen"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Common name in the reader's language, else English, when one exists",
+            "title": "Name"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          },
+          "principal": {
+            "description": "False for intermediate ranks a view may collapse",
+            "title": "Principal",
+            "type": "boolean"
+          },
+          "rank": {
+            "description": "kingdom, phylum, class, order, family, genus, species, or an intermediate rank",
+            "title": "Rank",
+            "type": "string"
+          },
+          "scientific_name": {
+            "title": "Scientific Name",
+            "type": "string"
+          },
+          "seen_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Detections and confirmed Garden captures of those species here, in the reader's window",
+            "title": "Seen Count"
+          },
+          "seen_species": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Species beneath this taxon (or this species) with a detection here, in the reader's window",
+            "title": "Seen Species"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The pinned source the taxon comes from",
+            "title": "Source"
+          },
+          "sources": {
+            "description": "Where the visits were recorded",
+            "items": {
+              "enum": [
+                "camera",
+                "garden"
+              ],
+              "type": "string"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "species_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Species at or beneath this taxon in the catalogue",
+            "title": "Species Count"
+          },
+          "species_seen": {
+            "description": "Species at or beneath this taxon with a visit here",
+            "title": "Species Seen",
+            "type": "integer"
+          },
+          "stopped_here": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaxonStoppedResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Visits identified as exactly this group and no further; null for a species or when there are none"
+          },
+          "taxon_id": {
+            "description": "Catalogue identity; for a species it is its species_id",
+            "title": "Taxon Id",
+            "type": "integer"
+          },
+          "visits": {
+            "description": "Bird visits by the shared visit rule plus confirmed Garden visits; 0 when only heard",
+            "title": "Visits",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "taxon_id",
+          "rank",
+          "scientific_name",
+          "principal",
+          "visits",
+          "species_seen",
+          "sources"
+        ],
+        "title": "TaxonVisitorResponse",
+        "type": "object"
+      },
+      "TaxonVisitorsResponse": {
+        "properties": {
+          "catalogue_ready": {
+            "description": "False when the species catalogue could not be read",
+            "title": "Catalogue Ready",
+            "type": "boolean"
+          },
+          "kept_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Days a record is kept before cleanup removes it; null when records are kept for good",
+            "title": "Kept Days"
+          },
+          "scope": {
+            "description": "All history, or the window shared with visitors",
+            "enum": [
+              "all",
+              "shared"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "shared_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The shared window's length in days, for a visitor",
+            "title": "Shared Days"
+          },
+          "taxa": {
+            "description": "Every taxon at or above a species recorded here, parents first and siblings in the source's order",
+            "items": {
+              "$ref": "#/components/schemas/TaxonVisitorResponse"
+            },
+            "title": "Taxa",
+            "type": "array"
+          }
+        },
+        "required": [
+          "scope",
+          "catalogue_ready",
+          "taxa"
+        ],
+        "title": "TaxonVisitorsResponse",
         "type": "object"
       },
       "TaxonomySyncStartResponse": {
@@ -46543,6 +46866,93 @@
           }
         ],
         "summary": "Search Taxonomy",
+        "tags": [
+          "taxonomy"
+        ]
+      }
+    },
+    "/api/taxonomy/visitors": {
+      "get": {
+        "description": "Everything recorded here on one tree: each taxon with its visits, first and last seen, and calls heard.\n\nOne read for the whole Family tree page, over the history `/taxonomy/facts` already holds.\nPhotographs are asked for there, once the tree is drawn. A visitor reads the shared window only.",
+        "operationId": "get_taxon_visitors_api_taxonomy_visitors_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaxonVisitorsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "APIKeyQuery": []
+          }
+        ],
+        "summary": "Get Taxon Visitors",
+        "tags": [
+          "taxonomy"
+        ]
+      }
+    },
+    "/api/taxonomy/{taxon_id}/beneath": {
+      "get": {
+        "description": "Everything the catalogue holds beneath one group, recorded here or not, in one read.",
+        "operationId": "get_taxa_beneath_api_taxonomy__taxon_id__beneath_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "taxon_id",
+            "required": true,
+            "schema": {
+              "title": "Taxon Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaxonBeneathResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "APIKeyQuery": []
+          }
+        ],
+        "summary": "Get Taxa Beneath",
         "tags": [
           "taxonomy"
         ]

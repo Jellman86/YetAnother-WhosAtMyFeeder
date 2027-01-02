@@ -3,7 +3,6 @@ import type { components } from './generated/openapi';
 
 export type Taxon = components['schemas']['TaxonResponse'];
 type TaxonLineage = components['schemas']['TaxonLineageResponse'];
-type TaxonChildren = components['schemas']['TaxonChildrenResponse'];
 export type TaxonSearchHit = components['schemas']['TaxonSearchHitResponse'];
 export type TaxonSearchResponse = components['schemas']['TaxonSearchResponse'];
 export type TaxonFacts = components['schemas']['TaxonFactsItem'];
@@ -11,6 +10,8 @@ export type TaxonFactsPage = components['schemas']['TaxonFactsResponse'];
 export type TaxonPhoto = components['schemas']['TaxonPhotoResponse'];
 export type TaxonOtherName = components['schemas']['TaxonOtherNameResponse'];
 export type TaxonNames = components['schemas']['TaxonNamesResponse'];
+export type TaxonVisitor = components['schemas']['TaxonVisitorResponse'];
+export type TaxonVisitors = components['schemas']['TaxonVisitorsResponse'];
 
 export interface SpeciesLineageOptions {
     rank?: string | null;
@@ -65,13 +66,21 @@ export async function fetchTaxonLineage(taxonId: number, signal?: AbortSignal): 
     return handleResponse<TaxonLineage>(response);
 }
 
-/** The taxa directly beneath one, in the source's order. */
-export async function fetchTaxonChildren(taxonId: number, signal?: AbortSignal): Promise<TaxonChildren> {
-    const response = await apiFetch(`${API_BASE}/taxonomy/${encodeURIComponent(String(taxonId))}/children`, {
+/** Every taxon at or above a species recorded here, with what was recorded: the whole tree in one read. */
+export async function fetchTaxonVisitors(signal?: AbortSignal): Promise<TaxonVisitors> {
+    // The first read of a long history builds the summary every later one reuses.
+    const response = await apiFetch(`${API_BASE}/taxonomy/visitors`, { signal, timeoutMs: 30_000 });
+    return handleResponse<TaxonVisitors>(response);
+}
+
+/** Everything the catalogue holds beneath one group, recorded here or not. A very large group is refused. */
+export async function fetchTaxaBeneath(taxonId: number, signal?: AbortSignal): Promise<Taxon[]> {
+    const response = await apiFetch(`${API_BASE}/taxonomy/${encodeURIComponent(String(taxonId))}/beneath`, {
         signal,
         timeoutMs: 15_000
     });
-    return handleResponse<TaxonChildren>(response);
+    const beneath = await handleResponse<components['schemas']['TaxonBeneathResponse']>(response);
+    return beneath.taxa;
 }
 
 /** What this install recorded of each taxon, one open level of the tree in one request. */

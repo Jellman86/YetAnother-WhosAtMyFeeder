@@ -1291,6 +1291,7 @@
     bind:video
     bind:visit={openedVisit}
     onViewSpecies={(species: string, scientificName?: string | null) => openSpecies(species, undefined, undefined, scientificName)}
+    onNavigate={onnavigate}
     onbirdschanged={handleBirdsChanged}
     onblock={blockFromRecord}
     onundo={undoFromRecord}
@@ -1331,6 +1332,7 @@
                     onselect={(capture) => (gardenViewer.capture = capture)}
                     ongroupdismissed={gardenGroupDismissed}
                     onplay={(capture, title) => { gardenViewer.close(); playGardenClip(capture, title); }}
+                    onNavigate={onnavigate}
                 />
             {/if}
         {/snippet}

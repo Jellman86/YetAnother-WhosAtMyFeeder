@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { elbowPath, fanLinkPath, fanPoint, layoutTree, treePoint, type LayoutInput } from './tree-layout';
+import { elbowPath, fanLinkPath, fanPoint, layoutTree, type LayoutInput } from './tree-layout';
 
 const leaf = (id: string): LayoutInput<string> => ({ id, data: id, children: [] });
 const branch = (id: string, children: LayoutInput<string>[]): LayoutInput<string> => ({ id, data: id, children });
@@ -30,9 +30,8 @@ describe('the family tree layout', () => {
         expect(at('Aves')?.parentId).toBeNull();
     });
 
-    it('draws a lone root as one row, and places the tree and fan from the same rows and depths', () => {
+    it('draws a lone root as one row, and places the fan from its rows and depths', () => {
         expect(layoutTree(leaf('Aves')).rows).toBe(1);
-        expect(treePoint({ depth: 2, row: 3 }, 100, 20)).toEqual({ x: 216, y: 76 });
         const centre = fanPoint({ depth: 0, row: 0 }, 4, 80);
         expect(Math.hypot(centre.x, centre.y)).toBe(0);
         const outer = fanPoint({ depth: 2, row: 3 }, 4, 80);

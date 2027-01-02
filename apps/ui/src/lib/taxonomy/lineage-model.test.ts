@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Taxon } from '../api/taxonomy';
-import { buildLineageLadder, buildTreeLineage, extractSearchHighlight } from './lineage-model';
+import { buildLineageLadder } from './lineage-model';
 
 const taxon = (
     taxon_id: number,
@@ -107,67 +107,10 @@ describe('buildLineageLadder', () => {
         expect(ladder.steps.map((s) => (s.kind === 'taxon' ? s.taxon.rank : `missing:${s.rank}`))).toEqual(['species']);
         expect(ladder.missingHigherRanks).toBe(true);
     });
-});
 
-describe('buildTreeLineage', () => {
-    it('preserves intermediate non-principal ranks below class so non-bird parent-child branches stay connected', () => {
-        const tree = buildTreeLineage(mammalLineage);
-        expect(tree.above.map((t) => t.scientific_name)).toEqual(['Animalia', 'Chordata']);
-        expect(tree.root?.scientific_name).toBe('Mammalia');
-        expect(tree.pathTaxa.map((t) => t.scientific_name)).toEqual([
-            'Mammalia',
-            'Theria',
-            'Eutheria',
-            'Carnivora',
-            'Caniformia',
-            'Canidae',
-            'Vulpes',
-            'Vulpes vulpes'
-        ]);
-        expect(tree.current?.scientific_name).toBe('Vulpes vulpes');
-        expect(tree.missingHigherRanks).toBe(false);
-    });
-
-    it('handles shuffled lineages top-down via parent links and rank order', () => {
+    it('reads from the class down whatever order the lineage arrives in', () => {
         const shuffled = [birdLineage[7], birdLineage[2], birdLineage[4], birdLineage[0], birdLineage[6], birdLineage[3], birdLineage[5], birdLineage[1]];
-        const tree = buildTreeLineage(shuffled);
-        expect(tree.above.map((t) => t.scientific_name)).toEqual(['Animalia', 'Chordata']);
-        expect(tree.pathTaxa.map((t) => t.scientific_name)).toEqual([
-            'Aves',
-            'Passeriformes',
-            'Prunellidae',
-            'Prunella',
-            'Prunella modularis'
-        ]);
-    });
-
-    it('roots at kingdom when the subject itself is kingdom or phylum', () => {
-        const kingdom = buildTreeLineage([birdLineage[0]]);
-        expect(kingdom.above).toEqual([]);
-        expect(kingdom.root?.scientific_name).toBe('Animalia');
-        expect(kingdom.current?.scientific_name).toBe('Animalia');
-    });
-});
-
-describe('extractSearchHighlight', () => {
-    it('returns the path from the tree root to the matched taxon and the ancestors to expand', () => {
-        const targetLineage = [
-            taxon(1, 'kingdom', 'Animalia', null, true),
-            taxon(2, 'phylum', 'Chordata', 1, true),
-            taxon(10, 'class', 'Aves', 2, true),
-            taxon(22, 'order', 'Columbiformes', 10, true),
-            taxon(60, 'family', 'Columbidae', 22, true),
-            taxon(61, 'genus', 'Columba', 60, true),
-            taxon(62, 'species', 'Columba palumbus', 61, true, 'Common Wood Pigeon')
-        ];
-        const highlight = extractSearchHighlight(targetLineage, 10);
-        expect(highlight).not.toBeNull();
-        expect(highlight?.targetId).toBe(62);
-        expect([...(highlight?.pathIds ?? [])]).toEqual([10, 22, 60, 61, 62]);
-        expect(highlight?.ancestorsToExpand).toEqual([10, 22, 60, 61]);
-    });
-
-    it('returns null when the matched taxon does not sit under the open tree root', () => {
-        expect(extractSearchHighlight(mammalLineage, 10)).toBeNull();
+        const names = buildLineageLadder(shuffled).steps.map((step) => (step.kind === 'taxon' ? step.taxon.scientific_name : step.rank));
+        expect(names).toEqual(['Aves', 'Passeriformes', 'Prunellidae', 'Prunella', 'Prunella modularis']);
     });
 });

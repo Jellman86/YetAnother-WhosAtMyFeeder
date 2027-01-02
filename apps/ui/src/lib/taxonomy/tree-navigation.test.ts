@@ -1,50 +1,42 @@
 import { describe, expect, it } from 'vitest';
-import { outlineGuides, treeKeyAction, type NavigableNode } from './tree-navigation';
+import { outlineGuides, treeKeyTarget, type NavigableNode } from './tree-navigation';
 
-// Aves > (Passeriformes > (Corvidae, Prunellidae > Prunella), Columbiformes [closed])
+// Aves > (Passeriformes > (Corvidae, Prunellidae > Prunella), Columbiformes, Piciformes)
 const nodes: NavigableNode[] = [
-    { id: 'aves', parentId: null, depth: 0, expandable: true, expanded: true },
-    { id: 'passeriformes', parentId: 'aves', depth: 1, expandable: true, expanded: true },
-    { id: 'corvidae', parentId: 'passeriformes', depth: 2, expandable: true, expanded: false },
-    { id: 'prunellidae', parentId: 'passeriformes', depth: 2, expandable: true, expanded: true },
-    { id: 'prunella', parentId: 'prunellidae', depth: 3, expandable: true, expanded: false },
-    { id: 'columbiformes', parentId: 'aves', depth: 1, expandable: true, expanded: false },
-    { id: 'more', parentId: 'aves', depth: 1, expandable: false, expanded: false }
+    { id: 'aves', parentId: null, depth: 0 },
+    { id: 'passeriformes', parentId: 'aves', depth: 1 },
+    { id: 'corvidae', parentId: 'passeriformes', depth: 2 },
+    { id: 'prunellidae', parentId: 'passeriformes', depth: 2 },
+    { id: 'prunella', parentId: 'prunellidae', depth: 3 },
+    { id: 'columbiformes', parentId: 'aves', depth: 1 },
+    { id: 'piciformes', parentId: 'aves', depth: 1 }
 ];
 
 describe('moving through the family tree from the keyboard', () => {
-    it('moves down and up through the visible nodes in reading order, stopping at the ends', () => {
-        expect(treeKeyAction(nodes, 'passeriformes', 'ArrowDown')).toEqual({ kind: 'focus', id: 'corvidae' });
-        expect(treeKeyAction(nodes, 'prunella', 'ArrowDown')).toEqual({ kind: 'focus', id: 'columbiformes' });
-        expect(treeKeyAction(nodes, 'corvidae', 'ArrowUp')).toEqual({ kind: 'focus', id: 'passeriformes' });
-        expect(treeKeyAction(nodes, 'aves', 'ArrowUp')).toBeNull();
-        expect(treeKeyAction(nodes, 'more', 'ArrowDown')).toBeNull();
+    it('moves down and up through the nodes in reading order, stopping at the ends', () => {
+        expect(treeKeyTarget(nodes, 'passeriformes', 'ArrowDown')).toBe('corvidae');
+        expect(treeKeyTarget(nodes, 'prunella', 'ArrowDown')).toBe('columbiformes');
+        expect(treeKeyTarget(nodes, 'corvidae', 'ArrowUp')).toBe('passeriformes');
+        expect(treeKeyTarget(nodes, 'aves', 'ArrowUp')).toBeNull();
+        expect(treeKeyTarget(nodes, 'piciformes', 'ArrowDown')).toBeNull();
     });
 
     it('jumps to the first and last node with Home and End', () => {
-        expect(treeKeyAction(nodes, 'prunella', 'Home')).toEqual({ kind: 'focus', id: 'aves' });
-        expect(treeKeyAction(nodes, 'aves', 'End')).toEqual({ kind: 'focus', id: 'more' });
+        expect(treeKeyTarget(nodes, 'prunella', 'Home')).toBe('aves');
+        expect(treeKeyTarget(nodes, 'aves', 'End')).toBe('piciformes');
     });
 
-    it('opens a closed group with the right arrow, then steps into its first child', () => {
-        expect(treeKeyAction(nodes, 'columbiformes', 'ArrowRight')).toEqual({ kind: 'expand', id: 'columbiformes' });
-        expect(treeKeyAction(nodes, 'prunellidae', 'ArrowRight')).toEqual({ kind: 'focus', id: 'prunella' });
-        // An open group whose children have not arrived yet has nowhere to go.
-        const loading = nodes.map((node) => (node.id === 'prunella' ? { ...node, expanded: true } : node));
-        expect(treeKeyAction(loading, 'prunella', 'ArrowRight')).toBeNull();
-        expect(treeKeyAction(nodes, 'more', 'ArrowRight')).toBeNull();
-    });
-
-    it('closes an open group with the left arrow, otherwise steps out to the parent', () => {
-        expect(treeKeyAction(nodes, 'prunellidae', 'ArrowLeft')).toEqual({ kind: 'collapse', id: 'prunellidae' });
-        expect(treeKeyAction(nodes, 'corvidae', 'ArrowLeft')).toEqual({ kind: 'focus', id: 'passeriformes' });
-        expect(treeKeyAction(nodes, 'more', 'ArrowLeft')).toEqual({ kind: 'focus', id: 'aves' });
-        expect(treeKeyAction([{ ...nodes[0], expanded: false }], 'aves', 'ArrowLeft')).toBeNull();
+    it('steps into a group with the right arrow, and out to its parent with the left', () => {
+        expect(treeKeyTarget(nodes, 'prunellidae', 'ArrowRight')).toBe('prunella');
+        expect(treeKeyTarget(nodes, 'prunella', 'ArrowRight')).toBeNull();
+        expect(treeKeyTarget(nodes, 'corvidae', 'ArrowRight')).toBeNull();
+        expect(treeKeyTarget(nodes, 'corvidae', 'ArrowLeft')).toBe('passeriformes');
+        expect(treeKeyTarget(nodes, 'aves', 'ArrowLeft')).toBeNull();
     });
 
     it('ignores other keys and a node that is no longer shown', () => {
-        expect(treeKeyAction(nodes, 'aves', 'a')).toBeNull();
-        expect(treeKeyAction(nodes, 'gone', 'ArrowDown')).toBeNull();
+        expect(treeKeyTarget(nodes, 'aves', 'a')).toBeNull();
+        expect(treeKeyTarget(nodes, 'gone', 'ArrowDown')).toBeNull();
     });
 });
 
@@ -57,6 +49,6 @@ describe('the outline connector lines', () => {
         expect(guides.get('prunellidae')).toEqual(['line', 'last']);
         expect(guides.get('prunella')).toEqual(['line', 'none', 'last']);
         expect(guides.get('columbiformes')).toEqual(['tee']);
-        expect(guides.get('more')).toEqual(['last']);
+        expect(guides.get('piciformes')).toEqual(['last']);
     });
 });

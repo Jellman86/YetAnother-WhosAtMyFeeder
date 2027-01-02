@@ -710,7 +710,7 @@ test('a stale correction reports the conflict and preserves the selected species
     await expect(dialog.getByRole('heading', { name: 'Red fox', exact: true, level: 3 })).toBeVisible();
 });
 
-test("an animal's family tree follows its lineage and makes no bird-feeder claims", async ({ page }) => {
+test("an animal's ladder follows its lineage, makes no bird-feeder claims and leads to the family tree", async ({ page }) => {
     const { garden, errors } = await openExplorer(page, '&garden=1', true);
     Object.assign(garden[0], { scientific_name: 'Vulpes vulpes' });
     const lineage = [
@@ -722,10 +722,6 @@ test("an animal's family tree follows its lineage and makes no bird-feeder claim
         { taxon_id: 6, rank: 'species', scientific_name: 'Vulpes vulpes', name: 'Red Fox', principal: true, parent_id: 5, seen_count: 0 }
     ];
     await page.route('**/api/taxonomy/lineage?*', route => route.fulfill({ json: { lineage } }));
-    await page.route(/\/api\/taxonomy\/\d+\/children/, route => {
-        const parent = Number(new URL(route.request().url()).pathname.split('/')[3]);
-        return route.fulfill({ json: { parent_id: parent, children: lineage.filter(taxon => taxon.parent_id === parent) } });
-    });
     await page.evaluate(() => window.dispatchEvent(new Event('fixture-garden-change')));
     await page.getByRole('button', { name: /Open Garden capture: Red fox/ }).click();
     const dialog = page.locator('[data-garden-capture-modal]');
@@ -734,13 +730,8 @@ test("an animal's family tree follows its lineage and makes no bird-feeder claim
     await expect(ladder).toContainText('Vulpes');
     await expect(dialog.locator('[data-taxonomy-lineage-context]')).toHaveCount(0);
 
-    await dialog.locator('[data-taxonomy-open-tree]').click();
-    const tree = page.locator('[data-family-tree]');
-    await expect(tree).toContainText('Path to this animal');
-    await expect(tree).toContainText('SpeciesNet and the Catalogue of Life (CC BY)');
-    await expect(tree).not.toContainText('Seen at this feeder');
-    await expect(tree).not.toContainText('IOC World Bird List');
-    if (shots) await page.screenshot({ path: `${shots}/garden-family-tree.png` });
+    // The ladder's way to the whole tree opens it at this animal.
+    await expect(dialog.locator('[data-family-tree-link]')).toHaveAttribute('href', '/family-tree?taxon=6');
     expect(errors).toEqual([]);
 });
 

@@ -15,7 +15,7 @@ from app.repositories.detection_repository import DetectionRepository
 from app.repositories.garden_repository import GardenRepository
 from app.services import garden_public
 from app.services.species_catalog_resolver import species_catalog_resolver
-from app.services.taxon_facts import TaxonFacts, reader_scope, taxon_facts_service
+from app.services.taxon_facts import TaxonFacts, TaxonVisitor, reader_scope, taxon_facts_service
 from app.services.taxonomy_tree import Taxon, taxonomy_tree
 from app.utils.api_datetime import serialize_api_datetime
 from app.utils.language import get_user_language
@@ -23,6 +23,8 @@ from app.utils.public_access import public_event_query_bounds
 
 #: Taxa one facts request may ask about: an open level of the tree, not the catalogue.
 FACTS_BATCH_LIMIT = 100
+#: Taxa one group may open at once. The largest bird family holds about 440 species, with its genera beside them.
+BENEATH_LIMIT = 1000
 #: Long enough for any common or scientific name; anything longer is not a search.
 MAX_SEARCH_QUERY_LENGTH = 100
 
@@ -56,6 +58,13 @@ class TaxonLineageResponse(BaseModel):
 class TaxonChildrenResponse(BaseModel):
     parent_id: int
     children: list[TaxonResponse]
+
+
+class TaxonBeneathResponse(BaseModel):
+    parent_id: int
+    taxa: list[TaxonResponse] = Field(
+        ..., description="Everything beneath the taxon, parents first and siblings in the source's order"
+    )
 
 
 class TaxonSearchHitResponse(BaseModel):
@@ -204,6 +213,20 @@ async def get_taxon_children(
     return TaxonChildrenResponse(parent_id=taxon_id, children=[_response(taxon) for taxon in children])
 
 
+@router.get("/taxonomy/{taxon_id}/beneath", response_model=TaxonBeneathResponse)
+@guest_rate_limit()
+async def get_taxa_beneath(
+    request: Request, taxon_id: int, auth: AuthContext = Depends(get_auth_context_with_legacy)
+) -> TaxonBeneathResponse:
+    """Everything the catalogue holds beneath one group, recorded here or not, in one read."""
+    taxa = await asyncio.to_thread(
+        taxonomy_tree.beneath, taxon_id, language=get_user_language(request), limit=BENEATH_LIMIT
+    )
+    if taxa is None:
+        raise HTTPException(status_code=422, detail="This group is too large to open all at once")
+    return TaxonBeneathResponse(parent_id=taxon_id, taxa=[_response(taxon) for taxon in taxa])
+
+
 class TaxonPhotoResponse(BaseModel):
     url: str = Field(..., description="A card-sized photograph, served under the access rules of the record it shows")
     kind: Literal["camera", "garden"]
@@ -308,6 +331,94 @@ async def get_taxon_facts(
         scope="shared" if scope.guest else "all",
         shared_days=scope.shared_days,
         facts=[_facts_item(entry, pictured) for entry in facts],
+    )
+
+
+class TaxonStoppedResponse(BaseModel):
+    visits: int
+    first_seen: Optional[str] = None
+    last_seen: Optional[str] = None
+    sources: list[Literal["camera", "garden"]]
+
+
+class TaxonVisitorResponse(TaxonResponse):
+    visits: int = Field(
+        ..., description="Bird visits by the shared visit rule plus confirmed Garden visits; 0 when only heard"
+    )
+    species_seen: int = Field(..., description="Species at or beneath this taxon with a visit here")
+    first_seen: Optional[str] = Field(None, description="The first visit at or beneath this taxon still kept")
+    last_seen: Optional[str] = Field(None, description="The most recent visit at or beneath this taxon")
+    heard: Optional[int] = Field(
+        None,
+        description="BirdNET-Go detections at or beneath this taxon; null when audio is not shared with the reader",
+    )
+    last_heard: Optional[str] = None
+    sources: list[Literal["camera", "garden"]] = Field(..., description="Where the visits were recorded")
+    stopped_here: Optional[TaxonStoppedResponse] = Field(
+        None,
+        description="Visits identified as exactly this group and no further; null for a species or when there are none",
+    )
+
+
+class TaxonVisitorsResponse(BaseModel):
+    scope: Literal["all", "shared"] = Field(..., description="All history, or the window shared with visitors")
+    shared_days: Optional[int] = Field(None, description="The shared window's length in days, for a visitor")
+    kept_days: Optional[int] = Field(
+        None, description="Days a record is kept before cleanup removes it; null when records are kept for good"
+    )
+    catalogue_ready: bool = Field(..., description="False when the species catalogue could not be read")
+    taxa: list[TaxonVisitorResponse] = Field(
+        ...,
+        description="Every taxon at or above a species recorded here, parents first and siblings in the source's order",
+    )
+
+
+def _visitor(entry: TaxonVisitor) -> TaxonVisitorResponse:
+    record, stopped = entry.record, entry.stopped_here
+    return TaxonVisitorResponse(
+        **_response(entry.taxon).model_dump(),
+        visits=record.visits,
+        species_seen=record.species_seen,
+        first_seen=_time(record.first_seen),
+        last_seen=_time(record.last_seen),
+        heard=entry.heard,
+        last_heard=_time(entry.last_heard),
+        sources=list(record.sources),
+        stopped_here=TaxonStoppedResponse(
+            visits=stopped.visits,
+            first_seen=_time(stopped.first_seen),
+            last_seen=_time(stopped.last_seen),
+            sources=list(stopped.sources),
+        )
+        if stopped
+        else None,
+    )
+
+
+@router.get("/taxonomy/visitors", response_model=TaxonVisitorsResponse)
+@guest_rate_limit()
+async def get_taxon_visitors(
+    request: Request, response: Response, auth: AuthContext = Depends(get_auth_context_with_legacy)
+) -> TaxonVisitorsResponse:
+    """Everything recorded here on one tree: each taxon with its visits, first and last seen, and calls heard.
+
+    One read for the whole Family tree page, over the history `/taxonomy/facts` already holds.
+    Photographs are asked for there, once the tree is drawn. A visitor reads the shared window only.
+    """
+    response.headers["Cache-Control"] = "private, no-store"
+    if not auth.is_owner and not settings.public_access.enabled:
+        raise HTTPException(403, "Public access is switched off.")
+    scope = reader_scope(is_owner=auth.is_owner)
+    tree = await taxon_facts_service.visitors(scope, language=get_user_language(request))
+    maintenance = settings.maintenance
+    return TaxonVisitorsResponse(
+        scope="shared" if scope.guest else "all",
+        shared_days=scope.shared_days,
+        kept_days=maintenance.retention_days
+        if maintenance.cleanup_enabled and maintenance.retention_days > 0
+        else None,
+        catalogue_ready=tree.catalogue_ready,
+        taxa=[_visitor(entry) for entry in tree.taxa],
     )
 
 

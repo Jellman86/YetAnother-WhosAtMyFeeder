@@ -1,4 +1,5 @@
 import type { Page, Request } from '@playwright/test';
+import { liveVisitors } from '../src/lib/test-support/live-visitors';
 import recording from './fixtures/accessibility-api.json' with { type: 'json' };
 
 /**
@@ -307,6 +308,7 @@ export async function replayFeeder(
         if (url.pathname === '/api/sse') return route.abort();
         if (url.pathname === '/api/status') return route.fulfill({ json: replayAt(replayedStatus(overrides), shiftMs) });
         if (url.pathname === '/api/diagnostics/health') return route.fulfill({ json: replayedHealth(overrides) });
+        if (url.pathname === '/api/taxonomy/visitors') return route.fulfill({ json: liveVisitors() });
         if (url.pathname === '/api/diagnostics/captures/recent') return route.fulfill({ json: replayedRecentCaptures() });
         if (route.request().resourceType() === 'image' || /\.(?:jpg|jpeg|png|webp)$/.test(url.pathname)) {
             return route.fulfill({ contentType: 'image/svg+xml', body: PHOTOGRAPH });

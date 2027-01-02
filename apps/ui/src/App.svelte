@@ -68,6 +68,7 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
   import { createSingleFlightRunner } from './lib/app/single-flight';
   import { refreshCoordinator } from './lib/stores/refresh_coordinator.svelte';
   import { pageRefreshAction } from './lib/stores/page_refresh_action.svelte';
+  import type { PageNavigation } from './lib/app/page-navigation';
   import { appApiPath, fromAppPath, toAppPath } from './lib/app/url-base';
   import { documentTitle, routeIdFor, routeOffersRefresh, type RouteId } from './lib/app/route-title';
   import { createRoutePrefetch } from './lib/app/route-prefetch';
@@ -81,6 +82,7 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
   const loadEventsPage = lazyComponent(() => import('./lib/pages/Events.svelte'));
   const loadSpeciesPage = lazyComponent(() => import('./lib/pages/Species.svelte'));
   const loadAudioHistoryPage = lazyComponent(() => import('./lib/pages/AudioHistory.svelte'));
+  const loadFamilyTreePage = lazyComponent(() => import('./lib/pages/FamilyTree.svelte'));
   const loadSettingsPage = lazyComponent(() => import('./lib/pages/Settings.svelte'));
   const loadAboutPage = lazyComponent(() => import('./lib/pages/About.svelte'));
   const loadNotificationsPage = lazyComponent(() => import('./lib/pages/Notifications.svelte'));
@@ -97,6 +99,7 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
       add_observation: loadManualObservationPage,
       leaderboard: loadSpeciesPage,
       audio_history: loadAudioHistoryPage,
+      family_tree: loadFamilyTreePage,
       settings: loadSettingsPage,
       notifications: loadNotificationsPage,
       health: loadHealthPage,
@@ -124,6 +127,7 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
           case 'add_observation': return $_('nav.add_observation', { default: 'Add observation' });
           case 'leaderboard': return $_('nav.leaderboard', { default: 'Leaderboard' });
           case 'audio_history': return $_('nav.audio_history', { default: 'Audio history' });
+          case 'family_tree': return $_('taxonomy.small_heading', { default: 'Family tree' });
           case 'notifications': return $_('nav.notifications', { default: 'Notifications' });
           case 'health': return $_('nav.health', { default: 'Health' });
           case 'settings': return $_('settings.title', { default: 'Settings' });
@@ -152,7 +156,7 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
   // feed status, and the owner's controls), so AppPageHeader renders above other routes only
   // (and as a fallback on Dashboard if its page chunk fails to load); guests still get a named
   // header on their routes without owner controls.
-  const GUEST_TITLED_ROUTES: ReadonlySet<RouteId> = new Set(['explorer', 'leaderboard', 'audio_history', 'about']);
+  const GUEST_TITLED_ROUTES: ReadonlySet<RouteId> = new Set(['explorer', 'leaderboard', 'audio_history', 'family_tree', 'about']);
   let showPageHeader = $derived(
       routeId !== null &&
           (routeId !== 'dashboard' || dashboardLoadFailed) &&
@@ -222,7 +226,7 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
       document.documentElement.classList.toggle('reduced-motion', reducedMotion);
   });
 
-  function navigate(path: string, opts: { replace?: boolean } = {}) {
+  function navigate(path: string, opts: PageNavigation = {}) {
       const hashAt = path.indexOf('#');
       const fragment = hashAt < 0 ? '' : path.slice(hashAt);
       const targetPath = normalizeRouteForCurrentAccess(hashAt < 0 ? path : path.slice(0, hashAt)) + fragment;
@@ -237,18 +241,25 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
       goTo(targetPath, opts);
   }
 
-  function goTo(targetPath: string, opts: { replace?: boolean }) {
+  function goTo(targetPath: string, opts: PageNavigation) {
       const isDashboardRefresh = targetPath === '/' && currentRoute === '/' && !opts.replace;
       if (isDashboardRefresh) {
           dashboardLoadFailed = false;
           dashboardRefreshKey += 1;
       }
       const hashAt = targetPath.indexOf('#');
-      currentRoute = hashAt < 0 ? targetPath : targetPath.slice(0, hashAt);
-      currentHash = hashAt < 0 ? '' : targetPath.slice(hashAt);
-      const browserPath = toAppPath(currentRoute) + currentHash;
-      applyRouteNavigation(browserPath, { replace: Boolean(opts.replace) });
-      refreshCoordinator.onNavigate();
+      const route = hashAt < 0 ? targetPath : targetPath.slice(0, hashAt);
+      const hash = hashAt < 0 ? '' : targetPath.slice(hashAt);
+      applyRouteNavigation(toAppPath(route) + hash, {
+          replace: opts.replace,
+          returnTo: opts.returnTo === undefined ? undefined : toAppPath(opts.returnTo),
+          // A page reads its address as it opens, so it opens once the address is its own.
+          onapplied: () => {
+              currentRoute = route;
+              currentHash = hash;
+              refreshCoordinator.onNavigate();
+          }
+      });
   }
 
   // Setup left unfinished comes back for the owner, who may have had to sign in first.
@@ -1026,6 +1037,13 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
               {:else if routeId === 'audio_history'}
                   <LazyRoute
                       loader={loadAudioHistoryPage}
+                      props={{ onNavigate: navigate }}
+                      label={pageTitle}
+                      onLoadError={handleRouteLoadError}
+                  />
+              {:else if routeId === 'family_tree'}
+                  <LazyRoute
+                      loader={loadFamilyTreePage}
                       props={{ onNavigate: navigate }}
                       label={pageTitle}
                       onLoadError={handleRouteLoadError}

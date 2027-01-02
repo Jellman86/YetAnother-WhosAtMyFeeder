@@ -558,6 +558,92 @@ class TaxonomyTree:
             for taxon_id, (scientific, _provider, _authorship) in concepts.items()
         }
 
+    def available(self) -> bool:
+        """Whether the catalogue can be read at all, so an empty answer is never mistaken for an empty history."""
+        connection = self._connect()
+        if connection is None:
+            return False
+        try:
+            connection.execute("SELECT 1 FROM species LIMIT 1").fetchone()
+        except sqlite3.Error as error:
+            log.debug("Species catalogue unreadable for the taxonomy", error=str(error))
+            return False
+        finally:
+            connection.close()
+        return True
+
+    @staticmethod
+    def _in_tree_order(rows: Iterable[sqlite3.Row]) -> list[sqlite3.Row]:
+        """Parents before their children, siblings in the source's order. A taxon whose parent is not here is a root."""
+        by_id = {int(row["species_id"]): row for row in rows}
+        beneath: dict[Optional[int], list[sqlite3.Row]] = {}
+        for taxon_id, row in by_id.items():
+            parent = row["parent_species_id"]
+            beneath.setdefault(parent if parent in by_id and parent != taxon_id else None, []).append(row)
+        for siblings in beneath.values():
+            siblings.sort(key=lambda row: (row["sequence"] is None, row["sequence"] or 0, int(row["species_id"])))
+        ordered: list[sqlite3.Row] = []
+        waiting = list(reversed(beneath.get(None, [])))
+        while waiting:
+            row = waiting.pop()
+            ordered.append(row)
+            waiting.extend(reversed(beneath.get(int(row["species_id"]), [])))
+        return ordered
+
+    @staticmethod
+    def _species_counts(connection: sqlite3.Connection, taxon_ids: Iterable[int]) -> dict[int, int]:
+        """Species at or beneath each taxon, from one pass over the catalogue rather than one walk per taxon."""
+        wanted = set(taxon_ids)
+        parents: dict[int, Optional[int]] = {}
+        species: list[int] = []
+        for row in connection.execute("SELECT species_id, rank, parent_species_id FROM species"):
+            parents[int(row["species_id"])] = row["parent_species_id"]
+            if row["rank"] == "species":
+                species.append(int(row["species_id"]))
+        counts = dict.fromkeys(wanted, 0)
+        for species_id in species:
+            current: Optional[int] = species_id
+            for _step in range(_MAX_DEPTH):
+                if current is None:
+                    break
+                if current in wanted:
+                    counts[current] += 1
+                current = parents.get(current)
+        return counts
+
+    def describe(self, taxon_ids: Iterable[int], *, language: Optional[str] = None) -> list[Taxon]:
+        """Each taxon as a lineage states it, parents before children and siblings in the source's order."""
+        ids = sorted({int(taxon_id) for taxon_id in taxon_ids if 0 < int(taxon_id) < 2**63})
+        if not ids:
+            return []
+        connection = self._connect()
+        if connection is None:
+            return []
+        tag = normalize_language(language)
+        try:
+            rows: list[sqlite3.Row] = []
+            concepts: dict[int, tuple[str, str, Optional[str]]] = {}
+            names: dict[int, str] = {}
+            for start in range(0, len(ids), 500):
+                batch = ids[start : start + 500]
+                found = connection.execute(
+                    "SELECT species_id, rank, parent_species_id, sequence FROM species"
+                    f" WHERE species_id IN ({','.join('?' * len(batch))})",
+                    batch,
+                ).fetchall()
+                rows.extend(found)
+                held = [int(row["species_id"]) for row in found]
+                ranks = {int(row["species_id"]): str(row["rank"]) for row in found}
+                concepts.update(self._concepts(connection, held))
+                names.update(self._names(connection, held, tag, concepts=concepts, ranks=ranks))
+            counts = self._species_counts(connection, [int(row["species_id"]) for row in rows])
+        except sqlite3.Error as error:
+            log.debug("Species catalogue unreadable for the taxonomy", error=str(error))
+            return []
+        finally:
+            connection.close()
+        return [_taxon(row, names, concepts, counts) for row in self._in_tree_order(rows)]
+
     def members_by_taxon(self, species_ids: Iterable[int]) -> dict[int, list[int]]:
         """For every taxon at or above the given species, which of them sit beneath it.
 
@@ -700,6 +786,33 @@ class TaxonomyTree:
         finally:
             connection.close()
         return [_with_seen(_taxon(row, names, concepts, counts), rolled) for row in rows]
+
+    def beneath(self, taxon_id: int, *, language: Optional[str] = None, limit: int = 1000) -> Optional[list[Taxon]]:
+        """Every taxon beneath one, parents before children, or None when there are more than `limit`.
+
+        A group cut short would look like one with fewer species, so a large one is refused instead.
+        """
+        connection = self._connect()
+        if connection is None:
+            return []
+        try:
+            ids = [
+                int(row["id"])
+                for row in connection.execute(
+                    "WITH RECURSIVE below(id, depth) AS ("
+                    "  SELECT species_id, 1 FROM species WHERE parent_species_id = ?"
+                    "  UNION ALL SELECT s.species_id, below.depth + 1 FROM species s"
+                    "  JOIN below ON s.parent_species_id = below.id WHERE below.depth < ?"
+                    ") SELECT id FROM below LIMIT ?",
+                    (int(taxon_id), _MAX_DEPTH, limit + 1),
+                )
+            ]
+        except sqlite3.Error as error:
+            log.debug("Species catalogue unreadable for the taxonomy", error=str(error))
+            return []
+        finally:
+            connection.close()
+        return None if len(ids) > limit else self.describe(ids, language=language)
 
     def resolve_taxon(
         self,

@@ -56,7 +56,7 @@ describe('Add observation entry points', () => {
 
     it('is drawn in the Explorer header row on a desktop only, never as a row of its own', () => {
         expect(explorer).not.toContain('data-explorer-add-observation');
-        expect(explorer).toMatch(/\{@render multiSelectToggle\(\)\}\s*\{@render addObservation\(\)\}/);
+        expect(explorer).toMatch(/\{@render multiSelectToggle\(\)\}\s*\{@render familyTree\(\)\}\s*\{@render addObservation\(\)\}/);
     });
 
     it('marks its page as the bell and Settings mark theirs: one shared current style in the kit', () => {

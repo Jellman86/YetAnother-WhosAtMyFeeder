@@ -362,6 +362,54 @@ def test_the_taxonomy_routes_answer_lineage_and_branches_and_404_an_unknown_taxo
         app.dependency_overrides.pop(get_auth_context_with_legacy, None)
 
 
+def test_everything_beneath_a_group_comes_in_one_read_parents_first_in_ioc_order(seed):
+    tree = TaxonomyTree(seed)
+    beneath = tree.beneath(_id(seed, "Passeriformes"))
+    assert [t.scientific_name for t in beneath if t.rank == "family"] == ["Paridae", "Prunellidae"]
+    # Alpine Accentor comes before Dunnock in the source, whatever their identities.
+    assert [t.scientific_name for t in beneath if t.rank == "species"] == [
+        "Parus major",
+        "Prunella collaris",
+        "Prunella modularis",
+    ]
+    held = {_id(seed, "Passeriformes")}
+    for taxon in beneath:
+        assert taxon.parent_id in held
+        held.add(taxon.taxon_id)
+    assert tree.beneath(_id(seed, "Prunella modularis")) == []
+
+
+def test_a_group_too_large_to_open_whole_is_refused_rather_than_cut_short(seed):
+    tree = TaxonomyTree(seed)
+    size = len(tree.beneath(_id(seed, "Aves")))
+    assert tree.beneath(_id(seed, "Aves"), limit=size - 1) is None
+    assert len(tree.beneath(_id(seed, "Aves"), limit=size)) == size
+
+
+def test_the_beneath_route_answers_a_group_and_refuses_one_that_is_too_large(seed, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.auth import AuthContext, AuthLevel, get_auth_context_with_legacy
+    from app.main import app
+    from app.routers import taxonomy as taxonomy_router
+
+    monkeypatch.setattr(taxonomy_router, "taxonomy_tree", TaxonomyTree(seed))
+    app.dependency_overrides[get_auth_context_with_legacy] = lambda: AuthContext(auth_level=AuthLevel.OWNER)
+    try:
+        client = TestClient(app)
+        found = client.get(f"/api/taxonomy/{_id(seed, 'Prunellidae')}/beneath")
+        assert found.status_code == 200
+        assert [t["scientific_name"] for t in found.json()["taxa"]] == [
+            "Prunella",
+            "Prunella collaris",
+            "Prunella modularis",
+        ]
+        monkeypatch.setattr(taxonomy_router, "BENEATH_LIMIT", 2)
+        assert client.get(f"/api/taxonomy/{_id(seed, 'Prunellidae')}/beneath").status_code == 422
+    finally:
+        app.dependency_overrides.pop(get_auth_context_with_legacy, None)
+
+
 def test_what_was_seen_here_rolls_up_the_classification(seed):
     tree = TaxonomyTree(seed)
     dunnock, great_tit, pigeon = (_id(seed, name) for name in ("Prunella modularis", "Parus major", "Columba palumbus"))

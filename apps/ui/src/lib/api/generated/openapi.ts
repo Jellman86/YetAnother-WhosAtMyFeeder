@@ -3749,6 +3749,10 @@ export interface components {
     cpu_percent?: number | null;
     sampled_at: string;
 };
+    TaxonBeneathResponse: {
+    parent_id: number;
+    taxa: Array<components['schemas']['TaxonResponse']>;
+};
     TaxonChildrenResponse: {
     children: Array<components['schemas']['TaxonResponse']>;
     parent_id: number;
@@ -3814,6 +3818,40 @@ export interface components {
     query: string;
     results: Array<components['schemas']['TaxonSearchHitResponse']>;
     truncated: boolean;
+};
+    TaxonStoppedResponse: {
+    first_seen?: string | null;
+    last_seen?: string | null;
+    sources: Array<"camera" | "garden">;
+    visits: number;
+};
+    TaxonVisitorResponse: {
+    authorship?: string | null;
+    first_seen?: string | null;
+    heard?: number | null;
+    last_heard?: string | null;
+    last_seen?: string | null;
+    name?: string | null;
+    parent_id?: number | null;
+    principal: boolean;
+    rank: string;
+    scientific_name: string;
+    seen_count?: number | null;
+    seen_species?: number | null;
+    source?: string | null;
+    sources: Array<"camera" | "garden">;
+    species_count?: number | null;
+    species_seen: number;
+    stopped_here?: components['schemas']['TaxonStoppedResponse'] | null;
+    taxon_id: number;
+    visits: number;
+};
+    TaxonVisitorsResponse: {
+    catalogue_ready: boolean;
+    kept_days?: number | null;
+    scope: "all" | "shared";
+    shared_days?: number | null;
+    taxa: Array<components['schemas']['TaxonVisitorResponse']>;
 };
     TaxonomySyncStartResponse: {
     status: string;
@@ -6919,6 +6957,26 @@ export interface paths {
 };
       requestBody: unknown;
       response: components['schemas']['TaxonSearchResponse'];
+    };
+  };
+  "/api/taxonomy/visitors": {
+    get: {
+      operationId: "get_taxon_visitors_api_taxonomy_visitors_get";
+      path: never;
+      query: never;
+      requestBody: unknown;
+      response: components['schemas']['TaxonVisitorsResponse'];
+    };
+  };
+  "/api/taxonomy/{taxon_id}/beneath": {
+    get: {
+      operationId: "get_taxa_beneath_api_taxonomy__taxon_id__beneath_get";
+      path: {
+    taxon_id: number;
+};
+      query: never;
+      requestBody: unknown;
+      response: components['schemas']['TaxonBeneathResponse'];
     };
   };
   "/api/taxonomy/{taxon_id}/children": {

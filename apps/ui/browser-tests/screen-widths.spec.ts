@@ -22,6 +22,7 @@ const ROUTES: { name: string; path: string; ready: string; contentHeavy?: boolea
     // /garden opens the Explorer on the Garden visitors.
     { name: 'Garden', path: '/garden', ready: 'main h1' },
     { name: 'Leaderboard', path: '/species', ready: '[data-capture-wall-segment]', contentHeavy: true },
+    { name: 'Family tree', path: '/family-tree', ready: '[data-tree-node]', contentHeavy: true },
     { name: 'Audio history', path: '/audio', ready: '[data-audio-top-species-button]' },
     { name: 'Notifications', path: '/notifications', ready: '[data-notifications-timeline]' },
     { name: 'About', path: '/about', ready: '#about-outbound-title' },

@@ -15,7 +15,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from typing import Iterable, Literal, Mapping, Optional
 from urllib.parse import quote
@@ -30,7 +30,7 @@ from app.repositories.visit_repository import VisitRepository
 from app.services import garden_public
 from app.services.classification_input_provenance import cached_snapshot_input_provenance
 from app.services.media_cache import media_cache
-from app.services.taxonomy_tree import taxonomy_tree
+from app.services.taxonomy_tree import Taxon, taxonomy_tree
 from app.utils.api_datetime import utc_naive_datetime
 from app.utils.public_access import effective_public_events_days, public_events_window, public_media_window
 
@@ -106,6 +106,26 @@ class TaxonFacts:
     last_heard: Optional[datetime]
     sources: tuple[Source, ...]
     photo: Optional[TaxonPhoto]
+
+
+@dataclass(frozen=True)
+class TaxonVisitor:
+    """One taxon of the feeder's own tree: what it is, and what was recorded at or beneath it."""
+
+    taxon: Taxon
+    record: TaxonRecord
+    #: None when audio is not shared with this reader: unknown, not zero.
+    heard: Optional[int]
+    last_heard: Optional[datetime]
+    #: What was identified as exactly this group and no further; None for a species, or when nothing was.
+    stopped_here: Optional[SpeciesRecord]
+
+
+@dataclass(frozen=True)
+class VisitorTree:
+    #: False when the species catalogue could not be read, so an empty tree is not an empty feeder.
+    catalogue_ready: bool
+    taxa: tuple[TaxonVisitor, ...]
 
 
 def _earliest(*values: Optional[datetime]) -> Optional[datetime]:
@@ -384,6 +404,27 @@ class TaxonFactsService:
                 )
             )
         return results
+
+    async def visitors(self, scope: ReaderScope, *, language: Optional[str] = None) -> VisitorTree:
+        """Every taxon at or above a species recorded here, parents first, from the history the facts already share."""
+        snapshot = await self._snapshot(scope)
+        taxa = await asyncio.to_thread(taxonomy_tree.describe, list(snapshot.rolled), language=language)
+        if not taxa:
+            return VisitorTree(await asyncio.to_thread(taxonomy_tree.available), ())
+        found: list[TaxonVisitor] = []
+        for taxon in taxa:
+            record = snapshot.rolled[taxon.taxon_id]
+            own = snapshot.records.get(taxon.taxon_id) if taxon.rank != "species" else None
+            found.append(
+                TaxonVisitor(
+                    taxon=replace(taxon, seen_species=record.species_seen),
+                    record=record,
+                    heard=record.heard if scope.audio else None,
+                    last_heard=record.last_heard if scope.audio else None,
+                    stopped_here=own if own and own.visits > 0 else None,
+                )
+            )
+        return VisitorTree(True, tuple(found))
 
 
 taxon_facts_service = TaxonFactsService()

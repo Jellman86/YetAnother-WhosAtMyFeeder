@@ -28,12 +28,11 @@ const DIALOGS = [
     'components/VideoPlayer.svelte',
     'components/KeyboardShortcuts.svelte',
     'components/CameraStatus.svelte',
-    'components/setup/WizardShell.svelte',
-    'components/FamilyTreeDialog.svelte'
+    'components/setup/WizardShell.svelte'
 ];
 
 /** The dialogs that already wear the shared header; the rest move to it with their own areas. */
-const SHARED_HEADER = ['components/DetectionModal.svelte', 'components/VideoPlayer.svelte', 'components/FamilyTreeDialog.svelte'];
+const SHARED_HEADER = ['components/DetectionModal.svelte', 'components/VideoPlayer.svelte'];
 
 describe('one close button for every dialog', () => {
     it('closes through the shared button, not a cross drawn in place', () => {
@@ -43,7 +42,7 @@ describe('one close button for every dialog', () => {
         }
     });
 
-    it('heads the record, its player and its family tree with the one shared header', () => {
+    it('heads the record and its player with the one shared header', () => {
         for (const file of SHARED_HEADER) {
             expect(source(file), file).toContain("import DialogHeader from './ui/DialogHeader.svelte'");
             // No "Close" text button beside it, and no status chip restating the player's own state.

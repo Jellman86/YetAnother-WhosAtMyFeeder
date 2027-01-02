@@ -472,3 +472,175 @@ async def test_coarse_garden_family_record_keeps_visits_without_inflating_specie
     assert after[canidae]["species_seen"] == 1
     assert after[carnivora]["visits"] == 5
     assert after[carnivora]["species_seen"] == 1
+
+
+async def visitors(**params) -> dict:
+    response = await get("/api/taxonomy/visitors", params=params or None)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def by_name(body: dict) -> dict[str, dict]:
+    return {taxon["scientific_name"]: taxon for taxon in body["taxa"]}
+
+
+@pytest.mark.asyncio
+async def test_the_whole_tree_arrives_in_one_read_parents_first_and_only_what_was_recorded(catalogue, reader):
+    dunnock, alpine = _id(catalogue, "Prunella modularis"), _id(catalogue, "Prunella collaris")
+    great_tit, fox = _id(catalogue, "Parus major"), _id(catalogue, "Vulpes vulpes")
+    await add_detection("1793600000.a-aaaaaa", dunnock, RECENT - timedelta(days=4))
+    await add_detection("1793600001.a-aaaaaa", dunnock, RECENT)
+    await add_detection("1793600002.a-aaaaaa", great_tit, RECENT - timedelta(days=1))
+    await add_garden("a" * 32, fox, "confirmed", RECENT - timedelta(hours=5))
+    await add_call(dunnock, RECENT)
+    await add_call(alpine, RECENT - timedelta(hours=1))
+    response = await get("/api/taxonomy/visitors")
+    assert response.headers["cache-control"] == "private, no-store"
+    body = response.json()
+    assert (body["scope"], body["shared_days"], body["catalogue_ready"]) == ("all", None, True)
+
+    ids = [taxon["taxon_id"] for taxon in body["taxa"]]
+    assert len(ids) == len(set(ids))
+    for index, taxon in enumerate(body["taxa"]):
+        # Each taxon follows its parent, so a reader can build the tree in one pass.
+        assert taxon["parent_id"] is None or taxon["parent_id"] in ids[:index]
+    found = by_name(body)
+    assert {"Animalia", "Chordata", "Aves", "Mammalia", "Passeriformes", "Canidae"} <= set(found)
+    species = {name for name, taxon in found.items() if taxon["rank"] == "species"}
+    assert species == {"Prunella modularis", "Prunella collaris", "Parus major", "Vulpes vulpes"}
+
+    entry = found["Prunella modularis"]
+    assert (entry["name"], entry["visits"], entry["heard"], entry["species_seen"]) == ("Dunnock", 2, 1, 1)
+    assert (stamp(entry["first_seen"]), stamp(entry["last_seen"])) == (RECENT - timedelta(days=4), RECENT)
+    assert (entry["sources"], entry["principal"], entry["species_count"]) == (["camera"], True, 1)
+    genus = found["Prunella"]
+    assert (genus["visits"], genus["species_seen"], genus["heard"], genus["species_count"]) == (2, 1, 2, 2)
+    # Heard and never seen: it is on the tree with no visits, so the page can show or leave it out.
+    heard_only = found["Prunella collaris"]
+    assert (heard_only["visits"], heard_only["heard"], heard_only["first_seen"]) == (0, 1, None)
+    assert (found["Vulpes vulpes"]["visits"], found["Vulpes vulpes"]["sources"]) == (1, ["garden"])
+    assert (found["Chordata"]["visits"], found["Chordata"]["species_seen"]) == (4, 3)
+
+
+@pytest.mark.asyncio
+async def test_siblings_keep_the_order_the_children_route_gives_them(catalogue, reader):
+    for index, name in enumerate(("Parus major", "Prunella modularis", "Prunella collaris")):
+        await add_detection(f"179360000{index}.a-aaaaaa", _id(catalogue, name), RECENT)
+    taxa = (await visitors())["taxa"]
+    for parent in ("Passeriformes", "Prunella"):
+        parent_id = _id(catalogue, parent)
+        children = (await get(f"/api/taxonomy/{parent_id}/children")).json()["children"]
+        assert [t["taxon_id"] for t in taxa if t["parent_id"] == parent_id] == [
+            child["taxon_id"] for child in children if child["seen_species"]
+        ]
+
+
+@pytest.mark.asyncio
+async def test_an_identification_that_stops_above_species_is_told_apart_from_the_species_beneath_it(catalogue, reader):
+    canidae, fox = _id(catalogue, "Canidae"), _id(catalogue, "Vulpes vulpes")
+    await add_garden("a" * 32, canidae, "confirmed", RECENT - timedelta(days=2))
+    await add_garden("b" * 32, canidae, "confirmed", RECENT - timedelta(days=1))
+    await add_garden("c" * 32, fox, "confirmed", RECENT)
+    found = by_name(await visitors())
+    family = found["Canidae"]
+    assert (family["visits"], family["species_seen"]) == (3, 1)
+    stopped = family["stopped_here"]
+    assert (stopped["visits"], stopped["sources"]) == (2, ["garden"])
+    assert (stamp(stopped["first_seen"]), stamp(stopped["last_seen"])) == (
+        RECENT - timedelta(days=2),
+        RECENT - timedelta(days=1),
+    )
+    # A species is its own tip, and a group nothing stopped at has none.
+    assert found["Vulpes vulpes"]["stopped_here"] is None
+    assert found["Carnivora"]["stopped_here"] is None
+
+
+@pytest.mark.asyncio
+async def test_hidden_and_held_captures_never_reach_the_tree(catalogue, reader):
+    dunnock, great_tit = _id(catalogue, "Prunella modularis"), _id(catalogue, "Parus major")
+    await add_detection("1793600000.a-aaaaaa", dunnock, RECENT, hidden=True)
+    await add_detection("1793600001.a-aaaaaa", great_tit, RECENT)
+    async with get_db() as db:
+        await db.execute("UPDATE detections SET held_for_review = 1 WHERE species_id = ?", (great_tit,))
+        await db.commit()
+    await add_garden("a" * 32, _id(catalogue, "Vulpes vulpes"), "pending", RECENT)
+    assert (await visitors())["taxa"] == []
+    as_guest(reader)
+    assert (await visitors())["taxa"] == []
+
+
+@pytest.mark.asyncio
+async def test_a_guest_reads_the_shared_window_of_the_tree_and_only_what_is_shared(catalogue, reader, monkeypatch):
+    dunnock, great_tit = _id(catalogue, "Prunella modularis"), _id(catalogue, "Parus major")
+    fox, alpine = _id(catalogue, "Vulpes vulpes"), _id(catalogue, "Prunella collaris")
+    await add_detection("1793600000.a-aaaaaa", dunnock, OLD)
+    await add_detection("1793600001.a-aaaaaa", dunnock, RECENT)
+    await add_detection("1793600002.a-aaaaaa", great_tit, OLD)
+    await add_call(alpine, RECENT)
+    await add_garden("a" * 32, fox, "confirmed", RECENT)
+    owner = by_name(await visitors())
+    assert (owner["Prunella modularis"]["visits"], owner["Parus major"]["visits"]) == (2, 1)
+
+    as_guest(reader)
+    body = await visitors()
+    assert (body["scope"], body["shared_days"]) == ("shared", 7)
+    guest = by_name(body)
+    assert guest["Prunella modularis"]["visits"] == 1
+    # The first visit the guest may read, never the older one the owner sees.
+    assert stamp(guest["Prunella modularis"]["first_seen"]) == RECENT
+    assert "Parus major" not in guest
+    assert (guest["Prunella collaris"]["heard"], guest["Vulpes vulpes"]["visits"]) == (1, 1)
+
+    monkeypatch.setattr(settings.public_access, "show_audio", False)
+    unheard = by_name(await visitors())
+    # Not shared is unknown, not zero, and a bird that was only heard is not named at all.
+    assert unheard["Prunella modularis"]["heard"] is None
+    assert "Prunella collaris" not in unheard
+
+    monkeypatch.setattr(settings.system, "beta_garden_animals", False)
+    assert "Mammalia" not in by_name(await visitors())
+
+    monkeypatch.setattr(settings.public_access, "enabled", False)
+    assert (await get("/api/taxonomy/visitors")).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_the_tree_and_its_photographs_share_one_read_of_the_history(catalogue, reader, monkeypatch):
+    dunnock = _id(catalogue, "Prunella modularis")
+    await add_detection("1793600000.a-aaaaaa", dunnock, RECENT)
+    service = taxon_facts.taxon_facts_service
+    build, builds = service._build, []
+
+    async def counted(scope):
+        builds.append(scope)
+        return await build(scope)
+
+    monkeypatch.setattr(service, "_build", counted)
+    await visitors()
+    await facts(dunnock)
+    await visitors()
+    assert len(builds) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_missing_catalogue_is_said_rather_than_shown_as_an_empty_feeder(
+    catalogue, reader, tmp_path, monkeypatch
+):
+    await add_detection("1793600000.a-aaaaaa", _id(catalogue, "Prunella modularis"), RECENT)
+    absent = TaxonomyTree(tmp_path / "nowhere.db")
+    monkeypatch.setattr(taxonomy_router, "taxonomy_tree", absent)
+    monkeypatch.setattr(taxon_facts, "taxonomy_tree", absent)
+    body = await visitors()
+    assert (body["catalogue_ready"], body["taxa"]) == (False, [])
+
+
+@pytest.mark.asyncio
+async def test_the_tree_says_how_long_records_are_kept(catalogue, reader, monkeypatch):
+    monkeypatch.setattr(settings.maintenance, "retention_days", 0)
+    assert (await visitors())["kept_days"] is None
+    monkeypatch.setattr(settings.maintenance, "retention_days", 120)
+    monkeypatch.setattr(settings.maintenance, "cleanup_enabled", True)
+    assert (await visitors())["kept_days"] == 120
+    # A limit nothing enforces deletes nothing.
+    monkeypatch.setattr(settings.maintenance, "cleanup_enabled", False)
+    assert (await visitors())["kept_days"] is None

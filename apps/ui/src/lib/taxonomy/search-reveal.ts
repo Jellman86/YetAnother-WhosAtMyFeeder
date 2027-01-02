@@ -4,11 +4,11 @@
  */
 
 interface SearchRevealSteps<T> {
-    /** Fetch the lineage for the chosen search hit, abortable when superseded or cancelled. */
+    /** Read where the chosen search hit sits, abortable when superseded or cancelled. */
     load: (signal: AbortSignal) => Promise<T>;
-    /** Apply the highlight and load its ancestor branches; return false to skip focusing. */
+    /** Choose it; return false to skip focusing. */
     apply: (value: T) => Promise<boolean> | boolean;
-    /** Centre and focus the revealed node once ancestor branches are rendered. */
+    /** Centre and focus its node once it is drawn. */
     focus: (value: T) => Promise<void> | void;
     /** Handle a failure for a request that is still current. */
     onError: (error: unknown) => void;

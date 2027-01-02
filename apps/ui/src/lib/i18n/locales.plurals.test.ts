@@ -60,8 +60,7 @@ const COUNT_BEFORE_INVARIANT_WORD = new Set([
     'leaderboard.includes_unidentified',
     'notifications.bell_unread',
     'settings.data.archive_failed_count',
-    'settings.data.archive_usage_detail',
-    'taxonomy.more'
+    'settings.data.archive_usage_detail'
 ]);
 
 const COUNT_BEFORE_WORD = /\{count\}\s+[\p{L}{]/u;

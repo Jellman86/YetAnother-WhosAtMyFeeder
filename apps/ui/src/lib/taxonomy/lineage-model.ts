@@ -2,9 +2,8 @@ import type { Taxon } from '../api/taxonomy';
 import { byRank } from './nomenclature';
 
 /**
- * Pure lineage shaping for the compact ladder (`TaxonomyLineage`) and the full family tree
- * (`FamilyTreeDialog`): top-down ordering, coarser-than-species rank handling, explicit
- * missing-rank gaps, and search-target path extraction.
+ * Pure lineage shaping for the compact ladder (`TaxonomyLineage`): top-down ordering,
+ * coarser-than-species rank handling and explicit missing-rank gaps.
  */
 
 const PRINCIPAL_RANKS = ['kingdom', 'phylum', 'class', 'order', 'family', 'genus', 'species'] as const;
@@ -20,27 +19,6 @@ export interface LineageLadder {
     coarserRank: string | null;
     /** True when the highest recorded taxon is below kingdom and has no parent in the catalogue. */
     missingHigherRanks: boolean;
-}
-
-export interface TreeLineage {
-    /** Principal ranks strictly above the tree's root (typically Kingdom and Phylum). */
-    above: Taxon[];
-    /** The root shown in the interactive tree (Class when present, else the top recorded taxon). */
-    root: Taxon | null;
-    /** Every taxon from `root` down to `current`, including intermediate non-principal ranks below class. */
-    pathTaxa: Taxon[];
-    /** The subject taxon the tree was opened for (at its actual rank). */
-    current: Taxon | null;
-    /** True when ancestry above the highest recorded taxon is unrecorded in the catalogue. */
-    missingHigherRanks: boolean;
-}
-
-export interface SearchHighlight {
-    targetId: number;
-    /** Taxon ids from the open tree's root down to the matched taxon (inclusive). */
-    pathIds: ReadonlySet<number>;
-    /** Expandable ancestor ids from the open tree's root down to the matched taxon's parent. */
-    ancestorsToExpand: number[];
 }
 
 function principalIndex(rank: string): number {
@@ -143,61 +121,4 @@ export function buildLineageLadder(lineage: readonly Taxon[]): LineageLadder {
     }
 
     return { steps, coarserRank, missingHigherRanks };
-}
-
-/**
- * Split a lineage into the header breadcrumb above class and the connected path inside the tree.
- *
- * Intermediate non-principal ranks above class (such as Vertebrata through Tetrapoda) collapse out
- * of the breadcrumb, while intermediate ranks below class (such as Theria, Eutheria, Caniformia)
- * stay on `pathTaxa` so parent-child branch fetches connect continuously from root to subject.
- */
-export function buildTreeLineage(lineage: readonly Taxon[]): TreeLineage {
-    const ordered = orderLineageTopDown(lineage);
-    if (ordered.length === 0) {
-        return { above: [], root: null, pathTaxa: [], current: null, missingHigherRanks: false };
-    }
-
-    const top = ordered[0];
-    const missingHigherRanks = top.rank.toLowerCase() !== 'kingdom' && top.parent_id == null;
-    const classIndex = ordered.findIndex((taxon) => taxon.rank.toLowerCase() === 'class');
-    const rootIndex = classIndex >= 0 ? classIndex : 0;
-    const above = ordered.slice(0, rootIndex).filter((taxon) => taxon.principal);
-    const pathTaxa = ordered.slice(rootIndex);
-
-    return {
-        above,
-        root: pathTaxa[0] ?? null,
-        pathTaxa,
-        current: pathTaxa[pathTaxa.length - 1] ?? null,
-        missingHigherRanks
-    };
-}
-
-/**
- * Extract the path and expandable ancestors from an open tree's root down to a search match.
- * Returns null when the matched taxon is outside the open tree's subtree.
- */
-export function extractSearchHighlight(targetLineage: readonly Taxon[], rootId: number): SearchHighlight | null {
-    const ordered = orderLineageTopDown(targetLineage);
-    const rootIndex = ordered.findIndex((taxon) => taxon.taxon_id === rootId);
-    if (rootIndex < 0) return null;
-
-    const slice = ordered.slice(rootIndex);
-    const target = slice[slice.length - 1];
-    if (!target) return null;
-
-    const pathIds = new Set(slice.map((taxon) => taxon.taxon_id));
-    // Expand every ancestor above the target so the target itself becomes visible without auto-opening
-    // the target's own children unless it is already open.
-    const ancestorsToExpand = slice
-        .slice(0, -1)
-        .filter((taxon) => taxon.rank.toLowerCase() !== 'species')
-        .map((taxon) => taxon.taxon_id);
-
-    return {
-        targetId: target.taxon_id,
-        pathIds,
-        ancestorsToExpand
-    };
 }

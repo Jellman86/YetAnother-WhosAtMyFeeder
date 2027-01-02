@@ -9,9 +9,16 @@ interface ModalEntry {
     readonly onBack: () => void | boolean;
 }
 
-interface PendingNavigation {
+export interface RouteNavigation {
+    readonly replace?: boolean;
+    /** The address the page being left should have when Back returns to it, such as one that opens its record again. */
+    readonly returnTo?: string;
+    /** Called once the address has changed, which waits for the browser when dialogs have to be stepped out of first. */
+    readonly onapplied?: () => void;
+}
+
+interface PendingNavigation extends RouteNavigation {
     readonly url: string;
-    readonly replace: boolean;
 }
 
 export interface ModalHistoryHost {
@@ -38,7 +45,7 @@ export interface ModalHistoryHost {
 interface ModalHistoryController {
     register(onBack: () => void | boolean): () => void;
     handlePopState(event: PopStateEvent): boolean;
-    applyNavigation(url: string, opts?: { replace?: boolean }): void;
+    applyNavigation(url: string, opts?: RouteNavigation): void;
     noteUrlReplaced(url: string): void;
 }
 
@@ -151,59 +158,43 @@ export function createModalHistoryController(
         baseUrl = null;
     };
 
-    const executeNavigation = (nav: PendingNavigation): void => {
-        if (nav.replace) {
-            if (historyDepth > 0) {
-                const delta = historyDepth;
-                historyDepth = 0;
-                baseUrl = null;
-                pendingNavigation = { url: nav.url, replace: true };
-                lockScrollRestoration();
-                inFlightUnwinds += 1;
-                host.history.go(-delta);
-                return;
-            }
-            baseUrl = null;
-            host.history.replaceState(null, '', nav.url);
-            if (stack.length > 0) {
-                scheduleReconcile();
-            } else {
-                restoreScrollRestoration();
-            }
-            return;
-        }
-
-        if (historyDepth === 0) {
-            baseUrl = null;
-            host.history.pushState(null, '', nav.url);
-            if (stack.length > 0) {
-                scheduleReconcile();
-            } else {
-                restoreScrollRestoration();
-            }
-            return;
-        }
-
-        if (historyDepth === 1) {
-            // Reuse the single modal slot directly as the new route entry.
-            historyDepth = 0;
-            baseUrl = null;
-            host.history.replaceState(null, '', nav.url);
-            if (stack.length > 0) {
-                scheduleReconcile();
-            } else {
-                restoreScrollRestoration();
-            }
-            return;
-        }
-
-        const delta = historyDepth - 1;
+    /** Steps back to the entry a navigation starts from; `handlePopState` then carries it out. */
+    const unwindThenNavigate = (delta: number, nav: PendingNavigation): void => {
         historyDepth = 0;
         baseUrl = null;
-        pendingNavigation = { url: nav.url, replace: true };
+        pendingNavigation = nav;
         lockScrollRestoration();
         inFlightUnwinds += 1;
         host.history.go(-delta);
+    };
+
+    const executeNavigation = (nav: PendingNavigation): void => {
+        if (historyDepth > 0 && (nav.replace || nav.returnTo !== undefined)) {
+            unwindThenNavigate(historyDepth, nav);
+            return;
+        }
+        if (historyDepth > 1) {
+            unwindThenNavigate(historyDepth - 1, { ...nav, replace: true });
+            return;
+        }
+
+        if (nav.returnTo !== undefined) {
+            host.history.replaceState(host.history.state, '', nav.returnTo);
+        }
+        // A single modal slot is reused directly as the new route entry.
+        if (nav.replace || historyDepth === 1) {
+            host.history.replaceState(null, '', nav.url);
+        } else {
+            host.history.pushState(null, '', nav.url);
+        }
+        historyDepth = 0;
+        baseUrl = null;
+        nav.onapplied?.();
+        if (stack.length > 0) {
+            scheduleReconcile();
+        } else {
+            restoreScrollRestoration();
+        }
     };
 
     const reconcile = (): void => {
@@ -399,11 +390,11 @@ export function createModalHistoryController(
         return finish(false);
     };
 
-    const applyNavigation = (url: string, opts: { replace?: boolean } = {}): void => {
+    const applyNavigation = (url: string, opts: RouteNavigation = {}): void => {
         clearReconcileTimer();
         updatedUrl = null;
 
-        const nav: PendingNavigation = { url, replace: Boolean(opts.replace) };
+        const nav: PendingNavigation = { ...opts, url };
         if (inFlightUnwinds > 0) {
             pendingNavigation = nav;
             return;
@@ -460,7 +451,7 @@ export function handleModalPopState(event: PopStateEvent): boolean {
  * Updates browser history for an in-app route navigation while keeping any open or unwinding
  * modal history entries from creating duplicate entries or undoing the navigation.
  */
-export function applyRouteNavigation(url: string, opts: { replace?: boolean } = {}): void {
+export function applyRouteNavigation(url: string, opts: RouteNavigation = {}): void {
     const controller = getDefaultController();
     if (!controller) return;
     controller.applyNavigation(url, opts);

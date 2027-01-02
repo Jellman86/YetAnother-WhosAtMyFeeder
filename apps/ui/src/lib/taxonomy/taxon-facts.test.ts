@@ -8,6 +8,7 @@ import {
     iucnCategory,
     languageLabel,
     ownPhoto,
+    photoOfItself,
     visitsView,
     type FactEntry
 } from './taxon-facts';
@@ -89,6 +90,13 @@ describe('the heard badge and the photograph', () => {
         expect(ownPhoto(ready({ photo }))).toEqual(photo);
         expect(ownPhoto(ready())).toBeNull();
         expect(ownPhoto({ state: 'failed' })).toBeNull();
+    });
+
+    it('is not of the taxon itself when a group is pictured by one of its members', () => {
+        const photo = { url: '/api/garden/rat/crop', kind: 'garden' as const, species_id: 17542, scientific_name: 'Rattus norvegicus', taken_at: '2026-11-02T08:41:00Z' };
+        expect(photoOfItself(ready({ photo }), 17542)).toEqual(photo);
+        expect(photoOfItself(ready({ photo }), 26560)).toBeNull();
+        expect(photoOfItself(undefined, 17542)).toBeNull();
     });
 });
 

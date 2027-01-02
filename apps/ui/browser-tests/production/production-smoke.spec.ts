@@ -136,6 +136,7 @@ const PAGES: ReadonlyArray<[path: string, heading: string]> = [
     ['/events?visitors=garden&review=pending', 'Explorer'],
     ['/observations/new', 'Add observation'],
     ['/species', 'Leaderboard'],
+    ['/family-tree', 'Family tree'],
     ['/audio', 'Audio history'],
     ['/notifications', 'Notifications'],
     ['/diagnostics/model-eval', 'Model evaluation'],
