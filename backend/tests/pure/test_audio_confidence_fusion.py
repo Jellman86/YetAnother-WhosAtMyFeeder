@@ -625,3 +625,56 @@ def test_strong_simultaneous_match_near_ceiling_reports_ceiling_not_edge_of_wind
         window_seconds=300,
     )
     assert distant_at_high_visual.explanation_code == "agreement_edge_of_window"
+
+
+def test_sub_half_point_delta_crossing_rounding_boundary_agrees_with_explanation():
+    # Agreement: 0.723 (72%) + ~0.00297 -> ~0.726 (73%), delta < 0.005 across rounding boundary.
+    agree_cross = compute_confidence_fusion(
+        visual=_visual(score=0.723),
+        calls=[_call(confidence=0.90, offset_seconds=270)],
+        mapping_value="BirdCam",
+        window_seconds=300,
+    )
+    assert 0.0 < agree_cross.score_delta < 0.005
+    assert math.floor(agree_cross.visual_score * 100.0 + 0.5) == 72
+    assert math.floor(agree_cross.fused_score * 100.0 + 0.5) == 73
+    assert agree_cross.explanation_code == "agreement_boosted"
+    assert "too far" not in agree_cross.explanation.lower()
+    assert "too weak" not in agree_cross.explanation.lower()
+    assert "0.3%" in agree_cross.explanation
+    assert "1 percentage point" not in agree_cross.explanation
+
+    # Disagreement: 0.976 (98%) - ~0.00384 -> ~0.9722 (97%), delta > -0.005 across rounding boundary.
+    disagree_cross = compute_confidence_fusion(
+        visual=_visual(score=0.976),
+        calls=[
+            _call(
+                species="Blue Tit",
+                scientific_name="Cyanistes caeruleus",
+                species_id=202,
+                confidence=0.80,
+                offset_seconds=0,
+            )
+        ],
+        mapping_value="BirdCam",
+        window_seconds=300,
+    )
+    assert -0.005 < disagree_cross.score_delta < 0.0
+    assert math.floor(disagree_cross.visual_score * 100.0 + 0.5) == 98
+    assert math.floor(disagree_cross.fused_score * 100.0 + 0.5) == 97
+    assert disagree_cross.explanation_code == "disagreement_discounted"
+    assert "to adjust the score" not in disagree_cross.explanation.lower()
+    assert "0.4%" in disagree_cross.explanation
+    assert "1 point" not in disagree_cross.explanation
+
+    # Exact JS half-up boundary: 0.724 (72%) -> 0.7250+ (73% in JS Math.round).
+    half_up_cross = compute_confidence_fusion(
+        visual=_visual(score=0.724),
+        calls=[_call(confidence=0.90, offset_seconds=280)],
+        mapping_value="BirdCam",
+        window_seconds=300,
+    )
+    assert 0.0 < half_up_cross.score_delta < 0.005
+    assert math.floor(half_up_cross.visual_score * 100.0 + 0.5) == 72
+    assert math.floor(half_up_cross.fused_score * 100.0 + 0.5) == 73
+    assert half_up_cross.explanation_code == "agreement_boosted"

@@ -466,4 +466,77 @@ describe('explainable audio+visual confidence fusion on a record', () => {
         expect(contextEffectHeader).toContain('detection.manual_tagged');
         expect(contextEffectHeader).toContain('detection.display_name');
     });
+
+    it('keeps displayed score change and explanation consistent across rounding boundaries', () => {
+        // Agreement crossing 72% -> 73% with +0.3% (both promoted code and defensive edge code).
+        for (const explanation_code of ['agreement_boosted', 'agreement_edge_of_window'] as const) {
+            const html = renderEvidence({
+                fusion: makeFusion({
+                    agreement_state: 'agreement',
+                    visual_score: 0.723,
+                    audio_score: 0.9,
+                    fused_score: 0.726,
+                    score_delta: 0.003,
+                    explanation_code
+                })
+            });
+            const words = text(html);
+            expect(words).toContain('73%');
+            expect(words).toContain('+0.3%');
+            expect(words).toContain('72%');
+            expect(words).toContain('0.3%');
+            expect(words).not.toContain('too weak to raise');
+            expect(words).not.toContain('1 percentage point');
+        }
+
+        // Disagreement crossing 98% -> 97% with -0.4% (both discounted code and defensive neutral code).
+        for (const explanation_code of ['disagreement_discounted', 'disagreement_neutral'] as const) {
+            const html = renderEvidence({
+                confirmed: false,
+                fusion: makeFusion({
+                    agreement_state: 'disagreement',
+                    visual_score: 0.976,
+                    audio_score: 0.8,
+                    fused_score: 0.9722,
+                    score_delta: -0.0038,
+                    explanation_code,
+                    selected_call: {
+                        species: 'Blue Tit',
+                        scientific_name: 'Cyanistes caeruleus',
+                        species_id: 202,
+                        confidence: 0.8,
+                        offset_seconds: 0,
+                        birdnet_id: 4002,
+                        sensor_id: 'FeederMic',
+                        source_name: 'FeederMic'
+                    }
+                })
+            });
+            const words = text(html);
+            expect(words).toContain('97%');
+            expect(words).toContain('-0.4%');
+            expect(words).toContain('98%');
+            expect(words).toContain('0.4%');
+            expect(words).not.toContain('to change the score');
+            expect(words).not.toContain('1 point');
+        }
+
+        // Tiny <0.1% boundary crossing.
+        const tinyHtml = renderEvidence({
+            fusion: makeFusion({
+                agreement_state: 'agreement',
+                visual_score: 0.7249,
+                audio_score: 0.9,
+                fused_score: 0.7251,
+                score_delta: 0.0002,
+                explanation_code: 'agreement_boosted'
+            })
+        });
+        const tinyWords = text(tinyHtml);
+        expect(tinyWords).toContain('73%');
+        expect(tinyWords).toContain('+<0.1%');
+        expect(tinyWords).toContain('<0.1%');
+        expect(tinyWords).not.toContain('too weak to raise');
+        expect(tinyWords).not.toContain('1 percentage point');
+    });
 });

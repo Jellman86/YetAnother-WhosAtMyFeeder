@@ -98,6 +98,11 @@
         return Math.max(1, Math.round(Math.abs(delta) * 100));
     }
 
+    function subpointDeltaText(delta: number): string {
+        const pct = Math.abs(delta) * 100;
+        return pct < 0.05 ? '<0.1%' : `${pct.toFixed(1)}%`;
+    }
+
     function formatOffsetPhrase(offsetSeconds: number | null | undefined): string {
         if (offsetSeconds == null || offsetSeconds === 0) {
             return $_('audio.fusion.offset_same_moment', { default: 'at the same moment' });
@@ -215,9 +220,21 @@
                     default: 'No calls were heard on this camera’s linked microphone inside the correlation window. Nearby calls were heard only on other microphones, so the visual score stays unchanged.'
                 });
             case 'agreement_boosted':
-                return $_('audio.fusion.explain_agreement_boosted', {
-                    values: { species, offset, delta },
-                    default: 'A matching {species} call heard {offset} supports the visual score, adding {delta, plural, one {# percentage point} other {# percentage points}} within the cap.'
+                if (Math.abs(fusion.score_delta) >= 0.005) {
+                    return $_('audio.fusion.explain_agreement_boosted', {
+                        values: { species, offset, delta },
+                        default: 'A matching {species} call heard {offset} supports the visual score, adding {delta, plural, one {# percentage point} other {# percentage points}} within the cap.'
+                    });
+                }
+                if (deltaLabel(fusion) !== null && fusion.score_delta > 0) {
+                    return $_('audio.fusion.explain_agreement_boosted_small', {
+                        values: { species, offset, delta: subpointDeltaText(fusion.score_delta) },
+                        default: 'A matching {species} call heard {offset} supports the visual score, adding {delta} within the cap.'
+                    });
+                }
+                return $_('audio.fusion.explain_agreement_edge_of_window', {
+                    values: { species, offset },
+                    default: 'A matching {species} call was heard {offset}, too far in time or too weak to raise the visual score.'
                 });
             case 'agreement_visual_floor':
                 return $_('audio.fusion.explain_agreement_visual_floor', {
@@ -225,6 +242,12 @@
                     default: 'A matching {species} call was heard {offset}, but the visual score is too low for audio to raise it.'
                 });
             case 'agreement_edge_of_window':
+                if (deltaLabel(fusion) !== null && fusion.score_delta > 0) {
+                    return $_('audio.fusion.explain_agreement_boosted_small', {
+                        values: { species, offset, delta: subpointDeltaText(fusion.score_delta) },
+                        default: 'A matching {species} call heard {offset} supports the visual score, adding {delta} within the cap.'
+                    });
+                }
                 return $_('audio.fusion.explain_agreement_edge_of_window', {
                     values: { species, offset },
                     default: 'A matching {species} call was heard {offset}, too far in time or too weak to raise the visual score.'
@@ -235,11 +258,29 @@
                     default: 'A matching {species} call heard {offset} supports this visit. The visual score is already near or at the upper cap.'
                 });
             case 'disagreement_discounted':
-                return $_('audio.fusion.explain_disagreement_discounted', {
-                    values: { species, offset, delta },
-                    default: 'Nearby audio heard {species} {offset} rather than this species. The visual species stays unchanged with a small caution adjustment of {delta, plural, one {# point} other {# points}}.'
+                if (Math.abs(fusion.score_delta) >= 0.005) {
+                    return $_('audio.fusion.explain_disagreement_discounted', {
+                        values: { species, offset, delta },
+                        default: 'Nearby audio heard {species} {offset} rather than this species. The visual species stays unchanged with a small caution adjustment of {delta, plural, one {# point} other {# points}}.'
+                    });
+                }
+                if (deltaLabel(fusion) !== null && fusion.score_delta < 0) {
+                    return $_('audio.fusion.explain_disagreement_discounted_small', {
+                        values: { species, offset, delta: subpointDeltaText(fusion.score_delta) },
+                        default: 'Nearby audio heard {species} {offset} rather than this species. The visual species stays unchanged with a small caution adjustment of {delta}.'
+                    });
+                }
+                return $_('audio.fusion.explain_disagreement_neutral', {
+                    values: { species, offset },
+                    default: 'Nearby audio heard {species} {offset} rather than this species, too far in time or at a score limit to change the score. The visual species stays unchanged.'
                 });
             case 'disagreement_neutral':
+                if (deltaLabel(fusion) !== null && fusion.score_delta < 0) {
+                    return $_('audio.fusion.explain_disagreement_discounted_small', {
+                        values: { species, offset, delta: subpointDeltaText(fusion.score_delta) },
+                        default: 'Nearby audio heard {species} {offset} rather than this species. The visual species stays unchanged with a small caution adjustment of {delta}.'
+                    });
+                }
                 return $_('audio.fusion.explain_disagreement_neutral', {
                     values: { species, offset },
                     default: 'Nearby audio heard {species} {offset} rather than this species, too far in time or at a score limit to change the score. The visual species stays unchanged.'
