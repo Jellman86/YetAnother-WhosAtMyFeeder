@@ -118,6 +118,7 @@ def _evaluate_artifact_rows(
     expected_mapping_set_sha256: Optional[str] = None,
 ) -> dict[str, Any]:
     locally_derived = str(registry_id or "").startswith(LOCAL_REGISTRY_PREFIX)
+    is_garden_artifact = str(registry_id or "").startswith("garden/")
     rows_present = len(rows)
 
     species_outputs = 0
@@ -131,11 +132,17 @@ def _evaluate_artifact_rows(
         species_id = row["species_id"]
         label = str(row["source_label"] or "").strip()
 
-        if index != expected_index or not label:
+        if index != expected_index:
             contiguous = False
         if class_kind == "species" and species_id is None:
             contiguous = False
-        if label:
+        if not label:
+            # Earlier releases stored SpeciesNet's four blank common names verbatim as empty
+            # source_labels on already-mapped species rows. Keep those ready while still failing
+            # blank labels on unmapped rows or non-garden classifiers.
+            if not (is_garden_artifact and class_kind == "species" and species_id is not None):
+                contiguous = False
+        else:
             labels.append(label)
 
         if class_kind == "species" and species_id is not None:

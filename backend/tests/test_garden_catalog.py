@@ -200,3 +200,83 @@ def test_a_garden_animal_lineage_reads_with_cased_names_and_no_placeholder_genus
     assert labels["class"] == ("Mammalia", "Mammal")
     assert labels["genus"] == ("Vulpes", None)
     assert labels["species"] == ("Vulpes vulpes", "Red Fox")
+
+
+def test_garden_artifacts_report_complete_and_ready_on_new_and_existing_installs(catalogue):
+    from app.services.species_catalog_status import SpeciesCatalogStatus
+
+    catalogue.initialize()
+    status_svc = SpeciesCatalogStatus(catalogue.path)
+    artifacts = {a["registry_id"]: a for a in status_svc.status()["artifacts"]}
+    assert set(artifacts) == {"garden/speciesnet-4.0.3a", "garden/speciesnet-4.0.3b"}
+    for registry_id, artifact in artifacts.items():
+        assert artifact["activation_verdict"] == "ready", (registry_id, artifact)
+        assert artifact["structural_ready"] is True
+        assert artifact["taxonomy_complete"] is True
+        assert artifact["complete"] is True
+        assert artifact["unresolved_outputs"] == 0
+
+    with sqlite3.connect(catalogue.path) as db:
+        before_mappings = db.execute(
+            "SELECT model_artifact_id, output_index, class_kind, species_id"
+            " FROM model_output_taxa ORDER BY model_artifact_id, output_index"
+        ).fetchall()
+        blank_count = db.execute("SELECT COUNT(*) FROM model_output_taxa WHERE TRIM(source_label) = ''").fetchone()[0]
+        assert blank_count == 0
+
+        # Simulate an install upgraded from v2.27.0 that already stored empty source_labels
+        # for the four SpeciesNet outputs whose common name is blank.
+        db.execute("UPDATE model_output_taxa SET source_label = '' WHERE output_index IN (59, 345, 1473, 1953)")
+        db.commit()
+
+    status_svc.invalidate()
+    upgraded = {a["registry_id"]: a for a in status_svc.status()["artifacts"]}
+    for registry_id, artifact in upgraded.items():
+        assert artifact["activation_verdict"] == "ready", (registry_id, artifact)
+        assert artifact["structural_ready"] is True
+        assert artifact["taxonomy_complete"] is True
+        assert artifact["complete"] is True
+
+    # Re-initialising repairs the blank labels without changing any output-to-species mapping.
+    catalogue.initialize()
+    with sqlite3.connect(catalogue.path) as db:
+        after_mappings = db.execute(
+            "SELECT model_artifact_id, output_index, class_kind, species_id"
+            " FROM model_output_taxa ORDER BY model_artifact_id, output_index"
+        ).fetchall()
+        assert after_mappings == before_mappings
+        assert db.execute("SELECT COUNT(*) FROM model_output_taxa WHERE TRIM(source_label) = ''").fetchone()[0] == 0
+
+        # A truly missing row or an unmapped row is still reported.
+        id_a, id_b = (
+            db.execute("SELECT id FROM model_artifacts WHERE registry_id = 'garden/speciesnet-4.0.3a'").fetchone()[0],
+            db.execute("SELECT id FROM model_artifacts WHERE registry_id = 'garden/speciesnet-4.0.3b'").fetchone()[0],
+        )
+        db.execute("DELETE FROM model_output_taxa WHERE model_artifact_id = ? AND output_index = 59", (id_a,))
+        db.execute(
+            "UPDATE model_output_taxa SET class_kind = 'unknown', species_id = NULL"
+            " WHERE model_artifact_id = ? AND output_index = 345",
+            (id_b,),
+        )
+        db.commit()
+
+    status_svc.invalidate()
+    broken = {a["registry_id"]: a for a in status_svc.status()["artifacts"]}
+    assert broken["garden/speciesnet-4.0.3a"]["activation_verdict"] == "incomplete_rows"
+    assert broken["garden/speciesnet-4.0.3a"]["structural_ready"] is False
+    assert broken["garden/speciesnet-4.0.3b"]["unresolved_outputs"] == 1
+    assert broken["garden/speciesnet-4.0.3b"]["taxonomy_complete"] is False
+    assert broken["garden/speciesnet-4.0.3b"]["complete"] is False
+
+    # And an unmapped row with a blank label fails structural readiness too.
+    with sqlite3.connect(catalogue.path) as db:
+        db.execute(
+            "UPDATE model_output_taxa SET source_label = '' WHERE model_artifact_id = ? AND output_index = 345",
+            (id_b,),
+        )
+        db.commit()
+
+    status_svc.invalidate()
+    broken_blank = {a["registry_id"]: a for a in status_svc.status()["artifacts"]}
+    assert broken_blank["garden/speciesnet-4.0.3b"]["activation_verdict"] == "incomplete_rows"
+    assert broken_blank["garden/speciesnet-4.0.3b"]["structural_ready"] is False
