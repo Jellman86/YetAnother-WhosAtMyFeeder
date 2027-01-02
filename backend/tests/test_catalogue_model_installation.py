@@ -352,9 +352,7 @@ async def test_deleting_one_family_variant_preserves_second_opinion_when_catalog
 
 
 @pytest.mark.asyncio
-async def test_reconcile_retired_model_keeps_active_family_model_when_catalogue_is_unavailable(
-    tmp_path, monkeypatch
-):
+async def test_reconcile_retired_model_keeps_active_family_model_when_catalogue_is_unavailable(tmp_path, monkeypatch):
     monkeypatch.setattr(module, "MODELS_DIR", str(tmp_path))
     monkeypatch.setattr("app.services.catalogue_labels.catalogue_labels_for_model", lambda _sha: None)
     _install_family_variant(tmp_path, "small_birds", "eu")

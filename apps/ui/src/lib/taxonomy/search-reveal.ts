@@ -3,7 +3,7 @@
  * can never overwrite a newer selection or take focus back after the user cleared or left it.
  */
 
-export interface SearchRevealSteps<T> {
+interface SearchRevealSteps<T> {
     /** Fetch the lineage for the chosen search hit, abortable when superseded or cancelled. */
     load: (signal: AbortSignal) => Promise<T>;
     /** Apply the highlight and load its ancestor branches; return false to skip focusing. */

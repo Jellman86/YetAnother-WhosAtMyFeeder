@@ -3378,7 +3378,9 @@ class ClassifierService:
                             if model_manager._is_family_model(selected_meta)
                             else None
                         )
-                        expected_sha = self._expected_selected_model_sha256(selected_id, selected_meta, spec=active_spec)
+                        expected_sha = self._expected_selected_model_sha256(
+                            selected_id, selected_meta, spec=active_spec
+                        )
                         for pool in (live_pool, background_pool):
                             runtime = pool.get("runtime") if isinstance(pool, dict) else None
                             if not isinstance(runtime, dict):
