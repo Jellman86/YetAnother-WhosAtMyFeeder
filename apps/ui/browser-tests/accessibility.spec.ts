@@ -18,6 +18,7 @@ const ROUTES: { name: string; path: string; ready: (page: Page) => Promise<void>
     { name: 'Dashboard', path: '/', ready: (page) => expect(page.locator('[data-field-log-row]').first()).toBeVisible(READY) },
     { name: 'Explorer', path: '/events', ready: (page) => expect(page.locator('[data-detection-card], [data-detection-row]').first()).toBeVisible(READY) },
     { name: 'Leaderboard', path: '/species', ready: (page) => expect(page.locator('[data-capture-wall-segment]').first()).toBeVisible(READY) },
+    { name: 'Family tree', path: '/family-tree?heard=1', ready: (page) => expect(page.locator('[data-tree-node]').first()).toBeVisible(READY) },
     { name: 'Audio history', path: '/audio', ready: (page) => expect(page.locator('[data-audio-top-species-button]').first()).toBeVisible(READY) },
     { name: 'Notifications', path: '/notifications', ready: (page) => expect(page.getByText('Taxonomy sync').first()).toBeVisible(READY) },
     { name: 'About', path: '/about', ready: (page) => expect(page.locator('#about-outbound-title')).toBeVisible(READY) },
