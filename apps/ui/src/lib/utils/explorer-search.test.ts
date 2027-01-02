@@ -5,6 +5,7 @@ import {
     explorerDateWords,
     explorerSearchChoice,
     explorerSearchGroups,
+    explorerTaxonNote,
     normalizeSearchText,
     parseSearchDate,
     recordIdKind,
@@ -152,6 +153,30 @@ describe('explorerSearchChoice', () => {
         expect(explorerSearchChoice(animal, { ...context, gardenAvailable: false })).toMatchObject({ subjects: undefined });
     });
 
+    it('switches to Garden and keeps the filter for a coarser Garden taxon with captures but no species', () => {
+        const coarser = {
+            kind: 'taxon' as const,
+            key: 'taxon:42',
+            facetValue: null,
+            taxon: taxon({
+                taxon_id: 42,
+                rank: 'family',
+                scientific_name: 'Sciuridae',
+                name: 'Squirrels',
+                bird_species: 0,
+                bird_detections: 0,
+                garden_species: 0,
+                garden_captures: 3
+            })
+        };
+        const choice = explorerSearchChoice(coarser, context);
+        expect(choice).toMatchObject({ kind: 'filter', subjects: 'garden', speciesFilter: '' });
+        if (choice.kind !== 'filter' || !choice.taxon) throw new Error('expected taxon filter');
+        expect(taxonAppliesTo(choice.taxon, 'garden')).toBe(true);
+        expect(taxonAppliesTo(choice.taxon, 'all')).toBe(true);
+        expect(taxonAppliesTo(choice.taxon, 'birds')).toBe(false);
+    });
+
     it('applies a camera, a day or today, and opens a record', () => {
         expect(explorerSearchChoice({ kind: 'camera', key: 'camera:birdcam', camera: 'birdcam', count: null }, context)).toEqual({ kind: 'filter', cameraFilter: 'birdcam' });
         expect(explorerSearchChoice({ kind: 'date', key: 'date:2026-11-02', day: '2026-11-02' }, context)).toEqual({ kind: 'filter', datePreset: 'today' });
@@ -160,6 +185,40 @@ describe('explorerSearchChoice', () => {
         });
         const record = { kind: 'garden' as const, id: 'a'.repeat(32), observed_at: '2026-11-02T08:00:00Z', hidden: false };
         expect(explorerSearchChoice({ kind: 'record', key: 'record', record }, context)).toEqual({ kind: 'open', record });
+    });
+});
+
+describe('explorerTaxonNote', () => {
+    it('omits the species count when a coarser Garden taxon has captures but no species', () => {
+        expect(
+            explorerTaxonNote(
+                taxon({
+                    taxon_id: 42,
+                    rank: 'family',
+                    scientific_name: 'Sciuridae',
+                    bird_species: 0,
+                    bird_detections: 0,
+                    garden_species: 0,
+                    garden_captures: 3
+                })
+            )
+        ).toEqual({ speciesSeen: null, gardenOnly: true });
+    });
+
+    it('keeps the species count when species were seen beneath the group', () => {
+        expect(
+            explorerTaxonNote(
+                taxon({
+                    taxon_id: 9,
+                    rank: 'family',
+                    scientific_name: 'Columbidae',
+                    bird_species: 1,
+                    bird_detections: 2,
+                    garden_species: 1,
+                    garden_captures: 1
+                })
+            )
+        ).toEqual({ speciesSeen: 2, gardenOnly: false });
     });
 });
 

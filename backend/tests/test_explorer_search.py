@@ -386,3 +386,58 @@ async def test_an_automatically_named_garden_record_has_its_scientific_and_local
     result = await search(capture_id, lang="fr")
     assert result["record"]["scientific_name"] == "Parus major"
     assert result["record"]["display_name"] == "Mésange charbonnière"
+
+
+@pytest.mark.asyncio
+async def test_garden_capture_named_only_to_family_is_found_with_truthful_counts(catalogue, reader):
+    capture_id = "8" * 32
+    family_id = _id(catalogue, "Columbidae")
+    await add_garden(capture_id, None, "confirmed")
+    identification = GardenIdentification(
+        outcome="suggestion",
+        reason="garden",
+        review="accepted",
+        automatic=True,
+        species_id=family_id,
+        name="columbidae family",
+        rank="family",
+        score=0.88,
+        country="GBR",
+        variant="4.0.3a",
+        provider="cpu",
+        devices=["CPU"],
+        model_sha256="a" * 64,
+        package_sha256="b" * 64,
+        image_sha256="c" * 64,
+        output_index=1,
+        input_kind="tracked_crop",
+        frame_size=(640, 480),
+        identified_at=RECENT.isoformat() + "Z",
+    )
+    async with get_db() as db:
+        await db.execute(
+            "INSERT INTO garden_identifications(capture_id, result_json) VALUES (?, ?)",
+            (capture_id, identification.model_dump_json()),
+        )
+        await db.commit()
+
+    family_hits = (await search("columbidae"))["taxa"]
+    assert [(t["rank"], t["scientific_name"]) for t in family_hits] == [("family", "Columbidae")]
+    assert (
+        family_hits[0]["bird_species"],
+        family_hits[0]["bird_detections"],
+        family_hits[0]["garden_species"],
+        family_hits[0]["garden_captures"],
+    ) == (0, 0, 0, 1)
+
+    order_hits = (await search("columbiformes"))["taxa"]
+    assert [(t["rank"], t["scientific_name"]) for t in order_hits] == [("order", "Columbiformes")]
+    assert (
+        order_hits[0]["bird_species"],
+        order_hits[0]["bird_detections"],
+        order_hits[0]["garden_species"],
+        order_hits[0]["garden_captures"],
+    ) == (0, 0, 0, 1)
+
+    page = (await get("/api/garden/visits", taxon=family_id)).json()
+    assert [visit["representative"]["id"] for visit in page["visits"]] == [capture_id]
