@@ -167,6 +167,9 @@ def test_all_ioc_bird_orders_and_families_have_complete_9_locale_names():
         names = higher_taxon_all_names("order", order)
         assert set(names) == set(SUPPORTED_LOCALES), f"Incomplete locales for order {order}: {set(names)}"
 
+    from tests.pure.test_higher_taxon_names import UNATTESTED_LOCALE_GAPS
+
     for family in families:
         names = higher_taxon_all_names("family", family)
-        assert set(names) == set(SUPPORTED_LOCALES), f"Incomplete locales for family {family}: {set(names)}"
+        expected = set(SUPPORTED_LOCALES) - UNATTESTED_LOCALE_GAPS.get(("family", family), frozenset())
+        assert set(names) == expected, f"Incomplete locales for family {family}: {set(names)}"

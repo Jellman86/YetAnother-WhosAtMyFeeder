@@ -461,7 +461,6 @@
         "es": "Alcippes",
         "fr": "Alcippes",
         "it": "Alcippeidi",
-        "ja": "チメドリ亜科",
         "pt": "Alcippes",
         "ru": "Альципповые",
         "zh": "雀鹛科"
@@ -1605,7 +1604,7 @@
         "es": "Formicáridos",
         "fr": "Tétémas",
         "it": "Formicaridi",
-        "ja": "ジアリドリ科",
+        "ja": "アリツグミ科",
         "pt": "Galinhas-do-mato",
         "ru": "Муравьеловковые",
         "zh": "蚁鸫科"
@@ -3825,7 +3824,7 @@
         "de": "Todis",
         "en": "Todies",
         "es": "Barrancolíes",
-        "fr": "Todies",
+        "fr": "Todiers",
         "it": "Todi",
         "ja": "コビトドリ科",
         "pt": "Todis",
@@ -4270,6 +4269,17 @@
         "pt": "Casuares e emus",
         "ru": "Казуарообразные",
         "zh": "鹤鸵目"
+      },
+      "Cathartiformes": {
+        "de": "Neuweltgeier",
+        "en": "New World Vultures",
+        "es": "Buitres del Nuevo Mundo",
+        "fr": "Vautours du Nouveau Monde",
+        "it": "Avvoltoi del Nuovo Mondo",
+        "ja": "コンドル目",
+        "pt": "Abutres do Novo Mundo",
+        "ru": "Американские грифы",
+        "zh": "美洲鹫目"
       },
       "Caudata": {
         "de": "Schwanzlurche",
