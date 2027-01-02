@@ -28786,6 +28786,28 @@
         "title": "SystemTelemetryResponse",
         "type": "object"
       },
+      "TaxonBeneathResponse": {
+        "properties": {
+          "parent_id": {
+            "title": "Parent Id",
+            "type": "integer"
+          },
+          "taxa": {
+            "description": "Everything beneath the taxon, parents first and siblings in the source's order",
+            "items": {
+              "$ref": "#/components/schemas/TaxonResponse"
+            },
+            "title": "Taxa",
+            "type": "array"
+          }
+        },
+        "required": [
+          "parent_id",
+          "taxa"
+        ],
+        "title": "TaxonBeneathResponse",
+        "type": "object"
+      },
       "TaxonChildrenResponse": {
         "properties": {
           "children": {
@@ -46877,6 +46899,60 @@
           }
         ],
         "summary": "Get Taxon Visitors",
+        "tags": [
+          "taxonomy"
+        ]
+      }
+    },
+    "/api/taxonomy/{taxon_id}/beneath": {
+      "get": {
+        "description": "Everything the catalogue holds beneath one group, recorded here or not, in one read.",
+        "operationId": "get_taxa_beneath_api_taxonomy__taxon_id__beneath_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "taxon_id",
+            "required": true,
+            "schema": {
+              "title": "Taxon Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaxonBeneathResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "APIKeyQuery": []
+          }
+        ],
+        "summary": "Get Taxa Beneath",
         "tags": [
           "taxonomy"
         ]

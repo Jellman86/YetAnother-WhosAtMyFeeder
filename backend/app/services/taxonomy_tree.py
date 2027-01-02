@@ -787,6 +787,33 @@ class TaxonomyTree:
             connection.close()
         return [_with_seen(_taxon(row, names, concepts, counts), rolled) for row in rows]
 
+    def beneath(self, taxon_id: int, *, language: Optional[str] = None, limit: int = 1000) -> Optional[list[Taxon]]:
+        """Every taxon beneath one, parents before children, or None when there are more than `limit`.
+
+        A group cut short would look like one with fewer species, so a large one is refused instead.
+        """
+        connection = self._connect()
+        if connection is None:
+            return []
+        try:
+            ids = [
+                int(row["id"])
+                for row in connection.execute(
+                    "WITH RECURSIVE below(id, depth) AS ("
+                    "  SELECT species_id, 1 FROM species WHERE parent_species_id = ?"
+                    "  UNION ALL SELECT s.species_id, below.depth + 1 FROM species s"
+                    "  JOIN below ON s.parent_species_id = below.id WHERE below.depth < ?"
+                    ") SELECT id FROM below LIMIT ?",
+                    (int(taxon_id), _MAX_DEPTH, limit + 1),
+                )
+            ]
+        except sqlite3.Error as error:
+            log.debug("Species catalogue unreadable for the taxonomy", error=str(error))
+            return []
+        finally:
+            connection.close()
+        return None if len(ids) > limit else self.describe(ids, language=language)
+
     def resolve_taxon(
         self,
         scientific_name: str,

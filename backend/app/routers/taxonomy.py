@@ -23,6 +23,8 @@ from app.utils.public_access import public_event_query_bounds
 
 #: Taxa one facts request may ask about: an open level of the tree, not the catalogue.
 FACTS_BATCH_LIMIT = 100
+#: Taxa one group may open at once. The largest bird family holds about 440 species, with its genera beside them.
+BENEATH_LIMIT = 1000
 #: Long enough for any common or scientific name; anything longer is not a search.
 MAX_SEARCH_QUERY_LENGTH = 100
 
@@ -56,6 +58,13 @@ class TaxonLineageResponse(BaseModel):
 class TaxonChildrenResponse(BaseModel):
     parent_id: int
     children: list[TaxonResponse]
+
+
+class TaxonBeneathResponse(BaseModel):
+    parent_id: int
+    taxa: list[TaxonResponse] = Field(
+        ..., description="Everything beneath the taxon, parents first and siblings in the source's order"
+    )
 
 
 class TaxonSearchHitResponse(BaseModel):
@@ -202,6 +211,20 @@ async def get_taxon_children(
         taxonomy_tree.children, taxon_id, language=get_user_language(request), limit=limit, seen=seen
     )
     return TaxonChildrenResponse(parent_id=taxon_id, children=[_response(taxon) for taxon in children])
+
+
+@router.get("/taxonomy/{taxon_id}/beneath", response_model=TaxonBeneathResponse)
+@guest_rate_limit()
+async def get_taxa_beneath(
+    request: Request, taxon_id: int, auth: AuthContext = Depends(get_auth_context_with_legacy)
+) -> TaxonBeneathResponse:
+    """Everything the catalogue holds beneath one group, recorded here or not, in one read."""
+    taxa = await asyncio.to_thread(
+        taxonomy_tree.beneath, taxon_id, language=get_user_language(request), limit=BENEATH_LIMIT
+    )
+    if taxa is None:
+        raise HTTPException(status_code=422, detail="This group is too large to open all at once")
+    return TaxonBeneathResponse(parent_id=taxon_id, taxa=[_response(taxon) for taxon in taxa])
 
 
 class TaxonPhotoResponse(BaseModel):

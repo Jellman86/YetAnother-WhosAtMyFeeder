@@ -3749,6 +3749,10 @@ export interface components {
     cpu_percent?: number | null;
     sampled_at: string;
 };
+    TaxonBeneathResponse: {
+    parent_id: number;
+    taxa: Array<components['schemas']['TaxonResponse']>;
+};
     TaxonChildrenResponse: {
     children: Array<components['schemas']['TaxonResponse']>;
     parent_id: number;
@@ -6962,6 +6966,17 @@ export interface paths {
       query: never;
       requestBody: unknown;
       response: components['schemas']['TaxonVisitorsResponse'];
+    };
+  };
+  "/api/taxonomy/{taxon_id}/beneath": {
+    get: {
+      operationId: "get_taxa_beneath_api_taxonomy__taxon_id__beneath_get";
+      path: {
+    taxon_id: number;
+};
+      query: never;
+      requestBody: unknown;
+      response: components['schemas']['TaxonBeneathResponse'];
     };
   };
   "/api/taxonomy/{taxon_id}/children": {
