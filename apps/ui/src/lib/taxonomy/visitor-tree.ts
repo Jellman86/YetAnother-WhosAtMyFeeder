@@ -55,6 +55,10 @@ export interface DrawnVisitors {
 
 const ALWAYS_DRAWN = new Set(['class', 'order', 'family', 'species']);
 
+function isBirdClass(taxon: Taxon): boolean {
+    return taxon.rank === 'class' && taxon.scientific_name === 'Aves';
+}
+
 /** A taxon that was never recorded here, held with the same fields as one that was. */
 function unrecorded(taxon: Taxon): TaxonVisitor {
     return { ...taxon, visits: 0, species_seen: 0, sources: [], heard: null };
@@ -96,18 +100,32 @@ export function indexVisitors(visitors: readonly TaxonVisitor[], added: readonly
         return line;
     }
 
+    // This is a bird feeder: birds come first, and whatever else called comes after them.
+    const birds = [...byId.values()].find(isBirdClass);
+    for (const taxon of birds ? lineage(birds.taxon_id) : []) {
+        childrenOf.get(taxon.parent_id ?? null)?.sort((a, b) => Number(b === taxon) - Number(a === taxon));
+    }
+
     return {
         taxa: [...byId.values()],
         get: (taxonId) => byId.get(taxonId),
         children: (taxonId) => childrenOf.get(taxonId) ?? [],
         lineage,
-        isBird: (taxonId) => lineage(taxonId).some((taxon) => taxon.rank === 'class' && taxon.scientific_name === 'Aves')
+        isBird: (taxonId) => lineage(taxonId).some(isBirdClass)
     };
 }
 
 export function recordOf(taxon: TaxonVisitor): DrawnTaxon['record'] {
     if (taxon.visits > 0) return 'seen';
     return (taxon.heard ?? 0) > 0 ? 'heard' : 'none';
+}
+
+/**
+ * One animal and not a group of them: a species, or a group some visits were identified as when
+ * nothing beneath it was ever seen. Only animals are compared with each other.
+ */
+export function isAnimal(taxon: TaxonVisitor): boolean {
+    return taxon.rank === 'species' || (Boolean(taxon.stopped_here) && taxon.species_seen === 0);
 }
 
 /** A taxon that has something to show: itself, or what is beneath it. */
@@ -120,7 +138,7 @@ interface Branch {
 
 function shownBranches(index: VisitorIndex, { show, heard, chosen, opened }: DrawOptions): Branch[] {
     function branch(taxon: TaxonVisitor, inBirds: boolean, inOpened: boolean): Branch | null {
-        const bird = inBirds || (taxon.rank === 'class' && taxon.scientific_name === 'Aves');
+        const bird = inBirds || isBirdClass(taxon);
         const open = inOpened || opened.has(taxon.taxon_id);
         const wanted = show === 'all' || (show === 'birds') === bird;
         const branches = index

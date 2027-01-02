@@ -83,6 +83,16 @@ export async function fetchTaxonVisitors(signal?: AbortSignal): Promise<TaxonVis
     return handleResponse<TaxonVisitors>(response);
 }
 
+/** Everything the catalogue holds beneath one group, recorded here or not. A very large group is refused. */
+export async function fetchTaxaBeneath(taxonId: number, signal?: AbortSignal): Promise<Taxon[]> {
+    const response = await apiFetch(`${API_BASE}/taxonomy/${encodeURIComponent(String(taxonId))}/beneath`, {
+        signal,
+        timeoutMs: 15_000
+    });
+    const beneath = await handleResponse<components['schemas']['TaxonBeneathResponse']>(response);
+    return beneath.taxa;
+}
+
 /** What this install recorded of each taxon, one open level of the tree in one request. */
 export async function fetchTaxonFacts(taxonIds: readonly number[], signal?: AbortSignal): Promise<TaxonFactsPage> {
     const params = new URLSearchParams(taxonIds.map((id) => ['ids', String(id)]));

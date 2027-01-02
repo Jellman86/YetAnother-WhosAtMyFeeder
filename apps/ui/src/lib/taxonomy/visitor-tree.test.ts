@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Taxon, TaxonVisitor } from '../api/taxonomy';
 import { liveVisitors } from '../test-support/live-visitors';
 import { layoutTree, type LayoutInput } from './tree-layout';
-import { drawVisitors, indexVisitors, summariseVisitors, type DrawOptions, type TreeItem } from './visitor-tree';
+import { drawVisitors, indexVisitors, isAnimal, summariseVisitors, type DrawOptions, type TreeItem } from './visitor-tree';
 
 const NOW = new Date('2027-01-02T12:00:00Z');
 const live = liveVisitors({ now: NOW }).taxa;
@@ -51,11 +51,11 @@ const visitor = (base: Taxon, record: Partial<TaxonVisitor> = {}): TaxonVisitor 
 });
 
 describe('the tree of everything recorded here', () => {
-    it('opens on every species seen, with the birds and the other animals on one tree', () => {
+    it('opens on every species seen, the birds first and the other animals after them on one tree', () => {
         const { root } = draw();
         const species = nodesOf(root).filter((node) => taxonOf(node)?.taxon.rank === 'species');
         expect(species).toHaveLength(29);
-        expect(root?.children.map(named)).toEqual(['Mammalia', 'Aves']);
+        expect(root?.children.map(named)).toEqual(['Aves', 'Mammalia']);
     });
 
     it('draws from the lowest group that holds everything, and writes the single line above it as text', () => {
@@ -118,6 +118,11 @@ describe('the tree of everything recorded here', () => {
         const rodents = find(draw().root, 'Rodentia');
         expect(taxonOf(rodents)).toMatchObject({ animal: false });
         expect(rodents?.children.map(named)).toEqual(['Muridae', 'stopped Rodentia']);
+    });
+
+    it('calls a group an animal only while nothing beneath it was named', () => {
+        const held = (scientificName: string) => isAnimal(live.find((entry) => entry.taxon_id === idOf(scientificName)) as TaxonVisitor);
+        expect([held('Pica pica'), held('Cervidae'), held('Rodentia'), held('Corvidae')]).toEqual([true, true, false, false]);
     });
 
     it('leaves out what was only heard until asked, then says it was only heard', () => {

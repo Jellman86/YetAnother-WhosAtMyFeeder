@@ -6,6 +6,7 @@ import speciesSource from '../pages/Species.svelte?raw';
 import settingsSource from '../pages/Settings.svelte?raw';
 import aboutSource from '../pages/About.svelte?raw';
 import notificationsSource from '../pages/Notifications.svelte?raw';
+import familyTreeSource from '../pages/FamilyTree.svelte?raw';
 import healthSource from '../pages/Health.svelte?raw';
 
 describe('routeIdFor', () => {
@@ -16,6 +17,8 @@ describe('routeIdFor', () => {
         expect(routeIdFor('/species')).toBe('leaderboard');
         expect(routeIdFor('/observations/new')).toBe('add_observation');
         expect(routeIdFor('/audio')).toBe('audio_history');
+        expect(routeIdFor('/family-tree')).toBe('family_tree');
+        expect(routeIdFor('/family-tree?taxon=12&with=34')).toBe('family_tree');
         expect(routeIdFor('/notifications')).toBe('notifications');
         expect(routeIdFor('/settings/connection')).toBe('settings');
         expect(routeIdFor('/system-health')).toBe('health');
@@ -48,6 +51,7 @@ describe('routeOffersRefresh', () => {
             ['dashboard', dashboardSource],
             ['explorer', eventsSource],
             ['leaderboard', speciesSource],
+            ['family_tree', familyTreeSource],
             ['settings', settingsSource],
             ['about', aboutSource],
             ['notifications', notificationsSource],

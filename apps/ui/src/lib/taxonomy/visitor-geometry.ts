@@ -3,8 +3,8 @@ import type { Layout, PlacedNode } from './tree-layout';
 import type { TreeItem } from './visitor-tree';
 
 /**
- * Where the family tree page puts its columns and its rings. Everything is in rem, so the drawing
- * grows with the reader's text size, and pure, so the widths can be tested without a browser.
+ * Where the family tree page puts its branches and its rings. Everything is in rem, so the drawing
+ * grows with the reader's text size, and pure: the browser's part is to measure words.
  */
 
 /** The column every animal stands in, whatever depth its branch reached. */
@@ -56,46 +56,125 @@ export function alignColumns(layout: Layout<TreeItem>, junction: boolean): Align
     };
 }
 
-export interface ColumnPlan {
-    /** Where each column starts, and how wide the animals' column is. */
-    starts: number[];
-    tipWidth: number;
+/** A node of the tree as it is written: a group's name with the small line beneath it, or an animal. */
+export interface BranchNode {
+    id: string;
+    parentId: string | null;
+    column: number;
+    tip: boolean;
+    name: string;
+    detail: string | null;
+}
+
+/** How wide a text is drawn, in rem. The page measures with the reader's own typeface. */
+export interface MeasureLabel {
+    name: (text: string) => number;
+    detail: (text: string) => number;
+}
+
+export interface BranchPlan {
+    /** Where each node starts, where the branches beneath it part, and how wide its words may be. */
+    places: Map<string, { x: number; parts: number; width: number }>;
     width: number;
 }
 
-/** The room between a label and the next column, where its branches part. */
-export const BRANCH_GAP = 1.5;
+/** The least room between a label and what hangs from it, where its branches part. */
+const BRANCH_GAP = 1.1;
+/** What stands either side of a name, so a branch never touches its letters. */
+const LABEL_PADDING = 0.375;
 const JUNCTION_WIDTH = 1.25;
-const CHARACTER = 0.45;
-const LABEL_MIN = 3.25;
 const LABEL_MAX = 9;
-const TIP_MIN = 12.25;
+const TIP_MIN = 13;
 const TIP_MAX = 20;
+/** A hair more than was measured, so rounding never pushes a word onto another line. */
+const SLACK = 0.1;
+/** Ranks that line up down the whole tree. Any other is drawn only where it forks, and stands close to its parent. */
+const LINED_UP = new Set(['class', 'order', 'family']);
 
-/** The narrowest a label can be and still sit on two lines, estimated from its letters. */
-function labelWidth(text: string): number {
-    const longestWord = Math.max(0, ...text.split(/[\s-]+/).map((word) => word.length));
-    const characters = text.length <= 12 ? text.length : Math.max(longestWord, Math.ceil(text.length / 2) + 3);
-    return Math.min(LABEL_MAX, Math.max(LABEL_MIN, characters * CHARACTER));
+/** The narrowest a text can be and still break into no more than this many lines. */
+function narrowest(text: string, lines: number, measure: (text: string) => number): number {
+    const words = text.split(/\s+/);
+    const linesAt = (width: number): number => {
+        let used = 1;
+        let line = words[0];
+        for (const word of words.slice(1)) {
+            const fits = measure(`${line} ${word}`) <= width;
+            if (!fits) used += 1;
+            line = fits ? `${line} ${word}` : word;
+        }
+        return used;
+    };
+    const longestWord = Math.max(...words.map(measure));
+    const runs = words.flatMap((_, from) => words.slice(from).map((_, count) => measure(words.slice(from, from + count + 1).join(' '))));
+    return Math.min(...runs.filter((width) => width >= longestWord && linesAt(width) <= lines));
+}
+
+/** The largest value from 0 to `most` whose tree is no wider than the room, found by halving. */
+function largestThatFits(most: number, width: (value: number) => number, room: number): number {
+    let [fits, over] = [0, most];
+    if (width(over) <= room) return over;
+    for (let step = 0; step < 24; step += 1) {
+        const middle = (fits + over) / 2;
+        if (width(middle) <= room) fits = middle;
+        else over = middle;
+    }
+    return fits;
 }
 
 /**
- * Column widths for the room there is. Labels take what they need, the animals take the spare room
- * up to a comfortable width, and what is left spreads the branches out. Short of room, the tree
- * keeps its size and scrolls sideways inside its own frame.
+ * Where each node of the tree stands for the room there is. Labels take what two lines need, the
+ * animals take the spare room up to a comfortable width, and what is left spreads the branches out.
+ * A little short of room, names break onto a third line; further short, the tree keeps its size and
+ * scrolls sideways inside its own frame.
  */
-export function columnPlan(columns: readonly string[], labels: readonly { column: number; text: string }[], room: number): ColumnPlan {
-    const widths = columns.slice(0, -1).map((name, index) => {
-        if (name === JUNCTION_COLUMN) return JUNCTION_WIDTH;
-        return Math.max(LABEL_MIN, ...labels.filter((label) => label.column === index).map((label) => labelWidth(label.text))) + BRANCH_GAP;
-    });
-    const needed = widths.reduce((sum, width) => sum + width, 0);
-    const tipWidth = Math.min(TIP_MAX, Math.max(TIP_MIN, room - needed));
-    const spread = widths.length > 0 ? Math.max(0, room - needed - tipWidth) / widths.length : 0;
+export function branchPlan(columns: readonly string[], nodes: readonly BranchNode[], room: number, measure: MeasureLabel): BranchPlan {
+    const labels = nodes.filter((node) => !node.tip).sort((a, b) => a.column - b.column);
+    const start = columns[0] === JUNCTION_COLUMN ? JUNCTION_WIDTH : 0;
+    const widths = (lines: number): Map<string, number> =>
+        new Map(
+            labels.map(({ id, name, detail }) => {
+                const text = Math.max(narrowest(name, lines, measure.name), detail === null ? 0 : measure.detail(detail));
+                return [id, Math.min(LABEL_MAX, text + SLACK) + 2 * LABEL_PADDING];
+            })
+        );
 
-    const starts = [0];
-    for (const width of widths) starts.push(starts[starts.length - 1] + width + spread);
-    return { starts, tipWidth, width: starts[starts.length - 1] + tipWidth };
+    function place(width: ReadonlyMap<string, number>, gap: number): { x: Map<string, number>; tips: number } {
+        const x = new Map<string, number>();
+        const end = (id: string | null): number => (id !== null && x.has(id) ? (x.get(id) ?? 0) + (width.get(id) ?? 0) + gap : start);
+        columns.forEach((rank, column) => {
+            const here = labels.filter((label) => label.column === column);
+            const aligned = LINED_UP.has(rank) ? Math.max(...here.map((label) => end(label.parentId))) : null;
+            for (const label of here) x.set(label.id, aligned ?? end(label.parentId));
+        });
+        return { x, tips: Math.max(start, ...labels.map((label) => end(label.id))) };
+    }
+
+    const easy = widths(2);
+    const tight = widths(3);
+    const between = (share: number): Map<string, number> =>
+        new Map([...easy].map(([id, width]) => [id, (tight.get(id) ?? width) + (width - (tight.get(id) ?? width)) * share]));
+    const forLabels = room - TIP_MIN;
+    const squeezes = place(easy, BRANCH_GAP).tips > forLabels && place(tight, BRANCH_GAP).tips <= forLabels;
+    const width = squeezes ? between(largestThatFits(1, (share) => place(between(share), BRANCH_GAP).tips, forLabels)) : easy;
+
+    const closest = place(width, BRANCH_GAP).tips;
+    const tipWidth = Math.min(TIP_MAX, Math.max(TIP_MIN, room - closest));
+    const gap = labels.length > 0 ? BRANCH_GAP + largestThatFits(room, (spread) => place(width, BRANCH_GAP + spread).tips, room - tipWidth) : BRANCH_GAP;
+
+    const { x, tips } = place(width, gap);
+    const at = (node: BranchNode): number => x.get(node.id) ?? tips;
+    const nearest = new Map<string, number>();
+    for (const node of nodes) {
+        if (node.parentId !== null) nearest.set(node.parentId, Math.min(nearest.get(node.parentId) ?? Infinity, at(node)));
+    }
+    const places = new Map(
+        nodes.map((node) => {
+            const own = at(node);
+            const parts = (nearest.get(node.id) ?? own) - BRANCH_GAP / 2;
+            return [node.id, { x: own, parts, width: node.tip ? tipWidth : parts - BRANCH_GAP / 2 - own }];
+        })
+    );
+    return { places, width: tips + tipWidth };
 }
 
 export interface FanPlan {

@@ -81,6 +81,7 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
   const loadEventsPage = lazyComponent(() => import('./lib/pages/Events.svelte'));
   const loadSpeciesPage = lazyComponent(() => import('./lib/pages/Species.svelte'));
   const loadAudioHistoryPage = lazyComponent(() => import('./lib/pages/AudioHistory.svelte'));
+  const loadFamilyTreePage = lazyComponent(() => import('./lib/pages/FamilyTree.svelte'));
   const loadSettingsPage = lazyComponent(() => import('./lib/pages/Settings.svelte'));
   const loadAboutPage = lazyComponent(() => import('./lib/pages/About.svelte'));
   const loadNotificationsPage = lazyComponent(() => import('./lib/pages/Notifications.svelte'));
@@ -97,6 +98,7 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
       add_observation: loadManualObservationPage,
       leaderboard: loadSpeciesPage,
       audio_history: loadAudioHistoryPage,
+      family_tree: loadFamilyTreePage,
       settings: loadSettingsPage,
       notifications: loadNotificationsPage,
       health: loadHealthPage,
@@ -124,6 +126,7 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
           case 'add_observation': return $_('nav.add_observation', { default: 'Add observation' });
           case 'leaderboard': return $_('nav.leaderboard', { default: 'Leaderboard' });
           case 'audio_history': return $_('nav.audio_history', { default: 'Audio history' });
+          case 'family_tree': return $_('taxonomy.small_heading', { default: 'Family tree' });
           case 'notifications': return $_('nav.notifications', { default: 'Notifications' });
           case 'health': return $_('nav.health', { default: 'Health' });
           case 'settings': return $_('settings.title', { default: 'Settings' });
@@ -152,7 +155,7 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
   // feed status, and the owner's controls), so AppPageHeader renders above other routes only
   // (and as a fallback on Dashboard if its page chunk fails to load); guests still get a named
   // header on their routes without owner controls.
-  const GUEST_TITLED_ROUTES: ReadonlySet<RouteId> = new Set(['explorer', 'leaderboard', 'audio_history', 'about']);
+  const GUEST_TITLED_ROUTES: ReadonlySet<RouteId> = new Set(['explorer', 'leaderboard', 'audio_history', 'family_tree', 'about']);
   let showPageHeader = $derived(
       routeId !== null &&
           (routeId !== 'dashboard' || dashboardLoadFailed) &&
@@ -1026,6 +1029,13 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
               {:else if routeId === 'audio_history'}
                   <LazyRoute
                       loader={loadAudioHistoryPage}
+                      props={{ onNavigate: navigate }}
+                      label={pageTitle}
+                      onLoadError={handleRouteLoadError}
+                  />
+              {:else if routeId === 'family_tree'}
+                  <LazyRoute
+                      loader={loadFamilyTreePage}
                       props={{ onNavigate: navigate }}
                       label={pageTitle}
                       onLoadError={handleRouteLoadError}

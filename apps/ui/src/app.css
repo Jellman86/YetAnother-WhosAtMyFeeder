@@ -739,6 +739,13 @@ html[data-theme='dark'] {
   @apply outline-hidden transition-colors focus:ring-2 focus:ring-focus focus:border-focus;
 }
 
+/* A search field that draws its own translated, 44px clear button: the browser's small cross would be a second. */
+@utility input-own-clear {
+  &::-webkit-search-cancel-button {
+    display: none;
+  }
+}
+
 /* For a field that sits flush against an edge that clips (a phone's edge, a scrolling rail): the ring is drawn
    inside the border, so no edge can cut it off and its contrast does not depend on what lies beyond. */
 @utility input-focus-inset {
