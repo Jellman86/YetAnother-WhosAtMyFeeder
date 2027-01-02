@@ -11,14 +11,14 @@ export function nodeWords(item: DrawnTaxon, fresh: boolean, t: Translate): strin
         return [visits(taxon.stopped_here.visits), t('taxonomy.page.species_unknown', { default: 'species not known' })];
     }
     if (item.record === 'none') return [t('taxonomy.page.not_recorded', { default: 'Not recorded here' })];
-    if (item.record === 'heard') return [t('taxonomy.page.heard_only', { default: 'heard only' })];
-    if (!item.animal && taxon.species_seen > 0) {
+    if (!item.animal && item.species > 0) {
         return [
             t('taxonomy.page.species_count', {
-                values: { count: taxon.species_seen },
+                values: { count: item.species },
                 default: '{count, plural, one {# species} other {# species}}'
             })
         ];
     }
+    if (item.record === 'heard') return [t('taxonomy.page.heard_only', { default: 'heard only' })];
     return fresh ? [t('taxonomy.page.new', { default: 'new' }), visits(taxon.visits)] : [visits(taxon.visits)];
 }

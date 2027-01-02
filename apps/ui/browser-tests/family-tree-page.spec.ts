@@ -84,11 +84,8 @@ test('everything seen here is drawn from one read, and no taxon is asked about t
 });
 
 test('each animal is shown in its own photograph, and one that cannot load leaves a mark and not a gap', async ({ page }) => {
-    await page.route(`**/api/about/showcase/tree-${DUNNOCK}.jpg`, (route) => route.abort());
     await open(page);
-    const photo = nodeOf(page, ROBIN).locator('[data-tree-photo] img');
-    await expect(photo).toHaveAttribute('src', new RegExp(`tree-${ROBIN}\\.jpg`), READY);
-    await page.unroute(`**/api/about/showcase/tree-${DUNNOCK}.jpg`);
+    await expect(nodeOf(page, ROBIN).locator('[data-tree-photo] img')).toHaveAttribute('src', new RegExp(`tree-${ROBIN}\\.jpg`), READY);
     await page.route(`**/api/about/showcase/tree-${DUNNOCK}.jpg`, (route) => route.abort());
     await page.reload();
     await expect(nodeOf(page, ROBIN).locator('[data-tree-photo] img')).toBeVisible(READY);
@@ -97,6 +94,11 @@ test('each animal is shown in its own photograph, and one that cannot load leave
     const whole = await nodeOf(page, ROBIN).locator('[data-tree-photo]').boundingBox();
     expect(broken?.width).toBe(whole?.width);
     expect(broken?.height).toBe(whole?.height);
+
+    // A rodent nobody could name is not pictured as the rat that was.
+    await expect(nodeOf(page, DEER).locator('[data-tree-photo] img')).toBeVisible();
+    await expect(page.locator(`[data-tree-node="stopped:${taxonId('Rodentia')}"]`)).toContainText('species not known');
+    await expect(page.locator(`[data-tree-node="stopped:${taxonId('Rodentia')}"] img`)).toHaveCount(0);
 });
 
 test('choosing an animal lights its branch and describes it; a second is compared with it; a third takes the second one’s place', async ({ page }) => {

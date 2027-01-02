@@ -91,22 +91,24 @@ const SLACK = 0.1;
 /** Ranks that line up down the whole tree. Any other is drawn only where it forks, and stands close to its parent. */
 const LINED_UP = new Set(['class', 'order', 'family']);
 
+/** How many lines a text breaks into at a width, which a browser fills word by word. */
+function linesAt(words: readonly string[], width: number, measure: (text: string) => number): number {
+    let used = 1;
+    let line = words[0];
+    for (const word of words.slice(1)) {
+        const fits = measure(`${line} ${word}`) <= width;
+        if (!fits) used += 1;
+        line = fits ? `${line} ${word}` : word;
+    }
+    return used;
+}
+
 /** The narrowest a text can be and still break into no more than this many lines. */
 function narrowest(text: string, lines: number, measure: (text: string) => number): number {
     const words = text.split(/\s+/);
-    const linesAt = (width: number): number => {
-        let used = 1;
-        let line = words[0];
-        for (const word of words.slice(1)) {
-            const fits = measure(`${line} ${word}`) <= width;
-            if (!fits) used += 1;
-            line = fits ? `${line} ${word}` : word;
-        }
-        return used;
-    };
     const longestWord = Math.max(...words.map(measure));
     const runs = words.flatMap((_, from) => words.slice(from).map((_, count) => measure(words.slice(from, from + count + 1).join(' '))));
-    return Math.min(...runs.filter((width) => width >= longestWord && linesAt(width) <= lines));
+    return Math.min(...runs.filter((width) => width >= longestWord && linesAt(words, width, measure) <= lines));
 }
 
 /** The largest value from 0 to `most` whose tree is no wider than the room, found by halving. */
@@ -167,11 +169,18 @@ export function branchPlan(columns: readonly string[], nodes: readonly BranchNod
     for (const node of nodes) {
         if (node.parentId !== null) nearest.set(node.parentId, Math.min(nearest.get(node.parentId) ?? Infinity, at(node)));
     }
+    /** As wide as its words on the lines they need: a name that wraps must not hold its branch away. */
+    const labelWidth = ({ name, detail }: BranchNode, space: number): number => {
+        const inner = space - 2 * LABEL_PADDING;
+        const lines = linesAt(name.split(/\s+/), inner, measure.name);
+        const text = Math.max(narrowest(name, lines, measure.name), detail === null ? 0 : measure.detail(detail));
+        return Math.min(space, text + SLACK + 2 * LABEL_PADDING);
+    };
     const places = new Map(
         nodes.map((node) => {
             const own = at(node);
             const parts = (nearest.get(node.id) ?? own) - BRANCH_GAP / 2;
-            return [node.id, { x: own, parts, width: node.tip ? tipWidth : parts - BRANCH_GAP / 2 - own }];
+            return [node.id, { x: own, parts, width: node.tip ? tipWidth : labelWidth(node, parts - BRANCH_GAP / 2 - own) }];
         })
     );
     return { places, width: tips + tipWidth };

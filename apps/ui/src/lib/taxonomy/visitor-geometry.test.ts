@@ -83,6 +83,16 @@ describe('where the branches stand', () => {
         }
     });
 
+    it('ends a name that breaks onto another line where its longest line ends, so its branch starts there', () => {
+        const { at } = plan(54);
+        // "Hawks, Eagles, New" over "World Vultures", or the break one word on: never the whole column.
+        const name = 'Hawks, Eagles, New World Vultures';
+        expect(at('Accipitriformes').width).toBeLessThanOrEqual(measure.name('Hawks, Eagles, New World') + 0.9);
+        expect(at('Accipitriformes').width).toBeLessThan(measure.name(name));
+        // One that fits on a line keeps it.
+        expect(at('Galliformes').width).toBeGreaterThanOrEqual(measure.name('Gamebirds'));
+    });
+
     it('fills the width it has, and gives spare room to the animals first', () => {
         expect(plan(54).width).toBeCloseTo(54);
         expect(plan(90).width).toBeCloseTo(90);

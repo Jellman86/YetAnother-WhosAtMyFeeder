@@ -11,7 +11,7 @@
     import { nodeWords } from '../../taxonomy/tree-words';
     import type { DrawnTaxon } from '../../taxonomy/visitor-tree';
     import type { AlignedLayout } from '../../taxonomy/visitor-geometry';
-    import { ownPhoto } from '../../taxonomy/taxon-facts';
+    import { photoOfItself } from '../../taxonomy/taxon-facts';
     import FamilyTreeBranches from './FamilyTreeBranches.svelte';
     import FamilyTreeFan from './FamilyTreeFan.svelte';
     import FamilyTreeList from './FamilyTreeList.svelte';
@@ -66,11 +66,11 @@
                 names,
                 words,
                 isNew,
-                counted: item.taxon.species_seen > 1,
+                counted: item.species > 1,
                 // The words on screen come first and in their order, so that saying them finds the node.
                 label: [names.primary.text, bothNames && item.animal ? names.secondary?.text : null, ...words, rank].filter(Boolean).join(', '),
                 light: lights.get(node.id) ?? UNLIT,
-                photo: ownPhoto(facts.get(item.taxon.taxon_id))?.url ?? null,
+                photo: photoOfItself(facts.get(item.taxon.taxon_id), item.taxon.taxon_id)?.url ?? null,
                 tip: !parents.has(node.id),
                 level: above + 1,
                 setSize: node.setSize,

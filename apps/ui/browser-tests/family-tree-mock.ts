@@ -40,7 +40,9 @@ function photograph(id: number): string {
 
 function factsOf(taxon: TaxonVisitor, all: readonly TaxonVisitor[]): TaxonFacts {
     const beneath = (id: number): TaxonVisitor[] => all.filter((entry) => entry.parent_id === id).flatMap((entry) => [entry, ...beneath(entry.taxon_id)]);
-    const pictured = taxon.rank === 'species' ? taxon : beneath(taxon.taxon_id).filter((entry) => entry.rank === 'species' && entry.visits > 0).sort((a, b) => b.visits - a.visits)[0];
+    // As the service does: a group is pictured by its most-seen member, or by itself where a visit stopped at it.
+    const members = beneath(taxon.taxon_id).filter((entry) => entry.rank === 'species' && entry.visits > 0).sort((a, b) => b.visits - a.visits);
+    const pictured = taxon.rank === 'species' || (members.length === 0 && taxon.stopped_here) ? taxon : members[0];
     return {
         taxon_id: taxon.taxon_id,
         rank: taxon.rank,

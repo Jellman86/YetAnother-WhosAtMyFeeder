@@ -359,17 +359,21 @@
                 size="sm"
                 optionAttribute="data-tree-show"
             />
-            {#if freshIds && freshShown > 0}
-                <label class="flex min-h-11 cursor-pointer items-center gap-2 text-sm text-ink">
-                    <input type="checkbox" class="h-4 w-4 rounded-sm accent-accent focus-ring" bind:checked={freshOn} data-tree-fresh />
-                    {$_('taxonomy.page.fresh', { values: { count: freshShown }, default: 'New this month ({count})' })}
-                </label>
-            {/if}
-            {#if heardShown > 0}
-                <label class="flex min-h-11 cursor-pointer items-center gap-2 text-sm text-ink">
-                    <input type="checkbox" class="h-4 w-4 rounded-sm accent-accent focus-ring" bind:checked={heard} data-tree-heard />
-                    {$_('taxonomy.page.heard', { values: { count: heardShown }, default: 'Heard only ({count})' })}
-                </label>
+            {#if heardShown > 0 || freshShown > 0}
+                <div class="flex flex-wrap items-center gap-x-5">
+                    {#if freshIds && freshShown > 0}
+                        <label class="flex min-h-11 cursor-pointer items-center gap-2 text-sm text-ink">
+                            <input type="checkbox" class="h-4 w-4 rounded-sm accent-accent focus-ring" bind:checked={freshOn} data-tree-fresh />
+                            {$_('taxonomy.page.fresh', { values: { count: freshShown }, default: 'New this month ({count})' })}
+                        </label>
+                    {/if}
+                    {#if heardShown > 0}
+                        <label class="flex min-h-11 cursor-pointer items-center gap-2 text-sm text-ink">
+                            <input type="checkbox" class="h-4 w-4 rounded-sm accent-accent focus-ring" bind:checked={heard} data-tree-heard />
+                            {$_('taxonomy.page.heard', { values: { count: heardShown }, default: 'Heard only ({count})' })}
+                        </label>
+                    {/if}
+                </div>
             {/if}
         </div>
         {#if notice}<p class="text-sm text-status-fail" role="status" data-family-tree-search-notice>{notice}</p>{/if}

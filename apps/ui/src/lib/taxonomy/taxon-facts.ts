@@ -76,6 +76,15 @@ export function ownPhoto(entry: FactEntry | undefined): TaxonPhoto | null {
     return entry?.state === 'ready' ? (entry.facts.photo ?? null) : null;
 }
 
+/**
+ * A photograph of the taxon itself. A group is pictured by its most-seen member, which needs a
+ * caption: beside "species not known" it would name the one species the visit was not.
+ */
+export function photoOfItself(entry: FactEntry | undefined, taxonId: number): TaxonPhoto | null {
+    const photo = ownPhoto(entry);
+    return photo?.species_id === taxonId ? photo : null;
+}
+
 /** Whether two instants fall on the same day where the reader is. */
 export function sameLocalDay(first: string, last: string): boolean {
     const a = new Date(first);

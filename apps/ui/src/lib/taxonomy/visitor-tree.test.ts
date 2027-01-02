@@ -106,6 +106,15 @@ describe('the tree of everything recorded here', () => {
         expect(badger?.folded.map((entry) => entry.scientific_name)).toEqual(['Melinae', 'Meles']);
     });
 
+    it('counts the species on the drawing beneath a group, and none that was never recorded', () => {
+        const pigeons = (overrides: Partial<DrawOptions>) => taxonOf(find(draw(overrides).root, 'Columbidae'))?.species;
+        expect(pigeons({})).toBe(2);
+        // With the birds that were only heard drawn beside them, the count is of what the reader sees.
+        expect(pigeons({ heard: true })).toBe(4);
+        expect(pigeons({ opened: new Set([idOf('Columbidae')]) })).toBe(4);
+        expect(taxonOf(find(draw().root, 'Mammalia'))?.species).toBe(7);
+    });
+
     it('draws a folded rank once it is chosen', () => {
         const { root } = draw({ chosen: new Set([idOf('Erithacus')]) });
         expect(find(root, 'Muscicapidae')?.children.map(named)).toEqual(['Erithacus']);

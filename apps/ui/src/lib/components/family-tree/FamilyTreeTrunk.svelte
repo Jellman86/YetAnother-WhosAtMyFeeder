@@ -37,8 +37,8 @@
                     {#if index > 0}{@render arrow()}{/if}
                     <button
                         type="button"
-                        class="min-h-11 min-w-0 rounded-lg px-1.5 text-left font-medium wrap-break-word focus-ring hover:bg-surface-raised hover:text-strong
-                            {choice.first === taxon.taxon_id ? 'bg-accent-soft font-bold text-strong' : sharedId === taxon.taxon_id ? 'font-bold text-strong outline-3 -outline-offset-3 outline-strong' : 'text-muted'}"
+                        class="min-h-11 min-w-0 rounded-lg text-left font-medium wrap-break-word focus-ring hover:bg-surface-raised hover:text-strong
+                            {choice.first === taxon.taxon_id ? 'bg-accent-soft px-2.5 font-bold text-strong' : sharedId === taxon.taxon_id ? 'px-2.5 font-bold text-strong outline-3 -outline-offset-3 outline-strong' : 'px-1.5 text-muted'}"
                         aria-pressed={choice.first === taxon.taxon_id}
                         title={names.secondary?.text}
                         onclick={() => onchoose(taxon.taxon_id)}

@@ -37,7 +37,7 @@
     });
     const words = (taxon: TaxonVisitor): string =>
         nodeWords(
-            { kind: 'taxon', taxon, animal: true, stopped: taxon.rank !== 'species' && Boolean(taxon.stopped_here), record: recordOf(taxon), folded: [] },
+            { kind: 'taxon', taxon, animal: true, stopped: taxon.rank !== 'species' && Boolean(taxon.stopped_here), record: recordOf(taxon), species: 0, folded: [] },
             false,
             $_
         ).join(', ');

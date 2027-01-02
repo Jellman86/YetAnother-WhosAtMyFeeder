@@ -28,6 +28,8 @@ export interface DrawnTaxon {
     /** It stands for visits identified as this group and no further. */
     stopped: boolean;
     record: 'seen' | 'heard' | 'none';
+    /** Species drawn at or beneath it that were recorded here. */
+    species: number;
     /** Ranks between this and the drawn taxon above it, which are named in the panel instead. */
     folded: readonly TaxonVisitor[];
 }
@@ -169,7 +171,11 @@ function singleLine(top: Branch): Branch[] {
 }
 
 function drawBranch(start: Branch, chosen: ReadonlySet<number>): LayoutInput<TreeItem> {
-    function drawn({ taxon, branches, stopped }: Branch, folded: readonly TaxonVisitor[]): LayoutInput<TreeItem> {
+    const speciesIn = ({ taxon, branches }: Branch): number =>
+        taxon.rank === 'species' ? Number(recordOf(taxon) !== 'none') : branches.reduce((sum, child) => sum + speciesIn(child), 0);
+
+    function drawn(branch: Branch, folded: readonly TaxonVisitor[]): LayoutInput<TreeItem> {
+        const { taxon, branches, stopped } = branch;
         const ends = branches.length === 0;
         const item: DrawnTaxon = {
             kind: 'taxon',
@@ -177,6 +183,7 @@ function drawBranch(start: Branch, chosen: ReadonlySet<number>): LayoutInput<Tre
             animal: taxon.rank === 'species' || (stopped && ends),
             stopped: stopped && ends,
             record: recordOf(taxon),
+            species: speciesIn(branch),
             folded
         };
         const alone = branches.length === 1 && !stopped;
@@ -184,7 +191,7 @@ function drawBranch(start: Branch, chosen: ReadonlySet<number>): LayoutInput<Tre
         if (stopped && !ends) {
             children.push({
                 id: `stopped:${taxon.taxon_id}`,
-                data: { ...item, animal: true, stopped: true, record: 'seen', folded: [] },
+                data: { ...item, animal: true, stopped: true, record: 'seen', species: 0, folded: [] },
                 children: []
             });
         }
