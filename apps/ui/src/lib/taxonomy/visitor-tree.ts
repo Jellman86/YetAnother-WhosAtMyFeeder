@@ -1,4 +1,4 @@
-import type { Taxon, TaxonVisitor } from '../api/taxonomy';
+import type { Taxon, TaxonVisitor, TaxonVisitors } from '../api/taxonomy';
 import type { LayoutInput } from './tree-layout';
 
 /**
@@ -241,15 +241,16 @@ export interface VisitorSummary {
     animals: number;
     birds: number;
     others: number;
-    /** The species whose first visit here is the most recent. */
+    /** The species whose first visit here is the most recent. Null where only part of the history can be seen. */
     newest: TaxonVisitor | null;
 }
 
 /** Species seen here. One that was only heard, or identified no further than a group, is not counted. */
-export function summariseVisitors(index: VisitorIndex): VisitorSummary {
+export function summariseVisitors(index: VisitorIndex, scope: TaxonVisitors['scope']): VisitorSummary {
     const seen = index.taxa.filter((taxon) => taxon.rank === 'species' && taxon.visits > 0);
     const birds = seen.filter((taxon) => index.isBird(taxon.taxon_id)).length;
-    const newest = seen.reduce<TaxonVisitor | null>(
+    // In a shared window a first visit is only the first of those days, which says nothing of who is new.
+    const newest = (scope === 'all' ? seen : []).reduce<TaxonVisitor | null>(
         (latest, taxon) => (taxon.first_seen && (!latest?.first_seen || taxon.first_seen > latest.first_seen) ? taxon : latest),
         null
     );

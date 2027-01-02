@@ -218,13 +218,17 @@ describe('the tree of everything recorded here', () => {
 
 describe('the sentence under the title', () => {
     it('counts species only, and tells birds from the other animals', () => {
-        const summary = summariseVisitors(indexVisitors(live));
+        const summary = summariseVisitors(indexVisitors(live), 'all');
         expect(summary).toMatchObject({ animals: 29, birds: 22, others: 7 });
         expect(summary.newest?.scientific_name).toBe('Ardea cinerea');
     });
 
+    it('names no newest visitor from a shared window, where every first visit is only the first that week', () => {
+        expect(summariseVisitors(indexVisitors(live), 'shared')).toEqual({ animals: 29, birds: 22, others: 7, newest: null });
+    });
+
     it('has no newest visitor when nothing was seen', () => {
         const heard = live.map((entry) => ({ ...entry, visits: 0, first_seen: null, last_seen: null, stopped_here: null }));
-        expect(summariseVisitors(indexVisitors(heard))).toEqual({ animals: 0, birds: 0, others: 0, newest: null });
+        expect(summariseVisitors(indexVisitors(heard), 'all')).toEqual({ animals: 0, birds: 0, others: 0, newest: null });
     });
 });

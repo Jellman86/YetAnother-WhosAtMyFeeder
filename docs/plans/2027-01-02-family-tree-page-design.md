@@ -187,6 +187,8 @@ Where the first pass differs from the sections above, and why.
 - **Birds are listed before other animals**, so a page about a feeder starts with its birds.
 - **Group counts follow the drawing.** With Heard only on, a group counts the birds that were only
   heard too, because they are drawn beneath it. The panel still counts what was seen.
+- **Nothing is called new or newest in a guest's shared window.** There, a first visit is only the
+  first of those days, so a resident would be announced as a newcomer.
 - **Names in the fan.** Classes are always named. Any other group is named while it is chosen, shared,
   focused or pointed at, because names on every group would cover the branches.
 - **On a phone, choosing raises a bar at the foot of the screen** that says who is chosen or what the

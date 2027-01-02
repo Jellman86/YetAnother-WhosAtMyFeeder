@@ -421,6 +421,10 @@ test('a guest is told the window that is shared, and is never told of calls when
     await open(page, '/family-tree', { visitors: { ...liveVisitors({ audioShared: false }), scope: 'shared', shared_days: 7 } });
     await expect(nodeOf(page, ROBIN)).toBeVisible(READY);
     await expect(page.locator('[data-tree-heard]')).toHaveCount(0);
+    // The first visit of a shared week is not a bird's first visit, so nothing is called new or newest.
+    await expect(page.locator('[data-tree-fresh]')).toHaveCount(0);
+    await expect(page.locator('[data-tree-summary]')).toHaveText('29 kinds of animal seen here: 22 birds and 7 others.');
+    await expect(page.locator('[data-tree-overview]')).not.toContainText('Newest');
     await nodeOf(page, ROBIN).click();
     await expect(panelOf(page).locator('[data-tree-scope]')).toContainText('7 days');
     await expect(panelOf(page)).not.toContainText('heard');

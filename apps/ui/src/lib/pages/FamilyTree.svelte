@@ -67,7 +67,7 @@
     let readNow = $state.raw(new Date());
 
     const index = $derived(indexVisitors(reading.visitors?.taxa ?? [], reading.added));
-    const summary = $derived(summariseVisitors(index));
+    const summary = $derived(summariseVisitors(index, reading.visitors?.scope ?? 'all'));
     const freshIds = $derived(newThisMonth(reading.visitors?.taxa ?? [], readNow));
     const shownIn = (taxonId: number): boolean => show === 'all' || (show === 'birds') === index.isBird(taxonId);
     const freshShown = $derived([...(freshIds ?? [])].filter(shownIn).length);
