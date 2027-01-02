@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { publishedLocales } from '../i18n/authored-locales';
 import { SECRET_FIELDS, accessIdentity, draftFromForm, mergeDraft, unsavedDraft, type UnsavedDraft } from './unsaved-draft';
 
 const saved = { mqtt_server: 'mqtt', mqtt_port: 1883, mqtt_password: '***REDACTED***', cameras: ['patio'], llm_api_key: '***REDACTED***' };
@@ -81,5 +82,17 @@ describe('putting a draft back over a fresh read', () => {
         const merged = mergeDraft(draft, { mqtt_server: 'mqtt.elsewhere', mqtt_port: 1883 });
         expect(merged.restore).toEqual({ mqtt_port: 1884 });
         expect(merged.conflicts).toEqual([{ field: 'mqtt_server', mine: 'broker.lan', saved: 'mqtt.elsewhere' }]);
+    });
+
+    it('has a translated label in settings.secret_fields for every secret field in all published locales', () => {
+        for (const [locale, messages] of publishedLocales()) {
+            const secretFields = ((messages.settings as Record<string, unknown>).secret_fields ?? {}) as Record<string, unknown>;
+            for (const field of SECRET_FIELDS) {
+                expect(
+                    typeof secretFields[field] === 'string' && secretFields[field].trim().length > 0,
+                    `${locale} missing settings.secret_fields.${field}`
+                ).toBe(true);
+            }
+        }
     });
 });

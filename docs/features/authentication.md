@@ -126,7 +126,9 @@ such as Authentik, Authelia, Pocket ID, Keycloak, Zitadel, Kanidm, or Microsoft 
 
 1. Set your feeder's public base URL (**Instance address** under **Settings → Notifications → More
    options**, or **Share Link Base URL** under **Public access**). Single sign-in requires a
-   configured public base URL so redirect URIs never depend on client-supplied `Host` headers.
+   configured `http://` or `https://` base URL without credentials, query strings, or fragments so
+   redirect URIs never depend on client-supplied `Host` headers. If the address has a path, such as
+   `https://example.com/birds` behind a proxy, the single sign-in cookies follow that path.
 2. Create an OAuth 2.0 Web application in Google Cloud Console and/or a GitHub OAuth App.
 3. Register the exact authorized redirect URI shown under **Settings → Access & privacy → Sign-in →
    Single sign-in**:
@@ -231,7 +233,9 @@ arbitrary account sign in:
   Provider tokens are used ephemerally in memory and never persisted.
 - **Secret redaction and session revocation:** client secrets are returned as `***REDACTED***` in
   Settings API responses, preserved on unrelated partial saves, automatically cleared if you change
-  the OIDC issuer URL without entering a new secret, and never written to logs. Disabling an SSO
+  the OIDC issuer URL without entering a new secret, and never written to logs. Turning **Sign-in**
+  off automatically turns off Google, GitHub, and OpenID Connect single sign-in so hidden switches
+  cannot block later saves or silently reopen when sign-in is turned back on. Disabling an SSO
   provider, removing an entry from its allowed identities, or changing OIDC `issuer_url`,
   `client_id`, or `group_claim` revokes existing owner sessions.
 

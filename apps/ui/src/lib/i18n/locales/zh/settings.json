@@ -1888,7 +1888,8 @@
     "notifications_email_outlook_client_secret": "Outlook 客户端密钥",
     "notifications_email_smtp_password": "SMTP 密码",
     "auth_sso_google_client_secret": "Google 单点登录客户端密钥",
-    "auth_sso_github_client_secret": "GitHub 单点登录客户端密钥"
+    "auth_sso_github_client_secret": "GitHub 单点登录客户端密钥",
+    "auth_sso_oidc_client_secret": "OpenID Connect 客户端密钥"
   },
   "models": {
     "testing_open": "打开模型评估",

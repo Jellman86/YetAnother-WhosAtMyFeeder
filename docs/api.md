@@ -163,7 +163,8 @@ curl -N "http://localhost:9852/api/sse?ticket=$TICKET"
 - `GET /api/auth/sso/{provider}/authorize` (`google`, `github`, or `oidc`, unauthenticated,
   rate-limited): returns `{"authorization_url": "..."}` with PKCE S256, random CSRF `state` (plus a
   256-bit `nonce` for `oidc` after OIDC discovery), and sets a short-lived `HttpOnly` browser nonce
-  cookie (`yawamf_sso_nonce`). Returns `400` if the provider is disabled, missing credentials or an
+  cookie (`yawamf_sso_nonce`) scoped to `<base-path>/api/auth/sso` from the configured public base
+  URL. Returns `400` if the provider is disabled, missing credentials or an
   allow-list, or no configured public base URL is set, and `502` if OIDC discovery cannot reach or
   verify the configured issuer.
 - `GET /api/auth/sso/{provider}/callback` (browser redirect from Google, GitHub, or the configured
@@ -171,8 +172,10 @@ curl -N "http://localhost:9852/api/sse?ticket=$TICKET"
   the authorization code with PKCE (and cryptographically verifies the `id_token` against JWKS plus
   optional `sub`-checked UserInfo supplementation for `oidc`), re-checks provider readiness,
   `session_version`, and `auth.sso_<provider>_allowed_identities` after the provider exchange, and
-  redirects back to `/#sso_code=...` (or `/#sso_error=<slug>` on failure) with a 60-second
-  single-use cookie-bound exchange code.
+  redirects back to `<base-path>/#sso_code=...` (or `<base-path>/#sso_error=<slug>` on failure)
+  with a 60-second single-use cookie-bound exchange code. Turning sign-in off via `POST /api/settings`
+  (`{"auth_enabled": false}`) automatically turns off active SSO provider switches so no hidden
+  provider state blocks later saves or reopens when sign-in is re-enabled.
 - `POST /api/auth/sso/exchange` (unauthenticated, cookie-bound): accepts `{"code": "..."}` together
   with the `yawamf_sso_exchange` cookie set by the callback, re-verifies provider readiness,
   `session_version`, and allow-list membership, consumes the one-time code, sets the media session

@@ -2893,3 +2893,112 @@ async def test_settings_name_the_variables_that_undo_a_saved_address_at_restart(
     assert before.json()["undone_at_restart"] == ["FRIGATE__MQTT_PASSWORD"]
     assert after.json()["undone_at_restart"] == ["FRIGATE__FRIGATE_URL", "FRIGATE__MQTT_PASSWORD"]
     assert "typed-in-the-wizard" not in after.text
+
+
+@pytest.mark.asyncio
+async def test_preferences_only_import_ignores_malformed_host_auth_and_sso_fields(
+    client: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from app.auth import create_access_token, hash_password
+
+    snapshot = settings.model_copy(deep=True)
+    monkeypatch.setattr(Settings, "save", AsyncMock())
+    settings.auth.enabled = True
+    settings.auth.username = "owner"
+    settings.auth.password_hash = hash_password("OwnerSecret1")
+    # Simulate malformed auth/SSO fields injected by host environment variables.
+    settings.auth.recovery_email = "not-an-email"
+    settings.auth.sso_google_allowed_identities = ["bare-handle-without-email"]
+    settings.auth.sso_oidc_issuer_url = "http://169.254.169.254/latest/meta-data"
+    settings.auth.sso_oidc_scopes = "email profile"
+    settings.auth.sso_oidc_group_claim = "email"
+    headers = {"Authorization": f"Bearer {create_access_token('owner')}"}
+    try:
+        export_resp = await client.get("/api/settings/export?include_secrets=false", headers=headers)
+        assert export_resp.status_code == 200, export_resp.text
+        prefs_backup = export_resp.json()
+        prefs_backup["config"]["maintenance"]["retention_days"] = 21
+
+        import_resp = await client.post("/api/settings/import", json=prefs_backup, headers=headers)
+        assert import_resp.status_code == 200, import_resp.text
+        assert settings.maintenance.retention_days == 21
+        assert settings.auth.recovery_email == "not-an-email"
+
+        # A full backup with those same malformed auth/SSO fields must still be rejected with 422.
+        full_backup = _backup_of_current_settings()
+        full_resp = await client.post("/api/settings/import", json=full_backup, headers=headers)
+        assert full_resp.status_code == 422
+    finally:
+        publish_settings(settings, snapshot)
+
+
+@pytest.mark.asyncio
+async def test_public_base_urls_reject_query_fragment_credentials_and_allow_legacy_install_recovery(
+    client: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+):
+    from app.services.password_reset_service import resolve_configured_public_base_url
+
+    snapshot = settings.model_copy(deep=True)
+    monkeypatch.setattr(Settings, "save", AsyncMock())
+    settings.auth.enabled = False
+    settings.public_access.enabled = False
+    try:
+        for field in (
+            "public_access_external_base_url",
+            "notifications_instance_url",
+            "notifications_email_dashboard_url",
+        ):
+            for bad_url, expected_word in (
+                ("https://feeder.example.com?foo=bar", "query"),
+                ("https://feeder.example.com#section", "fragment"),
+                ("https://user:pass@feeder.example.com", "credential"),
+                ("feeder.example.com", "http://"),
+            ):
+                resp = await client.post("/api/settings", json={field: bad_url})
+                assert resp.status_code == 422, (
+                    f"Expected 422 for {field}={bad_url}, got {resp.status_code}: {resp.text}"
+                )
+                [error] = resp.json()["detail"]
+                assert error["loc"] == ["body", field]
+                assert expected_word in error["msg"].lower(), f"Expected '{expected_word}' in {error['msg']}"
+
+        # Full backup import also rejects malformed public_access.external_base_url.
+        bad_backup = _backup_of_current_settings()
+        bad_backup["config"]["public_access"]["external_base_url"] = "https://user:pass@feeder.example.com?x=1"
+        assert (await client.post("/api/settings/import", json=bad_backup)).status_code == 422
+
+        # An install that already has a bad public_access.external_base_url saved on disk must still start...
+        cfg_path = tmp_path / "legacy-config.json"
+        cfg_path.write_text(
+            json.dumps(
+                {
+                    "frigate": {"frigate_url": "http://frigate:5000"},
+                    "public_access": {"external_base_url": "https://user:pass@feeder.example.com?a=1#frag"},
+                }
+            )
+        )
+        monkeypatch.setattr(config_module, "CONFIG_PATH", cfg_path)
+        loaded = Settings.load()
+        assert loaded.public_access.external_base_url == "https://user:pass@feeder.example.com?a=1#frag"
+        assert resolve_configured_public_base_url(loaded) is None
+
+        # ...and must still be able to save other settings (both partial and unchanged-value full payloads).
+        settings.public_access.external_base_url = "https://user:pass@feeder.example.com?a=1#frag"
+        partial_save = await client.post("/api/settings", json={"retention_days": 14})
+        assert partial_save.status_code == 200, partial_save.text
+        assert settings.maintenance.retention_days == 14
+
+        unchanged_full_save = await client.post(
+            "/api/settings",
+            json={
+                "public_access_external_base_url": "https://user:pass@feeder.example.com?a=1#frag",
+                "retention_days": 15,
+            },
+        )
+        assert unchanged_full_save.status_code == 200, unchanged_full_save.text
+        assert settings.maintenance.retention_days == 15
+    finally:
+        publish_settings(settings, snapshot)

@@ -80,7 +80,8 @@ def test_frigate_target_with_no_public_address_sends_no_link_at_all():
 
 # --- an address without a scheme would sink the whole notification, so it counts as none --------
 
-from app.services.notification_links import public_base  # noqa: E402
+from app.services.notification_links import public_base, validate_public_base_url  # noqa: E402
+import pytest  # noqa: E402
 
 
 def test_an_address_without_a_scheme_is_no_address():
@@ -92,3 +93,28 @@ def test_an_address_without_a_scheme_is_no_address():
 
 def test_scheme_matching_is_case_insensitive_and_keeps_the_host_as_typed():
     assert public_base(" HTTPS://Feeder.Example.com/ ") == "HTTPS://Feeder.Example.com"
+
+
+@pytest.mark.parametrize(
+    ("bad_url", "expected_fragment"),
+    [
+        ("https://feeder.example.com?a=1", "query"),
+        ("https://feeder.example.com#frag", "fragment"),
+        ("https://user:pass@feeder.example.com", "credential"),
+        ("https://user@feeder.example.com", "credential"),
+        ("https://feeder.example.com/\\evil", "backslash"),
+        ("https://feeder.example.com/has space", "spaces"),
+        ("feeder.example.com", "http://"),
+    ],
+)
+def test_public_base_url_validation_rejects_query_fragment_credentials_and_bad_forms(bad_url, expected_fragment):
+    assert public_base(bad_url) is None
+    with pytest.raises(ValueError) as exc:
+        validate_public_base_url(bad_url, label="Public base URL")
+    assert expected_fragment in str(exc.value).lower()
+
+
+def test_public_base_url_validation_allows_subpaths_and_normalizes_trailing_slash():
+    assert validate_public_base_url("  https://feeder.example.com/birds/  ") == "https://feeder.example.com/birds"
+    assert validate_public_base_url("") is None
+    assert validate_public_base_url(None) is None

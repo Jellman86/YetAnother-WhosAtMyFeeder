@@ -19,7 +19,7 @@ from app.config_models import (
     normalize_crop_source_override,
 )
 from app.services.bird_model_region_resolver import normalize_bird_model_region
-from app.services.notification_links import configured_public_base, public_base
+from app.services.notification_links import configured_public_base, validate_public_base_url
 from app.services.second_opinion_policy import canonical_model_id, models_are_same, normalize_secondary_model_id
 from app.services.refill_mqtt import normalize_refill_topic, reserved_mqtt_topics
 from app.services.sso_policy import (
@@ -190,13 +190,21 @@ def prepare_update(current: Settings, update: "SettingsUpdate", username: str) -
                 detail=f"{finder_provider} is not validated for {finder} on this host. Check this finder's devices first.",
             )
 
+    instance_url: Optional[str] = None
     if "notifications_instance_url" in fields_set and update.notifications_instance_url is not None:
-        instance_url = update.notifications_instance_url.strip().rstrip("/") or None
-        if instance_url and not public_base(instance_url):
-            raise field_rejected(
-                "notifications_instance_url",
-                "Instance address must start with http:// or https://, for example https://feeder.example.com",
-            )
+        raw_instance_url = update.notifications_instance_url.strip()
+        unchanged_legacy_instance = (
+            raw_instance_url != ""
+            and raw_instance_url == (current.notifications.instance_url or "").strip()
+            and len(fields_set) > 1
+        )
+        if unchanged_legacy_instance:
+            instance_url = current.notifications.instance_url
+        else:
+            try:
+                instance_url = validate_public_base_url(raw_instance_url, label="Instance address")
+            except ValueError as exc:
+                raise field_rejected("notifications_instance_url", str(exc)) from exc
 
     if "frigate_url" in fields_set and update.frigate_url is not None:
         candidate.frigate.frigate_url = update.frigate_url
@@ -811,6 +819,35 @@ def prepare_update(current: Settings, update: "SettingsUpdate", username: str) -
         except ValueError as exc:
             raise field_rejected("auth_sso_oidc_allowed_identities", str(exc)) from exc
 
+    # Turning sign-in off (or saving while sign-in is off, or turning sign-in back on
+    # from a previously bad saved state) automatically clears any hidden SSO provider
+    # switches that the caller did not explicitly ask to enable. This keeps turning
+    # sign-in off unblocked, lets damaged configs recover on the next save, and ensures
+    # turning sign-in back on never silently reopens a provider sign-in.
+    explicit_google_enable = "auth_sso_google_enabled" in fields_set and update.auth_sso_google_enabled is True
+    explicit_github_enable = "auth_sso_github_enabled" in fields_set and update.auth_sso_github_enabled is True
+    explicit_oidc_enable = "auth_sso_oidc_enabled" in fields_set and update.auth_sso_oidc_enabled is True
+    if not candidate.auth.enabled or not current.auth.enabled:
+        for provider_name, attr, explicitly_enabled in (
+            ("google", "sso_google_enabled", explicit_google_enable),
+            ("github", "sso_github_enabled", explicit_github_enable),
+            ("oidc", "sso_oidc_enabled", explicit_oidc_enable),
+        ):
+            if not explicitly_enabled and getattr(candidate.auth, attr):
+                setattr(candidate.auth, attr, False)
+                if getattr(current.auth, attr):
+                    audit_events.append(
+                        (
+                            f"AUTH_AUDIT: {provider_name.upper() if provider_name == 'oidc' else provider_name.title()} SSO toggled",
+                            {
+                                "event_type": "sso_toggled",
+                                "provider": provider_name,
+                                "enabled": False,
+                                "changed_by": username,
+                            },
+                        )
+                    )
+
     # Fail closed on SSO saves that enable, modify, or touch a provider (or remove
     # its auth/base-URL prerequisites), without blocking unrelated settings saves,
     # password rotation, or adding a public base URL when an environment variable
@@ -852,6 +889,11 @@ def prepare_update(current: Settings, update: "SettingsUpdate", username: str) -
     if candidate.auth.sso_google_enabled and (
         not current.auth.sso_google_enabled or google_changed or auth_prereq_lost or google_touched
     ):
+        if not candidate.auth.enabled or not candidate.auth.password_hash:
+            raise field_rejected(
+                "auth_sso_google_enabled",
+                "Enable sign-in and set an owner password before enabling Google SSO",
+            )
         if not (candidate.auth.sso_google_client_id or "").strip():
             raise field_rejected("auth_sso_google_client_id", "Google client ID is required when Google SSO is enabled")
         if not (candidate.auth.sso_google_client_secret or "").strip():
@@ -866,6 +908,11 @@ def prepare_update(current: Settings, update: "SettingsUpdate", username: str) -
     if candidate.auth.sso_github_enabled and (
         not current.auth.sso_github_enabled or github_changed or auth_prereq_lost or github_touched
     ):
+        if not candidate.auth.enabled or not candidate.auth.password_hash:
+            raise field_rejected(
+                "auth_sso_github_enabled",
+                "Enable sign-in and set an owner password before enabling GitHub SSO",
+            )
         if not (candidate.auth.sso_github_client_id or "").strip():
             raise field_rejected("auth_sso_github_client_id", "GitHub client ID is required when GitHub SSO is enabled")
         if not (candidate.auth.sso_github_client_secret or "").strip():
@@ -948,7 +995,16 @@ def prepare_update(current: Settings, update: "SettingsUpdate", username: str) -
         candidate.public_access.rate_limit_per_minute = update.public_access_rate_limit_per_minute
     if "public_access_external_base_url" in fields_set:
         raw_url = (update.public_access_external_base_url or "").strip()
-        candidate.public_access.external_base_url = raw_url or None
+        unchanged_legacy_external = (
+            raw_url != "" and raw_url == (current.public_access.external_base_url or "").strip() and len(fields_set) > 1
+        )
+        if unchanged_legacy_external:
+            candidate.public_access.external_base_url = current.public_access.external_base_url
+        else:
+            try:
+                candidate.public_access.external_base_url = validate_public_base_url(raw_url, label="Public base URL")
+            except ValueError as exc:
+                raise field_rejected("public_access_external_base_url", str(exc)) from exc
 
     if "date_format" in fields_set and update.date_format is not None:
         candidate.date_format = update.date_format
@@ -1051,7 +1107,21 @@ def prepare_update(current: Settings, update: "SettingsUpdate", username: str) -
     if "notifications_email_include_snapshot" in fields_set and update.notifications_email_include_snapshot is not None:
         candidate.notifications.email.include_snapshot = update.notifications_email_include_snapshot
     if "notifications_email_dashboard_url" in fields_set and update.notifications_email_dashboard_url is not None:
-        candidate.notifications.email.dashboard_url = update.notifications_email_dashboard_url
+        raw_dashboard = update.notifications_email_dashboard_url.strip()
+        unchanged_legacy_dashboard = (
+            raw_dashboard != ""
+            and raw_dashboard == (current.notifications.email.dashboard_url or "").strip()
+            and len(fields_set) > 1
+        )
+        if unchanged_legacy_dashboard:
+            candidate.notifications.email.dashboard_url = current.notifications.email.dashboard_url
+        else:
+            try:
+                candidate.notifications.email.dashboard_url = validate_public_base_url(
+                    raw_dashboard, label="Email dashboard address"
+                )
+            except ValueError as exc:
+                raise field_rejected("notifications_email_dashboard_url", str(exc)) from exc
     if "notifications_instance_url" in fields_set and update.notifications_instance_url is not None:
         # Keep the legacy email address in sync, including when the address is cleared.
         candidate.notifications.instance_url = instance_url

@@ -36,6 +36,7 @@
     let identifierInput = $state<HTMLInputElement | null>(null);
     let tokenInput = $state<HTMLInputElement | null>(null);
     let passwordInput = $state<HTMLInputElement | null>(null);
+    let confirmPasswordInput = $state<HTMLInputElement | null>(null);
 
     $effect(() => {
         if (initialToken && initialToken !== appliedInitialToken) {
@@ -101,7 +102,19 @@
                 });
             }
             if (err.status === 422) {
-                return $_(AUTH_PASSWORD_REQUIREMENTS.key, { default: AUTH_PASSWORD_REQUIREMENTS.default });
+                const tokenRejected = err.validationFields.includes('token');
+                const passwordRejected = err.validationFields.includes('new_password');
+                if (tokenRejected && !passwordRejected) {
+                    return $_('auth.reset_code_invalid', {
+                        default: 'That reset code is incomplete or invalid. Paste the full reset code from your email, or request a new reset link.'
+                    });
+                }
+                if (passwordRejected && !tokenRejected) {
+                    return $_(AUTH_PASSWORD_REQUIREMENTS.key, { default: AUTH_PASSWORD_REQUIREMENTS.default });
+                }
+                return $_('auth.reset_code_or_password_invalid', {
+                    default: 'Check the reset code from your email and make sure your new password meets the password rules.'
+                });
             }
             if (err.status === 429) {
                 return $_('auth.reset_rate_limited', {
@@ -151,9 +164,26 @@
 
         const trimmedToken = resetCode.trim();
         if (!trimmedToken) {
-            tokenError = $_('auth.reset_code_required', { default: 'Enter the reset code from your email.' });
-            await tick();
-            tokenInput?.focus();
+            if (tokenLockedFromLink) {
+                errorMessage = $_('auth.reset_code_required', { default: 'Enter the reset code from your email.' });
+            } else {
+                tokenError = $_('auth.reset_code_required', { default: 'Enter the reset code from your email.' });
+                await tick();
+                tokenInput?.focus();
+            }
+            return;
+        }
+        if (trimmedToken.length < 16 || trimmedToken.length > 256) {
+            const invalidCodeMessage = $_('auth.reset_code_invalid', {
+                default: 'That reset code is incomplete or invalid. Paste the full reset code from your email, or request a new reset link.'
+            });
+            if (tokenLockedFromLink) {
+                errorMessage = invalidCodeMessage;
+            } else {
+                tokenError = invalidCodeMessage;
+                await tick();
+                tokenInput?.focus();
+            }
             return;
         }
 
@@ -177,6 +207,7 @@
             const msg = passwordProblemMessage('mismatch');
             confirmError = $_(msg.key, { default: msg.default });
             await tick();
+            confirmPasswordInput?.focus();
             return;
         }
 
@@ -310,6 +341,7 @@
             <input
                 id="reset-confirm-password"
                 name="confirm_password"
+                bind:this={confirmPasswordInput}
                 type="password"
                 autocomplete="new-password"
                 aria-invalid={confirmError ? 'true' : undefined}

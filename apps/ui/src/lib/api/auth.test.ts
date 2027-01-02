@@ -8,12 +8,23 @@ const { apiFetchMock, getHeadersMock, setAuthTokenMock } = vi.hoisted(() => ({
 
 vi.mock('./core', () => ({
     API_BASE: '/api',
+    ApiRequestError: class ApiRequestError extends Error {
+        readonly status: number;
+        readonly validationFields: readonly string[];
+
+        constructor(message: string, status: number, validationFields: readonly string[] = []) {
+            super(message);
+            this.name = 'ApiRequestError';
+            this.status = status;
+            this.validationFields = validationFields;
+        }
+    },
     apiFetch: apiFetchMock,
     getHeaders: getHeadersMock,
     setAuthToken: setAuthTokenMock,
 }));
 
-import { createSessionCookie, createStreamTicket, setInitialPassword } from './auth';
+import { confirmPasswordReset, createSessionCookie, createStreamTicket, setInitialPassword } from './auth';
 
 describe('setInitialPassword', () => {
     beforeEach(() => {
@@ -134,5 +145,33 @@ describe('createSessionCookie', () => {
         apiFetchMock.mockResolvedValue(new Response('{"detail":"Authentication required"}', { status: 401 }));
 
         await expect(createSessionCookie()).rejects.toThrow();
+    });
+});
+
+describe('confirmPasswordReset', () => {
+    beforeEach(() => {
+        apiFetchMock.mockReset();
+    });
+
+    it('preserves rejected validation field names on 422 errors so token and password problems stay distinct', async () => {
+        apiFetchMock.mockResolvedValue(
+            new Response(
+                JSON.stringify({
+                    detail: [
+                        {
+                            type: 'string_too_short',
+                            loc: ['body', 'token'],
+                            msg: 'String should have at least 16 characters',
+                        }
+                    ]
+                }),
+                { status: 422, headers: { 'Content-Type': 'application/json' } }
+            )
+        );
+
+        await expect(confirmPasswordReset('short', 'ValidPass123')).rejects.toMatchObject({
+            status: 422,
+            validationFields: ['token'],
+        });
     });
 });

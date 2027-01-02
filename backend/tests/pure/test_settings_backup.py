@@ -533,3 +533,32 @@ def test_preferences_only_import_does_not_fail_on_existing_incomplete_oidc():
         preserve_existing_auth=True,
     )
     assert warnings == []
+
+
+def test_preferences_only_import_skips_malformed_host_auth_while_full_import_rejects_it():
+    candidate = _sample_settings()
+    candidate.auth.recovery_email = "not-an-email"
+    candidate.auth.sso_oidc_issuer_url = "http://169.254.169.254/latest"
+    candidate.auth.sso_oidc_scopes = "email"
+    candidate.auth.sso_oidc_group_claim = "email"
+    candidate.public_access.external_base_url = "https://user:pass@feeder.example.com?a=1"
+    raw = candidate.model_dump(mode="json")
+
+    with pytest.raises(HTTPException) as exc:
+        validate_and_normalize_imported_settings(
+            candidate.model_copy(deep=True),
+            raw,
+            requested_model_id=candidate.classification.model,
+            effective_active_model_id=candidate.classification.model,
+            preserve_existing_auth=False,
+        )
+    assert exc.value.status_code == 422
+
+    warnings = validate_and_normalize_imported_settings(
+        candidate.model_copy(deep=True),
+        raw,
+        requested_model_id=candidate.classification.model,
+        effective_active_model_id=candidate.classification.model,
+        preserve_existing_auth=True,
+    )
+    assert warnings == []

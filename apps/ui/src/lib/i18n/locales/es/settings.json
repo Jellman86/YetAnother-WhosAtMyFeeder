@@ -1888,7 +1888,8 @@
     "notifications_email_outlook_client_secret": "Secreto de cliente de Outlook",
     "notifications_email_smtp_password": "Contraseña SMTP",
     "auth_sso_google_client_secret": "Secreto de cliente SSO de Google",
-    "auth_sso_github_client_secret": "Secreto de cliente SSO de GitHub"
+    "auth_sso_github_client_secret": "Secreto de cliente SSO de GitHub",
+    "auth_sso_oidc_client_secret": "Secreto de cliente de OpenID Connect"
   },
   "models": {
     "testing_open": "Abrir la evaluación de modelos",

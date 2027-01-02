@@ -1888,7 +1888,8 @@
     "notifications_email_outlook_client_secret": "Секрет клиента Outlook",
     "notifications_email_smtp_password": "Пароль SMTP",
     "auth_sso_google_client_secret": "Секрет клиента SSO Google",
-    "auth_sso_github_client_secret": "Секрет клиента SSO GitHub"
+    "auth_sso_github_client_secret": "Секрет клиента SSO GitHub",
+    "auth_sso_oidc_client_secret": "Секрет клиента OpenID Connect"
   },
   "models": {
     "testing_open": "Открыть оценку моделей",

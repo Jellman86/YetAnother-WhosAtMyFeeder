@@ -406,11 +406,13 @@ export function fetchWithAbort<T>(
  * "this thing does not exist" (404) apart from "the request broke". */
 export class ApiRequestError extends Error {
     readonly status: number;
+    readonly validationFields: readonly string[];
 
-    constructor(message: string, status: number) {
+    constructor(message: string, status: number, validationFields: readonly string[] = []) {
         super(message);
         this.name = 'ApiRequestError';
         this.status = status;
+        this.validationFields = validationFields;
     }
 }
 

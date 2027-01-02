@@ -201,7 +201,22 @@ export function discardBody(response: Response): void {
     }
 }
 
-export async function readApiErrorMessage(response: Response, fallback: string): Promise<string> {
+function extractApiValidationFields(payload: unknown): string[] {
+    if (!payload || typeof payload !== 'object') return [];
+    const detail = (payload as { detail?: unknown }).detail;
+    if (!Array.isArray(detail)) return [];
+    const fields: string[] = [];
+    for (const entry of detail as ValidationDetail[]) {
+        const field = getFieldLabel(entry?.loc);
+        if (field && !fields.includes(field)) fields.push(field);
+    }
+    return fields;
+}
+
+export async function readApiError(
+    response: Response,
+    fallback: string
+): Promise<{ message: string; validationFields: string[] }> {
     const contentType = response.headers.get('content-type') || '';
     // Without a reason from the server, a caller's own explanation stands; one that passed only
     // the status gets the server-failure sentence for a 5xx, because "HTTP 500" explains nothing.
@@ -209,14 +224,21 @@ export async function readApiErrorMessage(response: Response, fallback: string):
 
     if (contentType.includes('application/json')) {
         const payload = await response.json().catch(() => null);
-        return extractApiErrorMessage(payload, unexplained);
+        return {
+            message: extractApiErrorMessage(payload, unexplained),
+            validationFields: extractApiValidationFields(payload)
+        };
     }
 
     // Anything else is a gateway page or a framework's bare status text ("Internal Server Error").
     // Neither was written for a person, so the body is never shown, and it is cancelled rather
     // than left unread: a stalled one would hold the connection open past the caller's deadline.
     discardBody(response);
-    return unexplained;
+    return { message: unexplained, validationFields: [] };
+}
+
+export async function readApiErrorMessage(response: Response, fallback: string): Promise<string> {
+    return (await readApiError(response, fallback)).message;
 }
 
 /**

@@ -15,7 +15,7 @@ from fastapi import HTTPException
 
 from app.auth import is_valid_auth_username, is_valid_bcrypt_hash
 from app.config import Settings
-from app.services.notification_links import configured_public_base, public_base
+from app.services.notification_links import configured_public_base, public_base, validate_public_base_url
 from app.services.refill_mqtt import normalize_refill_topic, reserved_mqtt_topics
 from app.services.second_opinion_policy import canonical_model_id, models_are_same, normalize_secondary_model_id
 from app.services.sso_policy import (
@@ -325,72 +325,75 @@ def validate_and_normalize_imported_settings(
     """
     warnings: list[str] = []
 
-    # Auth lockout protection: always validate stored credentials and username so
-    # an invalid hash cannot sneak in disabled and lock out the owner once enabled.
-    if imported.auth.password_hash == "":
-        imported.auth.password_hash = None
-    if imported.auth.password_hash is not None and not is_valid_bcrypt_hash(imported.auth.password_hash):
-        raise HTTPException(
-            status_code=422,
-            detail="Invalid auth.password_hash: authentication requires a valid bcrypt password hash",
-        )
-    if not is_valid_auth_username(imported.auth.username):
-        raise HTTPException(
-            status_code=422,
-            detail="Username must contain only letters, numbers, underscore, hyphen, and period",
-        )
-    imported.auth.username = imported.auth.username.strip()
-
-    if imported.auth.enabled and not imported.auth.password_hash:
-        raise HTTPException(status_code=422, detail=AUTH_PASSWORD_REQUIRED_TO_ENABLE_MESSAGE)
-
-    try:
-        imported.auth.recovery_email = normalize_recovery_email(imported.auth.recovery_email)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=f"Invalid auth.recovery_email: {exc}") from exc
-
-    try:
-        imported.auth.sso_google_allowed_identities = normalize_sso_identities(
-            "google", imported.auth.sso_google_allowed_identities
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=f"Invalid auth.sso_google_allowed_identities: {exc}") from exc
-
-    try:
-        imported.auth.sso_github_allowed_identities = normalize_sso_identities(
-            "github", imported.auth.sso_github_allowed_identities
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=f"Invalid auth.sso_github_allowed_identities: {exc}") from exc
-
-    try:
-        imported.auth.sso_oidc_display_name = normalize_oidc_display_name(imported.auth.sso_oidc_display_name)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=f"Invalid auth.sso_oidc_display_name: {exc}") from exc
-
-    try:
-        imported.auth.sso_oidc_issuer_url = normalize_oidc_issuer_url(imported.auth.sso_oidc_issuer_url)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=f"Invalid auth.sso_oidc_issuer_url: {exc}") from exc
-
-    try:
-        imported.auth.sso_oidc_scopes = normalize_oidc_scopes(imported.auth.sso_oidc_scopes)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=f"Invalid auth.sso_oidc_scopes: {exc}") from exc
-
-    try:
-        imported.auth.sso_oidc_group_claim = normalize_oidc_group_claim(imported.auth.sso_oidc_group_claim)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=f"Invalid auth.sso_oidc_group_claim: {exc}") from exc
-
-    try:
-        imported.auth.sso_oidc_allowed_identities = normalize_sso_identities(
-            "oidc", imported.auth.sso_oidc_allowed_identities
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=f"Invalid auth.sso_oidc_allowed_identities: {exc}") from exc
-
+    # Auth lockout protection and host-owned connection/URL validation apply only when the
+    # backup actually carries those sections. Preferences-only imports keep this install's own
+    # auth, public_access, and connection settings untouched and are judged only on what they
+    # contain, so an environment variable leaving a host auth/SSO field malformed never blocks
+    # importing preferences.
     if not preserve_existing_auth:
+        if imported.auth.password_hash == "":
+            imported.auth.password_hash = None
+        if imported.auth.password_hash is not None and not is_valid_bcrypt_hash(imported.auth.password_hash):
+            raise HTTPException(
+                status_code=422,
+                detail="Invalid auth.password_hash: authentication requires a valid bcrypt password hash",
+            )
+        if not is_valid_auth_username(imported.auth.username):
+            raise HTTPException(
+                status_code=422,
+                detail="Username must contain only letters, numbers, underscore, hyphen, and period",
+            )
+        imported.auth.username = imported.auth.username.strip()
+
+        if imported.auth.enabled and not imported.auth.password_hash:
+            raise HTTPException(status_code=422, detail=AUTH_PASSWORD_REQUIRED_TO_ENABLE_MESSAGE)
+
+        try:
+            imported.auth.recovery_email = normalize_recovery_email(imported.auth.recovery_email)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=f"Invalid auth.recovery_email: {exc}") from exc
+
+        try:
+            imported.auth.sso_google_allowed_identities = normalize_sso_identities(
+                "google", imported.auth.sso_google_allowed_identities
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=f"Invalid auth.sso_google_allowed_identities: {exc}") from exc
+
+        try:
+            imported.auth.sso_github_allowed_identities = normalize_sso_identities(
+                "github", imported.auth.sso_github_allowed_identities
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=f"Invalid auth.sso_github_allowed_identities: {exc}") from exc
+
+        try:
+            imported.auth.sso_oidc_display_name = normalize_oidc_display_name(imported.auth.sso_oidc_display_name)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=f"Invalid auth.sso_oidc_display_name: {exc}") from exc
+
+        try:
+            imported.auth.sso_oidc_issuer_url = normalize_oidc_issuer_url(imported.auth.sso_oidc_issuer_url)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=f"Invalid auth.sso_oidc_issuer_url: {exc}") from exc
+
+        try:
+            imported.auth.sso_oidc_scopes = normalize_oidc_scopes(imported.auth.sso_oidc_scopes)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=f"Invalid auth.sso_oidc_scopes: {exc}") from exc
+
+        try:
+            imported.auth.sso_oidc_group_claim = normalize_oidc_group_claim(imported.auth.sso_oidc_group_claim)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=f"Invalid auth.sso_oidc_group_claim: {exc}") from exc
+
+        try:
+            imported.auth.sso_oidc_allowed_identities = normalize_sso_identities(
+                "oidc", imported.auth.sso_oidc_allowed_identities
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=f"Invalid auth.sso_oidc_allowed_identities: {exc}") from exc
+
         if imported.auth.sso_google_enabled and (
             not (imported.auth.sso_google_client_id or "").strip()
             or not (imported.auth.sso_google_client_secret or "").strip()
@@ -425,49 +428,58 @@ def validate_and_normalize_imported_settings(
                     detail="OpenID Connect SSO requires an issuer URL, client ID, and at least one allowed identity",
                 )
 
-    # URL validations matching SettingsUpdate / prepare_update.
-    imported.frigate.frigate_url = _validate_http_url_value(
-        imported.frigate.frigate_url,
-        field_name="frigate.frigate_url",
-        allow_empty=False,
-    )
-    imported.frigate.frigate_external_url = _validate_http_url_value(
-        imported.frigate.frigate_external_url,
-        field_name="frigate.frigate_external_url",
-        allow_empty=True,
-    )
-    if imported.frigate.birdnet_url and imported.frigate.birdnet_url.strip():
-        try:
-            imported.frigate.birdnet_url = validated_http_base_url(
-                imported.frigate.birdnet_url,
-                integration_name="BirdNET-Go",
-            )
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-    else:
-        imported.frigate.birdnet_url = ""
-    imported.frigate.birdnet_external_url = _validate_http_url_value(
-        imported.frigate.birdnet_external_url,
-        field_name="frigate.birdnet_external_url",
-        allow_empty=True,
-    )
-
-    if imported.notifications.instance_url is not None:
-        normalized_instance = _validate_http_url_value(
-            imported.notifications.instance_url,
-            field_name="notifications.instance_url",
+        # URL validations matching SettingsUpdate / prepare_update.
+        imported.frigate.frigate_url = _validate_http_url_value(
+            imported.frigate.frigate_url,
+            field_name="frigate.frigate_url",
+            allow_empty=False,
+        )
+        imported.frigate.frigate_external_url = _validate_http_url_value(
+            imported.frigate.frigate_external_url,
+            field_name="frigate.frigate_external_url",
             allow_empty=True,
         )
-        imported.notifications.instance_url = normalized_instance or None
-    if imported.notifications.email.dashboard_url is not None:
-        normalized_dashboard = _validate_http_url_value(
-            imported.notifications.email.dashboard_url,
-            field_name="notifications.email.dashboard_url",
+        if imported.frigate.birdnet_url and imported.frigate.birdnet_url.strip():
+            try:
+                imported.frigate.birdnet_url = validated_http_base_url(
+                    imported.frigate.birdnet_url,
+                    integration_name="BirdNET-Go",
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+        else:
+            imported.frigate.birdnet_url = ""
+        imported.frigate.birdnet_external_url = _validate_http_url_value(
+            imported.frigate.birdnet_external_url,
+            field_name="frigate.birdnet_external_url",
             allow_empty=True,
         )
-        imported.notifications.email.dashboard_url = normalized_dashboard or None
 
-    if not preserve_existing_auth:
+        if imported.notifications.instance_url is not None:
+            try:
+                imported.notifications.instance_url = validate_public_base_url(
+                    imported.notifications.instance_url,
+                    label="notifications.instance_url",
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if imported.notifications.email.dashboard_url is not None:
+            try:
+                imported.notifications.email.dashboard_url = validate_public_base_url(
+                    imported.notifications.email.dashboard_url,
+                    label="notifications.email.dashboard_url",
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if imported.public_access.external_base_url is not None:
+            try:
+                imported.public_access.external_base_url = validate_public_base_url(
+                    imported.public_access.external_base_url,
+                    label="public_access.external_base_url",
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+
         sso_base = configured_public_base(imported.notifications, imported.public_access.external_base_url)
         if imported.auth.sso_google_enabled and not sso_base:
             raise HTTPException(
@@ -485,18 +497,18 @@ def validate_and_normalize_imported_settings(
                 detail="OpenID Connect SSO requires a configured public base URL (notifications.instance_url or public_access.external_base_url)",
             )
 
-    # MQTT port and refill topic validation.
-    mqtt_port = imported.frigate.mqtt_port
-    if isinstance(mqtt_port, bool) or not isinstance(mqtt_port, int) or mqtt_port < 1 or mqtt_port > 65535:
-        raise HTTPException(status_code=422, detail="frigate.mqtt_port must be between 1 and 65535")
+        # MQTT port and refill topic validation.
+        mqtt_port = imported.frigate.mqtt_port
+        if isinstance(mqtt_port, bool) or not isinstance(mqtt_port, int) or mqtt_port < 1 or mqtt_port > 65535:
+            raise HTTPException(status_code=422, detail="frigate.mqtt_port must be between 1 and 65535")
 
-    try:
-        imported.frigate.refill_topic = normalize_refill_topic(
-            imported.frigate.refill_topic,
-            reserved=reserved_mqtt_topics(imported.frigate),
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        try:
+            imported.frigate.refill_topic = normalize_refill_topic(
+                imported.frigate.refill_topic,
+                reserved=reserved_mqtt_topics(imported.frigate),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     # Classification numeric bounds and raw provider enum validation.
     raw_classification = raw_config.get("classification")

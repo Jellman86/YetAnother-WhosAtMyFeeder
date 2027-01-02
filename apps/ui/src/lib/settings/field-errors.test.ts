@@ -34,6 +34,25 @@ describe('a rejected save, put on its fields', () => {
         expect(error.values).toEqual({ reason: 'date_format must be one of: locale, mdy' });
     });
 
+    it('keeps the server reason when a public base URL or instance address fails for query, fragment, or credentials', () => {
+        const errors = settingsFieldErrors([
+            { type: 'value_error', loc: ['body', 'public_access_external_base_url'], msg: 'Public base URL must not include a query string' },
+            { type: 'value_error', loc: ['body', 'notifications_instance_url'], msg: 'Instance address must not include a fragment' }
+        ]);
+        expect(errors).toEqual([
+            expect.objectContaining({
+                field: 'public_access_external_base_url',
+                key: 'settings.field_errors.refused',
+                values: { reason: 'Public base URL must not include a query string' }
+            }),
+            expect.objectContaining({
+                field: 'notifications_instance_url',
+                key: 'settings.field_errors.refused',
+                values: { reason: 'Instance address must not include a fragment' }
+            })
+        ]);
+    });
+
     it('ignores errors that name no field and keeps the first reason for a field', () => {
         expect(settingsFieldErrors('Internal Server Error')).toEqual([]);
         const errors = settingsFieldErrors([
