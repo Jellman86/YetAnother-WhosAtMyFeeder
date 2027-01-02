@@ -42,7 +42,16 @@
     "infraclass": "Infraklasse",
     "infraorder": "Teilordnung",
     "parvorder": "Kleinstordnung",
-    "subtribe": "Untertribus"
+    "subtribe": "Untertribus",
+    "gigaclass": "Gigaklasse",
+    "subterclass": "Subterklasse",
+    "nanorder": "Nanoordnung",
+    "series zoology": "Serie",
+    "section zoology": "Sektion",
+    "subsection zoology": "Untersektion",
+    "supertribe": "Übertribus",
+    "infratribe": "Infratribus",
+    "section botany": "Sektion"
   },
   "reference_photo": "Referenzfoto",
   "no_reference_photo": "Kein Referenzfoto",

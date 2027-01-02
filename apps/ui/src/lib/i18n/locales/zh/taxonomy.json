@@ -42,7 +42,16 @@
     "infraclass": "下纲",
     "infraorder": "下目",
     "parvorder": "小目",
-    "subtribe": "亚族"
+    "subtribe": "亚族",
+    "gigaclass": "巨纲",
+    "subterclass": "次亚纲",
+    "nanorder": "微目",
+    "series zoology": "系",
+    "section zoology": "派",
+    "subsection zoology": "亚派",
+    "supertribe": "总族",
+    "infratribe": "下族",
+    "section botany": "组"
   },
   "reference_photo": "参考照片",
   "no_reference_photo": "没有参考照片",
