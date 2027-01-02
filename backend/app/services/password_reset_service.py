@@ -90,12 +90,17 @@ def _identifier_matches_owner(identifier: str, username: str, recovery_email: st
     normalized = identifier.strip()
     if not normalized:
         return False
+    try:
+        normalized_bytes = normalized.encode("utf-8")
+        normalized_lower_bytes = normalized.lower().encode("utf-8")
+    except UnicodeEncodeError:
+        return False
     username_match = secrets.compare_digest(
-        normalized.encode("utf-8"),
+        normalized_bytes,
         username.strip().encode("utf-8"),
     )
     email_match = secrets.compare_digest(
-        normalized.lower().encode("utf-8"),
+        normalized_lower_bytes,
         recovery_email.strip().lower().encode("utf-8"),
     )
     return username_match or email_match
@@ -328,7 +333,16 @@ async def confirm_password_reset(
         )
         return False
 
-    token_hash = hash_reset_token(stripped)
+    try:
+        token_hash = hash_reset_token(stripped)
+    except UnicodeEncodeError:
+        log.warning(
+            "AUTH_AUDIT: Password reset failed",
+            event_type="password_reset_failed",
+            reason="invalid_or_expired_token",
+            client_ip=client_ip,
+        )
+        return False
 
     async def apply_reset() -> bool:
         now = datetime.now(timezone.utc)

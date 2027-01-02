@@ -176,6 +176,17 @@ class PasswordResetConfirmRequest(BaseModel):
         description="New passwords must use 72 UTF-8 bytes or fewer",
     )
 
+    @field_validator("token", mode="before")
+    @classmethod
+    def sanitize_token_surrogates(cls, value: object) -> object:
+        # Lone UTF-16 surrogates from raw JSON escapes would otherwise raise a
+        # UnicodeEncodeError when FastAPI serialises validation errors (500).
+        # Replacing surrogates with U+FFFD keeps the value valid UTF-8 and can
+        # never match an ASCII token_urlsafe digest, so confirm returns 400.
+        if isinstance(value, str) and any(0xD800 <= ord(ch) <= 0xDFFF for ch in value):
+            return value.encode("utf-8", errors="replace").decode("utf-8")
+        return value
+
     @field_validator("new_password")
     @classmethod
     def validate_new_password(cls, value: str) -> str:
@@ -638,22 +649,36 @@ def _sso_client_credentials(provider: SsoProvider) -> tuple[str, str, list[str]]
     )
 
 
-def _sso_return_path() -> str:
+def _configured_public_base_path() -> str:
     base_url = resolve_configured_public_base_url()
     if not base_url:
-        return "/"
-    path = urlsplit(base_url).path.rstrip("/")
-    return f"{path}/" if path else "/"
+        return ""
+    raw_path = urlsplit(base_url).path
+    if "\\" in raw_path:
+        return ""
+    segments = [segment for segment in raw_path.split("/") if segment]
+    return f"/{'/'.join(segments)}" if segments else ""
+
+
+def _sso_return_path() -> str:
+    prefix = _configured_public_base_path()
+    return f"{prefix}/" if prefix else "/"
+
+
+def _sso_cookie_path() -> str:
+    prefix = _configured_public_base_path()
+    return f"{prefix}{SSO_COOKIE_PATH}" if prefix else SSO_COOKIE_PATH
 
 
 def _sso_error_redirect(slug: str) -> RedirectResponse:
+    cookie_path = _sso_cookie_path()
     redirect = RedirectResponse(
         url=f"{_sso_return_path()}#sso_error={slug}",
         status_code=status.HTTP_303_SEE_OTHER,
         headers={"Cache-Control": "no-store"},
     )
-    redirect.delete_cookie(SSO_NONCE_COOKIE, path=SSO_COOKIE_PATH)
-    redirect.delete_cookie(SSO_EXCHANGE_COOKIE, path=SSO_COOKIE_PATH)
+    redirect.delete_cookie(SSO_NONCE_COOKIE, path=cookie_path)
+    redirect.delete_cookie(SSO_EXCHANGE_COOKIE, path=cookie_path)
     return redirect
 
 
@@ -733,7 +758,7 @@ async def sso_authorize(provider: SsoProvider, request: Request, response: Respo
         SSO_NONCE_COOKIE,
         issued.browser_nonce,
         max_age=SSO_STATE_TTL_SECONDS,
-        path=SSO_COOKIE_PATH,
+        path=_sso_cookie_path(),
         httponly=True,
         secure=request.url.scheme == "https",
         samesite="lax",
@@ -905,12 +930,13 @@ async def sso_callback(
         status_code=status.HTTP_303_SEE_OTHER,
         headers={"Cache-Control": "no-store"},
     )
-    redirect.delete_cookie(SSO_NONCE_COOKIE, path=SSO_COOKIE_PATH)
+    cookie_path = _sso_cookie_path()
+    redirect.delete_cookie(SSO_NONCE_COOKIE, path=cookie_path)
     redirect.set_cookie(
         SSO_EXCHANGE_COOKIE,
         issued_exchange.browser_nonce,
         max_age=SSO_EXCHANGE_TTL_SECONDS,
-        path=SSO_COOKIE_PATH,
+        path=cookie_path,
         httponly=True,
         secure=request.url.scheme == "https",
         samesite="lax",
@@ -929,7 +955,7 @@ async def sso_callback(
 @login_rate_limit()
 async def sso_exchange(request: Request, body: SsoExchangeRequest, response: Response) -> LoginResponse:
     """Redeem a single-use browser-bound SSO code for an owner JWT and session cookie."""
-    response.delete_cookie(SSO_EXCHANGE_COOKIE, path=SSO_COOKIE_PATH)
+    response.delete_cookie(SSO_EXCHANGE_COOKIE, path=_sso_cookie_path())
     response.headers["Cache-Control"] = "no-store"
 
     if not settings.auth.enabled or not settings.auth.password_hash or not resolve_configured_public_base_url():

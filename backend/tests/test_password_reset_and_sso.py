@@ -563,6 +563,23 @@ class TestPasswordResetFlow:
         ).status_code == 400
 
     @pytest.mark.asyncio
+    async def test_password_reset_confirm_rejects_lone_surrogate_token_with_400(self, isolated_env):
+        client, _db_path, _cfg_path, _database = isolated_env
+        settings.auth.enabled = True
+        settings.auth.username = "admin"
+        settings.auth.password_hash = hash_password("InitialPass1")
+        settings.auth.recovery_email = "owner@example.com"
+
+        surrogate_payload = '{"token": "\\ud800' + ("a" * 20) + '", "new_password": "NewPassword123"}'
+        resp = await client.post(
+            "/api/auth/password-reset/confirm",
+            content=surrogate_payload,
+            headers={"Content-Type": "application/json"},
+        )
+        assert resp.status_code == 400, resp.text
+        assert "invalid or has expired" in resp.json()["detail"].lower()
+
+    @pytest.mark.asyncio
     async def test_token_bound_to_recovery_email_hash_rejects_race_or_failed_invalidation(
         self, isolated_env, monkeypatch
     ):
@@ -910,6 +927,76 @@ class TestOAuthSsoFlow:
         assert (await client.post("/api/auth/sso/exchange", json={"code": sso_code})).status_code == 401
 
     @pytest.mark.asyncio
+    async def test_sso_cookie_path_matches_configured_subpath_and_blocks_double_slash_redirect(
+        self, isolated_env, monkeypatch
+    ):
+        client, _db_path, _cfg_path, _database = isolated_env
+        self._configure_google(allowed=["owner@example.com"])
+        settings.notifications.instance_url = "https://example.com/birds"
+
+        original_send = httpx.AsyncClient.send
+
+        async def mock_send(session, request, **kwargs):
+            if request.url.host == "feeder.test":
+                return await original_send(session, request, **kwargs)
+            if str(request.url) == "https://oauth2.googleapis.com/token":
+                return httpx.Response(200, json={"access_token": "google-ephemeral-token"}, request=request)
+            if str(request.url) == "https://www.googleapis.com/oauth2/v3/userinfo":
+                return httpx.Response(
+                    200,
+                    json={"sub": "google-sub-1", "email": "owner@example.com", "email_verified": True},
+                    request=request,
+                )
+            raise AssertionError(f"Unexpected outbound call: {request.url}")
+
+        monkeypatch.setattr(httpx.AsyncClient, "send", mock_send)
+
+        start = await client.get("/api/auth/sso/google/authorize")
+        assert start.status_code == 200
+        start_cookies = start.headers.get_list("set-cookie")
+        nonce_header = next(h for h in start_cookies if h.startswith("yawamf_sso_nonce="))
+        assert "Path=/birds/api/auth/sso" in nonce_header
+
+        nonce_value = nonce_header.split("=", 1)[1].split(";", 1)[0]
+        cb = await client.get(
+            "/api/auth/sso/google/callback",
+            params={"code": "provider-code", "state": start.json()["state"]},
+            cookies={"yawamf_sso_nonce": nonce_value},
+            follow_redirects=False,
+        )
+        assert cb.status_code == 303
+        assert cb.headers["location"].startswith("/birds/#sso_code=")
+        cb_cookies = cb.headers.get_list("set-cookie")
+        exchange_header = next(h for h in cb_cookies if h.startswith("yawamf_sso_exchange="))
+        assert "Path=/birds/api/auth/sso" in exchange_header
+        deleted_nonce_header = next(h for h in cb_cookies if h.startswith("yawamf_sso_nonce="))
+        assert "Path=/birds/api/auth/sso" in deleted_nonce_header
+
+        sso_code = cb.headers["location"].split("#sso_code=", 1)[1]
+        exchange_value = exchange_header.split("=", 1)[1].split(";", 1)[0]
+        exchanged = await client.post(
+            "/api/auth/sso/exchange",
+            json={"code": sso_code},
+            cookies={"yawamf_sso_exchange": exchange_value},
+        )
+        assert exchanged.status_code == 200
+        deleted_exchange_header = next(
+            h for h in exchanged.headers.get_list("set-cookie") if h.startswith("yawamf_sso_exchange=")
+        )
+        assert "Path=/birds/api/auth/sso" in deleted_exchange_header
+
+        # A doubled slash in the configured public path must never produce a protocol-relative //host/ redirect.
+        settings.notifications.instance_url = "https://example.com//evil.com"
+        err_cb = await client.get(
+            "/api/auth/sso/google/callback",
+            params={"error": "access_denied", "state": "ignored"},
+            follow_redirects=False,
+        )
+        assert err_cb.status_code == 303
+        assert not err_cb.headers["location"].startswith("//")
+        assert err_cb.headers["location"] == "/evil.com/#sso_error=cancelled"
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         "userinfo_payload",
         [
@@ -1201,3 +1288,86 @@ class TestAuthSettingsSecretsAndBoundaries:
         assert (await client.get("/api/auth/status", headers=headers)).json()["is_authenticated"] is False
         settings.public_access.enabled = False
         assert (await client.get("/api/settings", headers=headers)).status_code == 401
+
+    @pytest.mark.asyncio
+    async def test_turning_off_signin_clears_sso_and_heals_saved_bad_state(self, isolated_env):
+        client, _db_path, _cfg_path, _database = isolated_env
+        settings.auth.enabled = True
+        settings.auth.initial_setup_complete = True
+        settings.auth.username = "owner"
+        settings.auth.password_hash = hash_password("OwnerPass123")
+        settings.notifications.instance_url = "https://birds.example.com"
+        settings.auth.sso_google_enabled = True
+        settings.auth.sso_google_client_id = "g-cid"
+        settings.auth.sso_google_client_secret = "g-sec"
+        settings.auth.sso_google_allowed_identities = ["owner@example.com"]
+        settings.auth.sso_github_enabled = True
+        settings.auth.sso_github_client_id = "gh-cid"
+        settings.auth.sso_github_client_secret = "gh-sec"
+        settings.auth.sso_github_allowed_identities = ["owner@example.com"]
+        settings.auth.sso_oidc_enabled = True
+        settings.auth.sso_oidc_issuer_url = "https://auth.example.com"
+        settings.auth.sso_oidc_client_id = "oidc-cid"
+        settings.auth.sso_oidc_allowed_identities = ["owner@example.com"]
+        headers = {"Authorization": f"Bearer {create_access_token('owner', AuthLevel.OWNER)}"}
+
+        # Turning sign-in off works even while Google, GitHub, and OIDC are all enabled.
+        turn_off = await client.post("/api/settings", headers=headers, json={"auth_enabled": False})
+        assert turn_off.status_code == 200, turn_off.text
+        assert settings.auth.enabled is False
+        assert settings.auth.sso_google_enabled is False
+        assert settings.auth.sso_github_enabled is False
+        assert settings.auth.sso_oidc_enabled is False
+
+        # Clearing the public address afterwards succeeds without a hidden SSO refusal.
+        clear_url = await client.post("/api/settings", json={"notifications_instance_url": ""})
+        assert clear_url.status_code == 200, clear_url.text
+        assert settings.notifications.instance_url is None
+
+        # Turning sign-in back on does not silently re-enable any provider.
+        turn_on = await client.post("/api/settings", json={"auth_enabled": True})
+        assert turn_on.status_code == 200, turn_on.text
+        assert settings.auth.enabled is True
+        assert settings.auth.sso_google_enabled is False
+        assert settings.auth.sso_github_enabled is False
+        assert settings.auth.sso_oidc_enabled is False
+
+        # Simulate an install already saved in the bad state (auth off, provider switches still true).
+        settings.auth.enabled = False
+        settings.notifications.instance_url = "https://birds.example.com"
+        settings.auth.sso_google_enabled = True
+        settings.auth.sso_github_enabled = True
+        settings.auth.sso_oidc_enabled = True
+
+        # GET /api/settings does not advertise hidden enabled switches while sign-in is off.
+        fetched = (await client.get("/api/settings")).json()
+        assert fetched["auth_sso_google_enabled"] is False
+        assert fetched["auth_sso_github_enabled"] is False
+        assert fetched["auth_sso_oidc_enabled"] is False
+
+        # Clearing the public address on a bad-state install succeeds and heals the saved switches.
+        heal_clear = await client.post("/api/settings", json={"notifications_instance_url": ""})
+        assert heal_clear.status_code == 200, heal_clear.text
+        assert settings.auth.sso_google_enabled is False
+        assert settings.auth.sso_github_enabled is False
+        assert settings.auth.sso_oidc_enabled is False
+
+        # Turning sign-in on directly from a bad-state install also clears stuck switches instead of silently opening SSO.
+        settings.auth.enabled = False
+        settings.notifications.instance_url = "https://birds.example.com"
+        settings.auth.sso_google_enabled = True
+        settings.auth.sso_github_enabled = True
+        settings.auth.sso_oidc_enabled = True
+
+        heal_re_enable = await client.post("/api/settings", json={"auth_enabled": True})
+        assert heal_re_enable.status_code == 200, heal_re_enable.text
+        assert settings.auth.enabled is True
+        assert settings.auth.sso_google_enabled is False
+        assert settings.auth.sso_github_enabled is False
+        assert settings.auth.sso_oidc_enabled is False
+
+        # Explicitly asking to enable any provider while sign-in is off is still refused with 422.
+        settings.auth.enabled = False
+        for field in ("auth_sso_google_enabled", "auth_sso_github_enabled", "auth_sso_oidc_enabled"):
+            refused = await client.post("/api/settings", json={"auth_enabled": False, field: True})
+            assert refused.status_code == 422, f"Expected 422 for {field}"
