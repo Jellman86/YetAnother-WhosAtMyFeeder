@@ -164,6 +164,8 @@
     // never swaps a working photograph for one of its own URLs.
     let fullFrame = $state<SnapshotCandidate | null>(null);
     let cropLoading = $state(false);
+    /** The last read of the frames failed, so nobody knows whether any were kept. */
+    let framesFailed = $state(false);
     /** A finished reclassification can also save a new photograph and frames for this capture. */
     const settledMediaVersion = $derived(
         session.current ? detectionsStore.settledMediaVersion(session.current.frigate_event) : 0
@@ -332,16 +334,23 @@
 
     let candidateReadEpoch = 0;
 
-    async function loadCandidates(eventId: string, isCancelled: () => boolean): Promise<void> {
+    /** The read in flight: a later one, or leaving the capture, frees its connection. */
+    let candidateRead: AbortController | null = null;
+
+    async function loadCandidates(eventId: string): Promise<void> {
+        candidateRead?.abort();
+        const controller = new AbortController();
+        candidateRead = controller;
         const requestEpoch = ++candidateReadEpoch;
         const parentIdentity = untrack(() => countedParentIdentity);
-        const isCurrent = () => requestEpoch === candidateReadEpoch && !isCancelled()
+        const isCurrent = () => requestEpoch === candidateReadEpoch
             && session.current?.frigate_event === eventId && authStore.hasOwnerAccess;
         if (!isCurrent()) return;
         cropLoading = true;
         try {
-            const response = await fetchSnapshotCandidates(eventId);
+            const response = await fetchSnapshotCandidates(eventId, controller.signal);
             if (!isCurrent()) return;
+            framesFailed = false;
             const all = response.candidates ?? [];
             // Which candidate the saved photograph is. Its record, not its file: the file may be
             // gone, and the photograph on screen does not depend on it.
@@ -372,8 +381,9 @@
                 }
             }
         } catch {
-            // No scan has been run for this event, so there is no crop to show.
+            // A capture with nothing kept answers with an empty list; this read did not answer.
             if (isCurrent()) {
+                framesFailed = true;
                 fullFrame = null;
                 photograph = null;
                 candidates = [];
@@ -384,8 +394,17 @@
                 }
             }
         } finally {
-            if (isCurrent()) cropLoading = false;
+            if (requestEpoch === candidateReadEpoch) cropLoading = false;
         }
+    }
+
+    async function rereadCandidates(): Promise<void> {
+        const eventId = session.current?.frigate_event;
+        if (!eventId) return;
+        await loadCandidates(eventId);
+        await tick();
+        // Try again goes once the frames arrive; the dialog keeps the keyboard.
+        if (document.activeElement === document.body) dialogEl?.focus();
     }
 
     let candidateSubject: string | null = null;
@@ -402,6 +421,7 @@
             fullFrame = null;
             photograph = null;
             candidates = [];
+            framesFailed = false;
             countedBirds = [];
             // Read untracked: this effect must not rerun because it advanced the generation.
             untrack(() => { countedBirdsGeneration += 1; });
@@ -415,13 +435,16 @@
             failedSceneUrls = new Set();
             wholeScene.reset();
         }
-        if (!eventId || !authStore.hasOwnerAccess) return;
+        if (!eventId || !authStore.hasOwnerAccess) {
+            cropLoading = false;
+            return;
+        }
 
-        let cancelled = false;
-        void loadCandidates(eventId, () => cancelled);
+        void loadCandidates(eventId);
         return () => {
-            cancelled = true;
             candidateReadEpoch += 1;
+            candidateRead?.abort();
+            cropLoading = false;
         };
     });
 
@@ -445,9 +468,10 @@
         countedBirdsLoading = true;
         countedBirdsError = false;
         untrack(() => { countedBirdsGeneration += 1; });
+        const controller = new AbortController();
         void (async () => {
             try {
-                const response = await fetchSnapshotCandidates(eventId);
+                const response = await fetchSnapshotCandidates(eventId, controller.signal);
                 if (!isCurrent()) return;
                 countedBirds = response.birds ?? [];
                 countedBirdsGeneration += 1;
@@ -457,7 +481,10 @@
                 if (isCurrent()) countedBirdsLoading = false;
             }
         })();
-        return () => { cancelled = true; };
+        return () => {
+            cancelled = true;
+            controller.abort();
+        };
     });
 
     function inspectMoment(moment: FrameMoment): void {
@@ -1277,13 +1304,18 @@
                                 mode="inspect"
                                 inspectedKey={inspectedStripKey}
                                 photographUrl={photographSources[0] ?? null}
-                                emptyText={candidates.some((candidate) => candidate.crop_box)
+                                emptyText={framesFailed
+                                    ? $_('dashboard.review_session.frames_unavailable', {
+                                          default: 'The frames from this capture could not be loaded.'
+                                      })
+                                    : candidates.some((candidate) => candidate.crop_box)
                                     ? null
                                     : $_('dashboard.review_session.no_crop', {
                                           default: 'No crop stored for this capture. Open the full record to scan for one.'
                                       })}
                                 eventId={current.frigate_event}
                                 oninspect={inspectMoment}
+                                onretry={framesFailed ? () => { void rereadCandidates(); } : undefined}
                             />
                             {#if momentPartition.otherConfidentMoments.length > 0}
                                 <div
@@ -1486,9 +1518,9 @@
                                 {confidenceThreshold}
                                 inspectedBirdId={inspectedBird?.id ?? null}
                                 oninspect={inspectBird}
-                                onretry={() => { const eventId = current.frigate_event; void loadCandidates(eventId, () => session.current?.frigate_event !== eventId); }}
+                                onretry={() => { void rereadCandidates(); }}
                                 onchanged={(updated) => { countedBirds = countedBirds.map((bird) => bird.id === updated.id ? updated : bird); onbirdschanged?.(); }}
-                                onstale={() => { const eventId = current.frigate_event; void loadCandidates(eventId, () => session.current?.frigate_event !== eventId); onbirdschanged?.(); }}
+                                onstale={() => { void rereadCandidates(); onbirdschanged?.(); }}
                             />
                         {/key}
                     {/if}

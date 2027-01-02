@@ -44,6 +44,8 @@ describe('review queue walk-through', () => {
 
     it('keeps the chosen saved photograph while reading candidate framing metadata', () => {
         expect(modalSource).toContain('fetchSnapshotCandidates');
+        expect(modalSource).toContain('fetchSnapshotCandidates(eventId, controller.signal)');
+        expect(modalSource).toContain('controller.abort()');
         expect(modalSource).toContain('getSnapshotUrl(session.current.frigate_event)');
         expect(modalSource).toContain('sources={photographSources}');
         expect(modalSource).toContain('sources={wholeSceneSources}');

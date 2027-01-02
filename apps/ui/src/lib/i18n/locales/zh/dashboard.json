@@ -185,6 +185,7 @@
     "full_frame": "完整画面",
     "view_label": "显示哪张图",
     "no_crop": "这条检测没有保存裁剪图。打开完整记录以查找。",
+    "frames_unavailable": "无法加载本次拍摄的帧。",
     "new_species_note": "这里首次记录到{species}。可以确认、更正或屏蔽该物种。",
     "confirm_species": "确认{species}",
     "block_species": "屏蔽该物种",

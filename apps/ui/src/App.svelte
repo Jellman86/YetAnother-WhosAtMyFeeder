@@ -27,6 +27,7 @@
   import { serverJobsStore } from './lib/stores/server_jobs.svelte';
   import { createStreamTicket } from './lib/api/auth';
   import { resolveStreamUrl } from './lib/app/stream-url';
+  import { createLiveStream } from './lib/app/live-stream';
   import { themeStore } from './lib/stores/theme.svelte';
   import { layoutStore } from './lib/stores/layout.svelte';
 import { accessibilityApplied } from './lib/stores/accessibility_applied.svelte';
@@ -291,8 +292,8 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
       }
   });
 
-  // SSE connection management
-  let evtSource: EventSource | null = $state(null);
+  // SSE connection management: one stream per tab, including across ticket waits.
+  const liveStream = createLiveStream();
   let reconnectAttempts = $state(0);
   let reconnectTimeout: number | null = $state(null);
   let isReconnecting = $state(false);
@@ -633,6 +634,20 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
           };
           document.addEventListener('visibilitychange', handleVisibilityChange);
 
+          // A frozen or discarded tab must not keep the stream's HTTP/1.1 slot.
+          const handlePageHide = () => {
+              closeLiveConnection();
+          };
+          // An ordinary load fires `pageshow` too, and there the app opens its own stream.
+          const handlePageShow = (event: PageTransitionEvent) => {
+              if (event.persisted && !document.hidden && canAccess && !detectionsStore.connected && !isReconnecting) {
+                  reconnectAttempts = 0;
+                  scheduleReconnect();
+              }
+          };
+          window.addEventListener('pagehide', handlePageHide);
+          window.addEventListener('pageshow', handlePageShow);
+
           // Initialize keyboard shortcuts
           const cleanupShortcuts = initKeyboardShortcuts({
               '?': () => showKeyboardShortcuts = true,
@@ -661,6 +676,8 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
               window.removeEventListener('error', handleWindowError);
               window.removeEventListener('unhandledrejection', handleUnhandledRejection);
               document.removeEventListener('visibilitychange', handleVisibilityChange);
+              window.removeEventListener('pagehide', handlePageHide);
+              window.removeEventListener('pageshow', handlePageShow);
               cleanupShortcuts();
               if (mediaQuery) {
                   mediaQuery.removeEventListener('change', updateMobile);
@@ -733,10 +750,7 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
   });
 
   function closeLiveConnection(): void {
-      if (evtSource) {
-          evtSource.close();
-          evtSource = null;
-      }
+      liveStream.close();
       if (reconnectTimeout !== null) {
           window.clearTimeout(reconnectTimeout);
           reconnectTimeout = null;
@@ -771,96 +785,65 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
       }, delay);
   }
 
-  // Each connect attempt is numbered so a slow ticket exchange cannot open a stream
-  // that a later attempt has already superseded.
-  let sseGeneration = 0;
-
   async function connectSSE() {
-      // Close existing connection if any
-      if (evtSource) {
-          evtSource.close();
-          evtSource = null;
-      }
-      const generation = ++sseGeneration;
-
       // The session token never rides in the stream URL: nginx logs the request line
       // whenever the upstream is down, so a signed-in session opens the stream with a
       // single-use ticket instead, minted fresh for every attempt.
-      let sseUrl: string;
       try {
-          sseUrl = await resolveStreamUrl(appApiPath('/api/sse'), Boolean(authStore.token), createStreamTicket);
+          await liveStream.connect(
+              () => resolveStreamUrl(appApiPath('/api/sse'), Boolean(authStore.token), createStreamTicket),
+              {
+                  onOpen: () => {
+                      logger.sseEvent("connection_opened");
+                      notificationCenter.remove('system:sse-disconnected');
+                      refreshCoordinator.onSseReconnect();
+                  },
+                  onMessage: (data) => {
+                      try {
+                         let payload: unknown;
+                         try {
+                             payload = JSON.parse(data);
+                         } catch (parseError) {
+                             logger.error("SSE JSON Parse Error", parseError, { data });
+                             return;
+                         }
+
+                         // Server signals the JWT has expired — log out cleanly instead of
+                         // reconnecting with a dead token and entering a reconnect loop.
+                         if (
+                             typeof payload === 'object' &&
+                             payload !== null &&
+                             'type' in payload &&
+                             payload.type === 'session_expired'
+                         ) {
+                             logger.warn("SSE session expired, logging out");
+                             closeLiveConnection();
+                             void authStore.logout();
+                             return;
+                         }
+
+                         liveUpdates.handlePayload(payload);
+                      } catch (e) {
+                          console.error("SSE Unexpected error in message handler:", e, "Event:", data);
+                      }
+                  },
+                  onError: (err) => {
+                      logger.warn("SSE connection issue", {
+                          type: err.type || 'error',
+                          attempt: reconnectAttempts + 1
+                      });
+                      liveUpdates.handleDisconnect(err, document.hidden);
+                      // Until the stream is back, the status is read once a minute instead.
+                      systemStatusStore.setStreamLive(false);
+                      scheduleReconnect();
+                  }
+              }
+          );
       } catch (error) {
           logger.warn("SSE ticket exchange failed", {
               message: error instanceof Error ? error.message : String(error),
               attempt: reconnectAttempts + 1
           });
-          scheduleReconnect();
-          return;
-      }
-      if (generation !== sseGeneration) return;
-
-      try {
-          const source = new EventSource(sseUrl);
-          evtSource = source;
-
-          source.onopen = () => {
-              if (evtSource !== source) return;
-              logger.sseEvent("connection_opened");
-              notificationCenter.remove('system:sse-disconnected');
-              refreshCoordinator.onSseReconnect();
-          };
-
-          source.onmessage = (event) => {
-              if (evtSource !== source) return;
-              try {
-                 // Parse JSON with validation
-                 let payload: unknown;
-                 try {
-                     payload = JSON.parse(event.data);
-                 } catch (parseError) {
-                     logger.error("SSE JSON Parse Error", parseError, { data: event.data });
-                     return;
-                 }
-
-                 // Server signals the JWT has expired — log out cleanly instead of
-                 // reconnecting with a dead token and entering a reconnect loop.
-                 if (
-                     typeof payload === 'object' &&
-                     payload !== null &&
-                     'type' in payload &&
-                     payload.type === 'session_expired'
-                 ) {
-                     logger.warn("SSE session expired, logging out");
-                     source.close();
-                     if (evtSource === source) evtSource = null;
-                     void authStore.logout();
-                     return;
-                 }
-
-                 liveUpdates.handlePayload(payload);
-              } catch (e) {
-                  console.error("SSE Unexpected error in message handler:", e, "Event:", event);
-              }
-          };
-
-          source.onerror = (err) => {
-              if (evtSource !== source) return;
-              logger.warn("SSE connection issue", {
-                  type: err.type || 'error',
-                  attempt: reconnectAttempts + 1
-              });
-              liveUpdates.handleDisconnect(err, document.hidden);
-              // Until the stream is back, the status is read once a minute instead.
-              systemStatusStore.setStreamLive(false);
-
-              source.close();
-              evtSource = null;
-
-              // Schedule reconnection with backoff
-              scheduleReconnect();
-          };
-      } catch (error) {
-          logger.error("Failed to create SSE connection", error);
           liveUpdates.handleDisconnect(error, document.hidden);
           scheduleReconnect();
       }

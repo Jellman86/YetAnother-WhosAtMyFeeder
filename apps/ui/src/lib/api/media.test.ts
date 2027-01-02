@@ -160,6 +160,22 @@ describe('snapshot HQ crop helpers', () => {
         });
     });
 
+    it('stops a snapshot-candidate read when the caller aborts it', async () => {
+        const signals: AbortSignal[] = [];
+        vi.spyOn(globalThis, 'fetch').mockImplementation((_url, init) => {
+            const signal = init?.signal ?? new AbortController().signal;
+            signals.push(signal);
+            return new Promise((_resolve, reject) => {
+                signal.addEventListener('abort', () => reject(new DOMException('The operation was aborted.', 'AbortError')));
+            });
+        });
+        const controller = new AbortController();
+        const pending = fetchSnapshotCandidates('evt-9', controller.signal);
+        controller.abort();
+        await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+        expect(signals[0]?.aborted).toBe(true);
+    });
+
     it('posts snapshot apply requests', async () => {
         vi.spyOn(globalThis, 'fetch').mockResolvedValue(
             Response.json({

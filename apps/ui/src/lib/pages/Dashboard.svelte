@@ -440,11 +440,16 @@
         reviewReadingStatus = 'loading';
         loadReviewQueue();
     }
+    // The day's figures and species checks: one read after a burst of live updates or review edits.
+    const refreshDeskFigures = createTrailingDebounce(() => {
+        void loadSummary();
+        loadSpeciesChecks();
+    }, DETECTION_REFRESH_DEBOUNCE_MS);
     // A burst of review edits updates the card at once, then reads the desk once it goes quiet.
     const refreshDeskAfterReview = createTrailingDebounce(() => {
         loadReviewQueue();
         loadGardenQueue();
-        void loadSummary();
+        refreshDeskFigures.schedule();
     }, DETECTION_REFRESH_DEBOUNCE_MS);
     const refreshWalkthrough = createTrailingDebounce(() => {
         fullReader.request();
@@ -951,7 +956,7 @@
             quietMs: REFRESH_CADENCE_MS.liveSafetyRead,
             readAtStart: false
         });
-        return () => { refreshDeskAfterReview.cancel(); refreshWalkthrough.cancel(); stopFollowingHistory(); daySafetyReading?.stop(); dayAudioReading?.stop(); summaryLoader.dispose(); audioSummaryLoader.dispose(); reviewQueueLoader.dispose(); gardenQueueLoader.dispose(); };
+        return () => { refreshDeskAfterReview.cancel(); refreshDeskFigures.cancel(); refreshWalkthrough.cancel(); stopFollowingHistory(); daySafetyReading?.stop(); dayAudioReading?.stop(); summaryLoader.dispose(); audioSummaryLoader.dispose(); reviewQueueLoader.dispose(); gardenQueueLoader.dispose(); };
     });
 
     $effect(() => {
@@ -1012,11 +1017,11 @@
         if (version <= handledVisitMutation) return;
         handledVisitMutation = version;
         // An owner's correction can confirm a flagged species, so the range check is read again too.
-        const timeout = setTimeout(() => { void loadSummary(); loadSpeciesChecks(); }, DETECTION_REFRESH_DEBOUNCE_MS);
+        refreshDeskFigures.schedule();
         // Each read asks Frigate about every listed event, so a busy feeder reads this less often.
         // The owner's own decisions read it straight away.
         const queueTimeout = setTimeout(loadReviewQueue, Math.max(2000, lastReviewQueueRead + REVIEW_QUEUE_MIN_INTERVAL_MS - Date.now()));
-        return () => { clearTimeout(timeout); clearTimeout(queueTimeout); };
+        return () => { clearTimeout(queueTimeout); };
     });
 
     // What the microphone heard: the day bar's call count and the Heard card read this one summary.

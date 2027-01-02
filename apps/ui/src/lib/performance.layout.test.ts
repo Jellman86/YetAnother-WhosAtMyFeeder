@@ -149,6 +149,8 @@ describe('one load asks each question once', () => {
     it('catches up only after a gap in the live stream, not on the first connect', () => {
         expect(appSource).toMatch(/if \(liveStreamMissedChanges\) \{\s+liveStreamMissedChanges = false;\s+if \(authStore\.hasOwnerAccess\) \{\s+gardenHistory\.invalidate\(\);/);
         expect(appSource).toMatch(/function scheduleReconnect\(\) \{\s+liveStreamMissedChanges = true;/);
+        expect(appSource).toContain('createLiveStream(');
+        expect(appSource).toContain("window.addEventListener('pagehide'");
     });
 });
 

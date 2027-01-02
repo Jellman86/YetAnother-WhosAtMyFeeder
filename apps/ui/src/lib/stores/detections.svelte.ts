@@ -203,7 +203,6 @@ export class DetectionsStore {
             next.delete(oldestKey);
         }
         this.patchMap = next;
-        this.markMutated();
     }
 
     /** How many open views show the recent history; it is read only while there is one. */
@@ -440,13 +439,14 @@ export class DetectionsStore {
         this.rememberPatch(detection);
         if (waitsForOwner(detection)) {
             this.withhold(detection.frigate_event);
+            this.markMutated();
             return;
         }
         if (!this.detections.find(d => d.frigate_event === detection.frigate_event)) {
             this.detections = [detection, ...this.detections].slice(0, this.MAX_ITEMS);
             this.totalToday++;
-            this.markMutated();
         }
+        this.markMutated();
     }
 
     recordOwnerSpeciesChoice(updated: Detection): void {
@@ -497,6 +497,7 @@ export class DetectionsStore {
         if (this.movedToGarden?.frigate_event === effectiveUpdate.frigate_event) this.movedToGarden = null;
         if (waitsForOwner(effectiveUpdate)) {
             this.withhold(effectiveUpdate.frigate_event);
+            this.markMutated();
             return effectiveUpdate;
         }
 
@@ -510,18 +511,22 @@ export class DetectionsStore {
             const changed = definedEntries.some(
                 ([key, value]) => existing[key as keyof Detection] !== value
             );
-            if (!changed) return effectiveUpdate;
+            if (!changed) {
+                this.markMutated();
+                return effectiveUpdate;
+            }
             this.detections[index] = { ...existing, ...definedPatch };
-            this.markMutated();
         } else {
             this.insert(definedPatch as Detection);
+            return effectiveUpdate;
         }
+        this.markMutated();
         return effectiveUpdate;
     }
 
     /**
-     * A capture that waits for the owner is part of no list or count here. `rememberPatch` has
-     * already told the pages to read their totals and Needs your call again.
+     * A capture that waits for the owner is part of no list or count here. The caller marks the
+     * change so pages read their totals and Needs your call again.
      */
     private withhold(eventId: string) {
         const listed = this.detections.find((detection) => detection.frigate_event === eventId);

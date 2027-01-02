@@ -185,6 +185,7 @@
     "full_frame": "Image entière",
     "view_label": "Quelle image afficher",
     "no_crop": "Aucun recadrage enregistré pour cette détection. Ouvrez la fiche complète pour en chercher un.",
+    "frames_unavailable": "Impossible de charger les images de cette capture.",
     "new_species_note": "Premier {species} enregistré ici. Confirmez-le, corrigez-le ou bloquez cette espèce.",
     "confirm_species": "Confirmer {species}",
     "block_species": "Bloquer cette espèce",
