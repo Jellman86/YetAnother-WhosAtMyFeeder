@@ -1412,7 +1412,7 @@ async def test_delete_all_if_count_is_withdraws_video_feedback_only():
 async def test_held_capture_neither_stores_nor_counts_video_consensus_through_hold_and_undo(
     client: httpx.AsyncClient,
 ):
-    """Fault 1: held captures never store video_consensus and never count existing ones while held,
+    """Held captures never store video_consensus and never count existing ones while held,
     including when put on hold later or restored to hold by undo; owner decisions still count."""
     from app.config_models import BlockedSpeciesEntry
 
@@ -1651,7 +1651,7 @@ async def test_held_capture_neither_stores_nor_counts_video_consensus_through_ho
 
 @pytest.mark.asyncio
 async def test_whole_view_video_reading_does_not_record_video_consensus_feedback():
-    """Fault 2: uncropped/whole-view video readings never teach, while cropped video agreement
+    """Uncropped, whole-view video readings never teach, while cropped video agreement
     on an ordinary visible capture still records and stays idempotent on replay."""
     ev_full_frame = f"vc-wv-full-{uuid.uuid4().hex[:8]}"
     ev_evidence_only = f"vc-wv-ev-{uuid.uuid4().hex[:8]}"
@@ -1791,7 +1791,7 @@ async def test_whole_view_video_reading_does_not_record_video_consensus_feedback
 
 @pytest.mark.asyncio
 async def test_move_to_garden_and_cleanup_paths_withdraw_video_consensus_without_touching_manual_tag():
-    """Fault 3: GardenRepository.move_detection_to_garden, DailyTotalsRepository.delete_lost_capture,
+    """GardenRepository.move_detection_to_garden, DailyTotalsRepository.delete_lost_capture,
     and DailyTotalsRepository.seal_and_delete_older_than remove video_consensus in the same
     transaction while preserving manual_tag rows."""
     from datetime import timedelta, timezone
