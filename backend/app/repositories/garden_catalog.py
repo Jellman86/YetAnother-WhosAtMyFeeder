@@ -72,36 +72,6 @@ def _animalia_candidates(db: sqlite3.Connection, known: list[tuple[int]]) -> lis
     return filtered
 
 
-def _output_source_label(taxon: dict[str, Any], identity: tuple[str, str] | None) -> str:
-    """Use the scientific name when SpeciesNet ships a species output with a blank common name."""
-    raw = str(taxon.get("name") or "")
-    if raw.strip():
-        return raw
-    return identity[0] if identity else ""
-
-
-def _repair_blank_output_labels(db: sqlite3.Connection, package: dict[str, Any]) -> None:
-    """Backfill blank SpeciesNet output labels stored by earlier releases without touching mappings."""
-    repairs = [
-        (index, identity[0])
-        for index, taxon in enumerate(package["outputs"])
-        if not str(taxon.get("name") or "").strip() and (identity := taxon_identity(taxon)) is not None
-    ]
-    if not repairs:
-        return
-    for model_hash in package["model_sha256"].values():
-        row = db.execute("SELECT id FROM model_artifacts WHERE model_sha256=?", (model_hash,)).fetchone()
-        if row is None:
-            continue
-        artifact_id = int(row[0])
-        for index, fallback in repairs:
-            db.execute(
-                "UPDATE model_output_taxa SET source_label=?"
-                " WHERE model_artifact_id=? AND output_index=? AND TRIM(source_label)=''",
-                (fallback, artifact_id, index),
-            )
-
-
 def _link_missing_parents(db: sqlite3.Connection, package: dict[str, Any], bindings: dict[str, int | None]) -> None:
     """Give each bound taxon without a parent the nearest bound taxon above it in the package.
 
@@ -151,7 +121,6 @@ class GardenCatalog:
                     )
                 )
                 _link_missing_parents(db, package, stored)
-                _repair_blank_output_labels(db, package)
                 return
             db.execute("INSERT INTO garden_model_packages(sha256,payload) VALUES (?,?)", (checksum, raw.decode()))
             bindings: dict[str, int | None] = {}
@@ -237,30 +206,15 @@ class GardenCatalog:
                     kind = ("species" if identity[1] == "species" else "aggregate") if identity else "background"
                     if identity and species_id is None:
                         kind = "unknown"
-                    rows.append((index, kind, species_id, _output_source_label(taxon, identity)))
+                    rows.append((index, kind, species_id, taxon["name"]))
                 if existing:
                     stored = db.execute(
                         "SELECT output_index,class_kind,species_id,source_label FROM model_output_taxa "
                         "WHERE model_artifact_id=? ORDER BY output_index",
                         (artifact_id,),
                     ).fetchall()
-                    if len(stored) != len(rows):
+                    if stored != rows:
                         raise ValueError("Existing garden output identities differ from their pinned mapping")
-                    repairs: list[tuple[str, int, int]] = []
-                    for current_row, expected_row in zip(stored, rows):
-                        if current_row[:3] != expected_row[:3]:
-                            raise ValueError("Existing garden output identities differ from their pinned mapping")
-                        if current_row[3] != expected_row[3]:
-                            raw_name = str(package["outputs"][expected_row[0]].get("name") or "")
-                            if not str(current_row[3] or "").strip() and not raw_name.strip():
-                                repairs.append((expected_row[3], artifact_id, expected_row[0]))
-                            else:
-                                raise ValueError("Existing garden output identities differ from their pinned mapping")
-                    if repairs:
-                        db.executemany(
-                            "UPDATE model_output_taxa SET source_label=? WHERE model_artifact_id=? AND output_index=?",
-                            repairs,
-                        )
                 else:
                     db.executemany(
                         "INSERT INTO model_output_taxa(model_artifact_id,output_index,class_kind,species_id,source_label) "

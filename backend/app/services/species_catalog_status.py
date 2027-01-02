@@ -137,9 +137,7 @@ def _evaluate_artifact_rows(
         if class_kind == "species" and species_id is None:
             contiguous = False
         if not label:
-            # Earlier releases stored SpeciesNet's four blank common names verbatim as empty
-            # source_labels on already-mapped species rows. Keep those ready while still failing
-            # blank labels on unmapped rows or non-garden classifiers.
+            # SpeciesNet publishes four species without a common name. Their mapping names them.
             if not (is_garden_artifact and class_kind == "species" and species_id is not None):
                 contiguous = False
         else:
