@@ -19,7 +19,7 @@
     import { comparisonSentence } from '../taxonomy/comparison-words';
     import { parseFamilyTreeQuery, writeFamilyTreeQuery } from '../taxonomy/family-tree-query';
     import { currentNamingStyle } from '../taxonomy/naming-style';
-    import { newThisMonth } from '../taxonomy/new-this-month';
+    import { canTellWhoIsNew, newThisMonth } from '../taxonomy/new-this-month';
     import { taxonNames } from '../taxonomy/nomenclature';
     import { createSearchRevealController } from '../taxonomy/search-reveal';
     import { choose, compareTaxa, lightTree, NOTHING_CHOSEN, settleChoice, type TreeChoice } from '../taxonomy/tree-choice';
@@ -67,8 +67,9 @@
     let readNow = $state.raw(new Date());
 
     const index = $derived(indexVisitors(reading.visitors?.taxa ?? [], reading.added));
-    const summary = $derived(summariseVisitors(index, reading.visitors?.scope ?? 'all'));
-    const freshIds = $derived(newThisMonth(reading.visitors?.taxa ?? [], readNow));
+    const newcomersKnown = $derived(reading.visitors !== null && canTellWhoIsNew(reading.visitors));
+    const summary = $derived(summariseVisitors(index, newcomersKnown));
+    const freshIds = $derived(newcomersKnown ? newThisMonth(reading.visitors?.taxa ?? [], readNow) : null);
     const shownIn = (taxonId: number): boolean => show === 'all' || (show === 'birds') === index.isBird(taxonId);
     const freshShown = $derived([...(freshIds ?? [])].filter(shownIn).length);
     const heardShown = $derived(index.taxa.filter((taxon) => taxon.rank === 'species' && recordOf(taxon) === 'heard' && shownIn(taxon.taxon_id)).length);

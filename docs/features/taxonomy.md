@@ -165,8 +165,9 @@ Explorer, your browser's Back button opens the same record again.
 
 **Birds** and **Other animals** narrow the tree. **Heard only** adds the birds BirdNET-Go heard and no
 camera saw. **New this month** keeps the animals first seen in the last 30 days bright and dims the
-rest; it appears only once your history goes back far enough for "new" to mean something. The address
-holds what you chose, so you can bookmark or share a view.
+rest; it appears only once your history goes back far enough for "new" to mean something, and never for a
+guest, who sees part of the history. The address holds what you chose, so you can bookmark or share a
+view.
 
 The tree comes in three layouts: **Tree**, **Fan** and **List**. A window narrower than 1280 pixels
 opens on the list, which needs no sideways scrolling, until you choose another.
