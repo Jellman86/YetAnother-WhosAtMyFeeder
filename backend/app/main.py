@@ -1,4 +1,6 @@
 from fastapi import FastAPI, Depends, status, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse, Response, JSONResponse
 from slowapi import _rate_limit_exceeded_handler
@@ -998,6 +1000,20 @@ async def custom_rate_limit_handler(request: Request, exc: RateLimitExceeded):
         headers={"Retry-After": str(exc.detail)},
         media_type="application/json",
     )
+
+
+@app.exception_handler(RequestValidationError)
+async def request_validation_handler(request: Request, exc: RequestValidationError) -> Response:
+    """Refuse a malformed request by field, even when JSON cannot repeat what it contained.
+
+    FastAPI's answer quotes the rejected input. Half of a surrogate pair or a NaN can be read from
+    a request but not written in a response, which would turn the refusal into a server error.
+    """
+    try:
+        return await request_validation_exception_handler(request, exc)
+    except ValueError:
+        reasons = [{key: error[key] for key in ("type", "loc", "msg")} for error in exc.errors()]
+        return Response(json.dumps({"detail": reasons}), status_code=422, media_type="application/json")
 
 
 @app.exception_handler(DatabasePoolTimeout)

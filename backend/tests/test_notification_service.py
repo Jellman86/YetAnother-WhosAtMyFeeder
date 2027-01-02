@@ -491,6 +491,7 @@ async def test_notify_detection_sends_to_all_platforms(notification_service):
         mock_settings.notifications.filters.camera_filters = {}
         mock_settings.notifications.notification_cooldown_minutes = 0
         mock_settings.notifications.notification_language = "en"
+        mock_settings.notifications.instance_url = "https://feeder.example.com"
         mock_settings.notifications.discord.enabled = True
         mock_settings.notifications.pushover.enabled = True
         mock_settings.notifications.telegram.enabled = True
@@ -529,6 +530,7 @@ async def test_notify_detection_handles_errors_gracefully(notification_service):
         mock_settings.notifications.filters.camera_filters = {}
         mock_settings.notifications.notification_cooldown_minutes = 0
         mock_settings.notifications.notification_language = "en"
+        mock_settings.notifications.instance_url = "https://feeder.example.com"
         mock_settings.notifications.discord.enabled = True
         mock_settings.notifications.pushover.enabled = True
 

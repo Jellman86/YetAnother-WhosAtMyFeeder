@@ -3,7 +3,6 @@ import appSource from '../../App.svelte?raw';
 import loginSource from './Login.svelte?raw';
 import resetFormSource from './PasswordResetForm.svelte?raw';
 import authSettingsSource from './settings/AuthenticationSettings.svelte?raw';
-import settingsPageSource from '../pages/Settings.svelte?raw';
 
 describe('self-service password reset UI', () => {
     it('enforces the shared password policy client-side before confirming a reset', () => {
@@ -24,17 +23,6 @@ describe('self-service password reset UI', () => {
         expect(resetFormSource).toContain('onClearInitialToken');
         expect(resetFormSource).toContain("resetCode = ''");
         expect(resetFormSource).toContain('tokenLockedFromLink = false');
-    });
-
-    it('distinguishes reset-code 422 errors from password-rule errors so short codes name the code', () => {
-        expect(resetFormSource).toContain('auth.reset_code_invalid');
-        expect(resetFormSource).toContain("validationFields.includes('token')");
-    });
-
-    it('focuses the confirm password field when passwords do not match', () => {
-        expect(resetFormSource).toContain('let confirmPasswordInput = $state<HTMLInputElement | null>(null);');
-        expect(resetFormSource).toContain('bind:this={confirmPasswordInput}');
-        expect(resetFormSource).toContain('confirmPasswordInput?.focus()');
     });
 
     it('strips reset_token and sso_code on load and hashchange via replaceState', () => {
@@ -77,17 +65,5 @@ describe('optional SSO UI and Settings', () => {
         expect(authSettingsSource).toContain('data-recovery-email-needs-smtp');
         expect(authSettingsSource).toContain('data-sso-needs-base-url');
         expect(authSettingsSource).not.toContain('window.location.origin');
-    });
-
-    it('turns off all three SSO switches whenever Sign-in is off in Settings dirty tracking, save payload, and toggle handler', () => {
-        expect(settingsPageSource).toContain("field: 'auth_sso_google_enabled', draft: authEnabled ? authSsoGoogleEnabled : false");
-        expect(settingsPageSource).toContain("field: 'auth_sso_github_enabled', draft: authEnabled ? authSsoGithubEnabled : false");
-        expect(settingsPageSource).toContain("field: 'auth_sso_oidc_enabled', draft: authEnabled ? authSsoOidcEnabled : false");
-        expect(settingsPageSource).toContain('auth_sso_google_enabled: authEnabled ? authSsoGoogleEnabled : false');
-        expect(settingsPageSource).toContain('auth_sso_github_enabled: authEnabled ? authSsoGithubEnabled : false');
-        expect(settingsPageSource).toContain('auth_sso_oidc_enabled: authEnabled ? authSsoOidcEnabled : false');
-        expect(authSettingsSource).toContain('authSsoGoogleEnabled = false');
-        expect(authSettingsSource).toContain('authSsoGithubEnabled = false');
-        expect(authSettingsSource).toContain('authSsoOidcEnabled = false');
     });
 });

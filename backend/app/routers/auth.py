@@ -176,17 +176,6 @@ class PasswordResetConfirmRequest(BaseModel):
         description="New passwords must use 72 UTF-8 bytes or fewer",
     )
 
-    @field_validator("token", mode="before")
-    @classmethod
-    def sanitize_token_surrogates(cls, value: object) -> object:
-        # Lone UTF-16 surrogates from raw JSON escapes would otherwise raise a
-        # UnicodeEncodeError when FastAPI serialises validation errors (500).
-        # Replacing surrogates with U+FFFD keeps the value valid UTF-8 and can
-        # never match an ASCII token_urlsafe digest, so confirm returns 400.
-        if isinstance(value, str) and any(0xD800 <= ord(ch) <= 0xDFFF for ch in value):
-            return value.encode("utf-8", errors="replace").decode("utf-8")
-        return value
-
     @field_validator("new_password")
     @classmethod
     def validate_new_password(cls, value: str) -> str:

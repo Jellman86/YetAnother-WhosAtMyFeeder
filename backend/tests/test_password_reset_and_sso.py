@@ -563,21 +563,31 @@ class TestPasswordResetFlow:
         ).status_code == 400
 
     @pytest.mark.asyncio
-    async def test_password_reset_confirm_rejects_lone_surrogate_token_with_400(self, isolated_env):
+    @pytest.mark.parametrize(
+        ("path", "body", "field"),
+        [
+            (
+                "/api/auth/password-reset/confirm",
+                '{"token": "\\ud800aaaaaaaaaaaaaaaaaaaa", "new_password": "NewPassword123"}',
+                "token",
+            ),
+            ("/api/auth/password-reset/request", '{"identifier": "\\ud800"}', "identifier"),
+            ("/api/auth/login", '{"username": "\\ud800", "password": "NewPassword123"}', "username"),
+            ("/api/auth/login", '{"username": NaN, "password": "NewPassword123"}', "username"),
+        ],
+    )
+    async def test_input_json_cannot_repeat_is_refused_by_field_not_a_server_error(
+        self, isolated_env, path, body, field
+    ):
         client, _db_path, _cfg_path, _database = isolated_env
         settings.auth.enabled = True
-        settings.auth.username = "admin"
         settings.auth.password_hash = hash_password("InitialPass1")
-        settings.auth.recovery_email = "owner@example.com"
 
-        surrogate_payload = '{"token": "\\ud800' + ("a" * 20) + '", "new_password": "NewPassword123"}'
-        resp = await client.post(
-            "/api/auth/password-reset/confirm",
-            content=surrogate_payload,
-            headers={"Content-Type": "application/json"},
-        )
-        assert resp.status_code == 400, resp.text
-        assert "invalid or has expired" in resp.json()["detail"].lower()
+        resp = await client.post(path, content=body, headers={"Content-Type": "application/json"})
+
+        assert resp.status_code == 422, resp.text
+        [error] = resp.json()["detail"]
+        assert error["loc"] == ["body", field]
 
     @pytest.mark.asyncio
     async def test_token_bound_to_recovery_email_hash_rejects_race_or_failed_invalidation(
