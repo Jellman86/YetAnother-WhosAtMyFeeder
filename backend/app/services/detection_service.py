@@ -1561,7 +1561,10 @@ class DetectionService:
                     )
                     return False
 
-                if persist_video_result and compare_snapshot:
+                will_be_held = bool(new_held_for_review) or (
+                    new_held_for_review is None and bool(existing.held_for_review)
+                )
+                if persist_video_result and compare_snapshot and not will_be_held:
                     await self._record_video_consensus_feedback(
                         db=db,
                         repo=repo,
@@ -1572,6 +1575,7 @@ class DetectionService:
                         video_model_id=_resolved_classification_model_id({"model_id": video_model_id}, shadow)
                         or video_model_id,
                         video_input_source=video_input_source,
+                        video_input_evidence=evidence,
                         video_diagnostics=video_diagnostics,
                         video_consensus_evidence=video_consensus_evidence,
                         reading_agreement=reading_agreement,
@@ -1667,6 +1671,7 @@ class DetectionService:
         video_score: float,
         video_model_id: str | None,
         video_input_source: str | None,
+        video_input_evidence: ClassificationEvidence | None = None,
         video_diagnostics: Mapping[str, Any] | None,
         video_consensus_evidence: Mapping[str, Any] | None,
         reading_agreement: ReadingAgreement | None,
@@ -1675,6 +1680,15 @@ class DetectionService:
     ) -> bool:
         """Record low-weight personalization feedback when clear video consensus overturns an initial ID."""
         if getattr(existing, "manual_tagged", False) is True:
+            return False
+
+        resolved_video_evidence = video_input_evidence or classification_evidence({"input_source": video_input_source})
+        if resolved_video_evidence is not None and resolved_video_evidence.is_whole_view:
+            log.debug(
+                "Skipping video consensus personalization feedback",
+                event_id=frigate_event,
+                reason="whole_view_video",
+            )
             return False
 
         consensus_evidence = extract_video_consensus_evidence(

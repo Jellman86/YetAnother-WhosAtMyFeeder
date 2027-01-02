@@ -286,7 +286,7 @@ class PersonalizationService:
 
     @staticmethod
     def _eligible_feedback_where_sql(*, has_detections_table: bool) -> str:
-        """Exclude video_consensus rows superseded by an owner-confirmed detection or manual_tag row."""
+        """Exclude video_consensus rows superseded by an owner-confirmed, hidden, or held detection, or a manual_tag row."""
         clauses = [
             """NOT (
                 cf.source = 'video_consensus'
@@ -306,7 +306,11 @@ class PersonalizationService:
                     AND EXISTS (
                         SELECT 1 FROM detections d
                         WHERE d.frigate_event = cf.frigate_event
-                          AND (COALESCE(d.manual_tagged, 0) = 1 OR COALESCE(d.is_hidden, 0) = 1)
+                          AND (
+                              COALESCE(d.manual_tagged, 0) = 1
+                              OR COALESCE(d.is_hidden, 0) = 1
+                              OR COALESCE(d.held_for_review, 0) = 1
+                          )
                     )
                 )"""
             )

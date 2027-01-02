@@ -2171,6 +2171,25 @@ class DetectionRepository:
                     "DELETE FROM classification_feedback WHERE frigate_event = ? AND source = ?",
                     (frigate_event, FEEDBACK_SOURCE_VIDEO_CONSENSUS),
                 )
+                from app.services.classification_input_provenance import classification_evidence
+
+                async with self.db.execute(
+                    """SELECT classification_input_json, video_classification_input_source
+                       FROM detections WHERE frigate_event = ?""",
+                    (frigate_event,),
+                ) as cursor:
+                    det_input_row = await cursor.fetchone()
+                if det_input_row is not None:
+                    current_evidence = _parse_classification_input(det_input_row[0])
+                    video_source_evidence = (
+                        classification_evidence({"input_source": det_input_row[1]}) if det_input_row[1] else None
+                    )
+                    if (current_evidence is not None and current_evidence.is_whole_view) or (
+                        video_source_evidence is not None and video_source_evidence.is_whole_view
+                    ):
+                        if commit or started_tx:
+                            await self.db.commit()
+                        return False
                 choices_guard = (
                     """
                     AND NOT EXISTS (
@@ -2191,6 +2210,7 @@ class DetectionRepository:
                     WHERE d.frigate_event = ?
                       AND COALESCE(d.manual_tagged, 0) = 0
                       AND COALESCE(d.is_hidden, 0) = 0
+                      AND COALESCE(d.held_for_review, 0) = 0
                       AND (? IS NULL OR LOWER(TRIM(d.category_name)) = LOWER(TRIM(?)))
                       AND NOT EXISTS (
                           SELECT 1 FROM classification_feedback mf
@@ -2283,6 +2303,38 @@ class DetectionRepository:
                 (frigate_event, source),
             ) as cursor:
                 deleted = cursor.rowcount or 0
+        if commit:
+            await self.db.commit()
+        return deleted
+
+    async def delete_classification_feedback_for_events(
+        self,
+        frigate_events: Collection[str],
+        *,
+        source: str | None = None,
+        commit: bool = False,
+    ) -> int:
+        """Delete feedback rows for many detections in bounded chunks."""
+        unique_events = [event_id for event_id in dict.fromkeys(frigate_events) if event_id]
+        if not unique_events or not await self._table_exists("classification_feedback"):
+            return 0
+        deleted = 0
+        chunk_size = 500
+        for offset in range(0, len(unique_events), chunk_size):
+            chunk = unique_events[offset : offset + chunk_size]
+            placeholders = ",".join("?" for _ in chunk)
+            if source is None:
+                async with self.db.execute(
+                    f"DELETE FROM classification_feedback WHERE frigate_event IN ({placeholders})",
+                    chunk,
+                ) as cursor:
+                    deleted += cursor.rowcount or 0
+            else:
+                async with self.db.execute(
+                    f"DELETE FROM classification_feedback WHERE source = ? AND frigate_event IN ({placeholders})",
+                    [source, *chunk],
+                ) as cursor:
+                    deleted += cursor.rowcount or 0
         if commit:
             await self.db.commit()
         return deleted
@@ -4122,7 +4174,14 @@ class DetectionRepository:
                 DELETE FROM classification_feedback
                 WHERE frigate_event = ?
                   AND source = ?
-                  AND LOWER(TRIM(corrected_label)) != LOWER(TRIM(?))
+                  AND (
+                      LOWER(TRIM(corrected_label)) != LOWER(TRIM(?))
+                      OR EXISTS (
+                          SELECT 1 FROM detections d
+                          WHERE d.frigate_event = classification_feedback.frigate_event
+                            AND COALESCE(d.held_for_review, 0) = 1
+                      )
+                  )
                 """,
                 (
                     detection.frigate_event,
@@ -5754,7 +5813,14 @@ class DetectionRepository:
                 break
             event_ids = [str(row[0]) for row in rows if row[0]]
             if event_ids:
+                from app.services.personalization_service import FEEDBACK_SOURCE_VIDEO_CONSENSUS
+
                 await trace_repo.delete_for_captures("bird", event_ids, commit=False)
+                await self.delete_classification_feedback_for_events(
+                    event_ids,
+                    source=FEEDBACK_SOURCE_VIDEO_CONSENSUS,
+                    commit=False,
+                )
             await self.db.commit()
             total_deleted += len(rows)
             # Brief sleep to yield the event loop and allow other queries
