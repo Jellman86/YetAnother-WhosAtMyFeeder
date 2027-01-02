@@ -37,7 +37,14 @@ export function createLiveStream(options: {
         async connect(resolveUrl, handlers): Promise<void> {
             closeAll();
             const attempt = generation;
-            const url = await resolveUrl();
+            let url: string;
+            try {
+                url = await resolveUrl();
+            } catch (error) {
+                // Nobody is waiting for a closed or replaced attempt; reporting it would reconnect the page.
+                if (attempt !== generation) return;
+                throw error;
+            }
             if (attempt !== generation) return;
 
             for (const source of opened) source.close();

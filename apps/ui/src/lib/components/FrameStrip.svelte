@@ -46,6 +46,8 @@
         photographUrl?: string | null;
         /** What to say when the visit has no frames at all; the strip's own wording otherwise. */
         emptyText?: string | null;
+        /** Reads the frames again. Given only when the last read failed, and kept while it is repeated. */
+        onretry?: () => void;
         canRegenerate?: boolean;
         regeneratePending?: boolean;
         /** 'choose' edits the record's saved photograph; 'inspect' previews frames read-only in the main viewer. */
@@ -80,6 +82,7 @@
         asRecordedUrl = null,
         photographUrl = null,
         emptyText = null,
+        onretry,
         canRegenerate = false,
         regeneratePending = false,
         mode = 'choose',
@@ -96,7 +99,7 @@
     // With one moment there is nothing to choose between, so it carries no "Chosen" mark.
     const marksChoice = $derived(moments.length > 1);
     // With nothing kept there is no strip to draw: the words and the regenerate button share one row.
-    const noFrames = $derived(!loading && moments.length === 0);
+    const noFrames = $derived(moments.length === 0 && (!loading || Boolean(onretry)));
     // An earlier photograph is not a frame of the clip, so a strip holding one, like a strip of
     // several birds' crops, counts photo options rather than frames.
     // What the last removal hid, as the server recorded it: Undo restores exactly that, and leaves
@@ -851,6 +854,18 @@
                 </button>
             {/each}
         </div>
+        {#if onretry && moments.length === 0}
+            <!-- Not `disabled` while it reads: that would drop the keyboard out of the dialog. -->
+            <button
+                type="button"
+                class="inline-flex min-h-11 shrink-0 items-center justify-center rounded-full border border-on-media/30 bg-on-media/10 px-4 text-xs font-semibold text-on-media transition-colors hover:bg-on-media/20 aria-disabled:cursor-not-allowed aria-disabled:opacity-60 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-on-dark"
+                aria-disabled={loading}
+                data-frame-strip-retry
+                onclick={(event) => { event.stopPropagation(); if (!loading) onretry?.(); }}
+            >
+                {$_('error.try_again', { default: 'Try again' })}
+            </button>
+        {/if}
         {#if canRegenerate && onregenerate}
             <button
                 type="button"

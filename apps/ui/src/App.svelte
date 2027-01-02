@@ -638,8 +638,9 @@ import { unsavedChanges } from './lib/stores/unsaved-changes';
           const handlePageHide = () => {
               closeLiveConnection();
           };
-          const handlePageShow = () => {
-              if (!document.hidden && canAccess && !detectionsStore.connected && !isReconnecting) {
+          // An ordinary load fires `pageshow` too, and there the app opens its own stream.
+          const handlePageShow = (event: PageTransitionEvent) => {
+              if (event.persisted && !document.hidden && canAccess && !detectionsStore.connected && !isReconnecting) {
                   reconnectAttempts = 0;
                   scheduleReconnect();
               }

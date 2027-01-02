@@ -185,6 +185,7 @@
     "full_frame": "Full frame",
     "view_label": "Which frame to show",
     "no_crop": "No crop stored for this capture. Open the full record to scan for one.",
+    "frames_unavailable": "The frames from this capture could not be loaded.",
     "new_species_note": "First {species} recorded here. Confirm it, correct it, or block the species.",
     "confirm_species": "Confirm {species}",
     "block_species": "Block this species",

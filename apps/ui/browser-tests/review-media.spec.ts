@@ -73,6 +73,10 @@ interface Plan {
         companions?: string[];
         expected?: Record<string, string>;
     }>;
+    /** Captures whose candidate list the server fails to read, until taken out of the set. */
+    failedLists?: Set<string>;
+    /** Captures the server answers for, with nothing kept. */
+    emptyLists?: Set<string>;
     /** More framings for a capture, beside its standing ones. */
     extraCandidates?: Partial<Record<Capture, CandidateSpec[]>>;
     /** Whether the record offers to regenerate snapshots, which keeps the strip on screen. */
@@ -224,6 +228,10 @@ async function serve(page: Page, plan: Plan): Promise<void> {
             // Each read answers with the selection as it stands when it is released, the way a
             // slow server would.
             if (held) await held;
+            if (plan.failedLists?.has(list[1])) return route.fulfill({ status: 503, json: { detail: 'Database busy' } });
+            if (plan.emptyLists?.has(list[1])) {
+                return route.fulfill({ json: { ...candidateList(list[1] as Capture, plan), current_candidate_id: null, candidates: [], birds: [] } });
+            }
             return route.fulfill({ json: candidateList(list[1] as Capture, plan) }).catch(() => undefined);
         }
         const birdPatch = /^\/api\/frigate\/(tit|robin|wren|pigeon)\/birds\/(\d+)$/.exec(path);
@@ -865,6 +873,61 @@ test.describe('the frame strip marks the photograph honestly', () => {
         const loaded = await strip.boundingBox();
         expect(Math.abs((loaded?.height ?? 0) - (loading?.height ?? 0))).toBeLessThanOrEqual(1);
         expect(await headingTop(page)).toBe(topBefore);
+    });
+});
+
+test.describe('a frame read that fails in the queue', () => {
+    const LOAD_FAILED = 'The frames from this capture could not be loaded.';
+    const NONE_KEPT = 'No crop stored for this capture. Open the full record to scan for one.';
+
+    test('says the frames could not be loaded, not that none were kept, and reads them again when asked', async ({ page }) => {
+        const plan = newPlan();
+        plan.failedLists = new Set(['wren']);
+        await openQueue(page, plan, '&queue=wren');
+        const strip = page.locator('[data-review-frame-strip]');
+        await expect(strip).toContainText(LOAD_FAILED);
+        await expect(strip).not.toContainText(NONE_KEPT);
+
+        // Still failing: the words come back, and the keyboard is where it was.
+        const tryAgain = strip.getByRole('button', { name: 'Try again' });
+        await tryAgain.focus();
+        await page.keyboard.press('Enter');
+        await expect.poll(() => plan.requests.filter((request) => request.endsWith('/wren/snapshot/candidates')).length).toBe(2);
+        await expect(tryAgain).toBeFocused();
+        await expect(strip).toContainText(LOAD_FAILED);
+
+        plan.failedLists.clear();
+        await tryAgain.click();
+        await expect(page.locator('[data-frame-strip] button[aria-pressed]')).toHaveCount(2);
+        await expect(strip).not.toContainText(LOAD_FAILED);
+        await expect(tryAgain).toHaveCount(0);
+        // The button that had the focus is gone; the keyboard stays inside the dialog.
+        expect(await page.evaluate(() => Boolean(document.activeElement?.closest('[role="dialog"]')))).toBe(true);
+    });
+
+    test('a read that never answers ends in the same words', async ({ page }) => {
+        await page.clock.install();
+        const plan = newPlan();
+        plan.heldLists.set('wren', gate().promise);
+        await openQueue(page, plan, '&queue=wren');
+        const strip = page.locator('[data-review-frame-strip]');
+        await expect(strip).toContainText('Loading');
+        await page.clock.runFor(16_000);
+        await expect(strip).toContainText(LOAD_FAILED);
+        await expect(strip.getByRole('button', { name: 'Try again' })).toBeVisible();
+    });
+
+    test('a capture with nothing kept still says so, and the next capture does not inherit a failure', async ({ page }) => {
+        const plan = newPlan();
+        plan.failedLists = new Set(['wren']);
+        plan.emptyLists = new Set(['robin']);
+        await openQueue(page, plan, '&queue=wren,robin');
+        const strip = page.locator('[data-review-frame-strip]');
+        await expect(strip).toContainText(LOAD_FAILED);
+        await page.getByRole('button', { name: 'Skip for now' }).click();
+        await expect(page.locator('[data-review-species-heading]')).toContainText('Robin');
+        await expect(strip).toContainText(NONE_KEPT);
+        await expect(strip.getByRole('button', { name: 'Try again' })).toHaveCount(0);
     });
 });
 

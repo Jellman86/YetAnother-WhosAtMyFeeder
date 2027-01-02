@@ -185,6 +185,7 @@
     "full_frame": "フル画像",
     "view_label": "表示する画像",
     "no_crop": "この検出には切り抜きが保存されていません。完全な記録を開いて検索してください。",
+    "frames_unavailable": "この撮影のフレームを読み込めませんでした。",
     "new_species_note": "この場所で初めての{species}です。確認、修正、または種のブロックができます。",
     "confirm_species": "{species}を確認",
     "block_species": "この種をブロック",

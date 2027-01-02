@@ -132,4 +132,52 @@ describe('createLiveStream', () => {
         expect(onMessage).toHaveBeenCalledTimes(1);
         expect(onMessage).toHaveBeenCalledWith('{"type":"connected"}');
     });
+
+    it('ignores a URL that could not be had once the stream is closed', async () => {
+        const stream = openStream();
+        let refuse: (reason: Error) => void = () => undefined;
+        const pending = stream.connect(
+            () => new Promise<string>((_resolve, reject) => {
+                refuse = reject;
+            }),
+            { onOpen: vi.fn(), onMessage: vi.fn(), onError: vi.fn() }
+        );
+
+        stream.close();
+        refuse(new Error('ticket refused'));
+
+        // A rejection here would make the page reconnect after it asked to be disconnected.
+        await expect(pending).resolves.toBeUndefined();
+        expect(FakeEventSource.instances).toHaveLength(0);
+    });
+
+    it('ignores a URL that could not be had once a later connect has replaced it', async () => {
+        const stream = openStream();
+        let refuse: (reason: Error) => void = () => undefined;
+        const first = stream.connect(
+            () => new Promise<string>((_resolve, reject) => {
+                refuse = reject;
+            }),
+            { onOpen: vi.fn(), onMessage: vi.fn(), onError: vi.fn() }
+        );
+        await stream.connect(async () => '/api/sse?ticket=second', {
+            onOpen: vi.fn(),
+            onMessage: vi.fn(),
+            onError: vi.fn()
+        });
+        refuse(new Error('ticket refused'));
+
+        await expect(first).resolves.toBeUndefined();
+        expect(stream.openCount).toBe(1);
+    });
+
+    it('reports a URL that could not be had while the attempt still counts', async () => {
+        const stream = openStream();
+        await expect(stream.connect(
+            async () => {
+                throw new Error('ticket refused');
+            },
+            { onOpen: vi.fn(), onMessage: vi.fn(), onError: vi.fn() }
+        )).rejects.toThrow('ticket refused');
+    });
 });

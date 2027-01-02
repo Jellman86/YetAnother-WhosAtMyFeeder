@@ -185,6 +185,7 @@
     "full_frame": "Imagem completa",
     "view_label": "Que imagem mostrar",
     "no_crop": "Não há recorte salvo para esta detecção. Abra o registro completo para procurar um.",
+    "frames_unavailable": "Não foi possível carregar os quadros desta captura.",
     "new_species_note": "Primeiro {species} registrado aqui. Confirme, corrija ou bloqueie a espécie.",
     "confirm_species": "Confirmar {species}",
     "block_species": "Bloquear esta espécie",
