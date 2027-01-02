@@ -3187,6 +3187,31 @@ class ClassifierService:
         )
         return crop_detector_status
 
+    def _expected_selected_model_sha256(
+        self,
+        selected_id: str,
+        selected_meta: dict[str, Any],
+        spec: Optional[dict[str, Any]] = None,
+    ) -> str:
+        from app.services.model_manager import model_manager
+
+        direct = str(selected_meta.get("sha256") or "").strip().lower()
+        if direct:
+            return direct
+        if not model_manager._is_family_model(selected_meta):
+            return ""
+        if spec and str(spec.get("model_id") or "").strip() == selected_id:
+            spec_sha = str(spec.get("model_sha256") or spec.get("artifact_sha256") or "").strip().lower()
+            if spec_sha:
+                return spec_sha
+        installed_spec = model_manager.get_model_spec(selected_id)
+        if installed_spec:
+            installed_sha = str(installed_spec.get("artifact_sha256") or "").strip().lower()
+            if installed_sha:
+                return installed_sha
+        variant_meta = model_manager._resolve_family_variant_meta(selected_meta)
+        return str(variant_meta.get("sha256") or "").strip().lower()
+
     def _active_model_catalogue_error(self) -> Optional[str]:
         """Return an actionable error if the selected or active registry classifier fails catalogue verification."""
         try:
@@ -3210,7 +3235,7 @@ class ClassifierService:
             ):
                 selected_meta = model_manager._get_registry_model_meta(selected_id)
                 if selected_meta and str(selected_meta.get("artifact_kind") or "classifier") == "classifier":
-                    selected_sha = str(selected_meta.get("sha256") or "").strip().lower()
+                    selected_sha = self._expected_selected_model_sha256(selected_id, selected_meta, spec=spec)
                     if selected_sha:
                         selected_check = catalog_status_module.species_catalog_status.activation_check(selected_sha)
                         selected_verdict = str(selected_check.get("verdict") or "unavailable")
@@ -3348,7 +3373,12 @@ class ClassifierService:
                         else None
                     )
                     if selected_meta is not None:
-                        expected_sha = str(selected_meta.get("sha256") or "").strip().lower()
+                        active_spec = (
+                            self._resolve_active_bird_model_spec()
+                            if model_manager._is_family_model(selected_meta)
+                            else None
+                        )
+                        expected_sha = self._expected_selected_model_sha256(selected_id, selected_meta, spec=active_spec)
                         for pool in (live_pool, background_pool):
                             runtime = pool.get("runtime") if isinstance(pool, dict) else None
                             if not isinstance(runtime, dict):
