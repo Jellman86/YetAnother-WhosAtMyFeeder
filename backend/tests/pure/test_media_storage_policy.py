@@ -43,6 +43,17 @@ def test_keep_photo_evicts_non_photo_media_and_skips_when_already_photo_only():
     assert select_media_evictions(items, per_species_maximum=1, max_bytes=0) == ["mid-confirmed-with-clip"]
 
 
+def test_held_visit_takes_no_place_in_its_species_cap_and_loses_only_extras_to_the_byte_budget():
+    items = [
+        CachedVisit("published", "tit", "2026-01-01", 300),
+        CachedVisit("held", "tit", "2026-01-02", 500, photo_bytes=100, held_for_review=True),
+    ]
+    assert select_media_evictions(items, per_species_maximum=1, max_bytes=0) == []
+    # 800 bytes against 100: the held visit gives up its extras and keeps its 100-byte photo.
+    assert select_media_evictions(items, per_species_maximum=0, max_bytes=100) == ["published", "held"]
+    assert items[1].evictable_bytes == 400
+
+
 def test_byte_budget_subtracts_only_evictable_bytes_for_keep_photo_visits():
     items = [
         CachedVisit("confirmed-old", "tit", "2026-01-01", 500, keep_photo=True, photo_bytes=100),

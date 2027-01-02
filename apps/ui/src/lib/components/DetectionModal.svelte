@@ -1365,6 +1365,8 @@
             Object.assign(detection, nextDetection);
             detectionsStore.recordOwnerSpeciesChoice(nextDetection);
             if (result.photo_changed) detectionsStore.notePhotoChanged(detection.frigate_event);
+            // Which faint crops are offered depends on the name, and no run follows to read them again (#1394).
+            else if (result.status !== 'unchanged') void refreshSnapshotControls(detection.frigate_event);
             onSpeciesSaved?.(detection.frigate_event);
             showTagDropdown = false;
             tagSearchQuery = '';

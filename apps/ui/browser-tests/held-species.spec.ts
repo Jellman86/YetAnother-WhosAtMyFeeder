@@ -343,7 +343,7 @@ for (const theme of ['light', 'dark'] as const) {
             await queue(page).getByText('You asked to check this species').first().evaluate((reason) => reason.scrollIntoView({ block: 'center' }));
             await check('queue', queue(page));
             await queue(page).getByRole('button', { name: 'Work through the queue' }).click();
-            await expect(page.locator('[data-review-reason]')).toContainText('You asked to check every Purple Finch.');
+            await expect(page.locator('[data-review-reason]')).toContainText('You asked to check every Purple Finch.', READY);
             await check('review', page.locator('[data-review-queue-modal]'));
 
             await page.goto(`/events?event=${FINCH_ID}`);

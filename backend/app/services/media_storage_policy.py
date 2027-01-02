@@ -132,12 +132,13 @@ class CachedVisit:
     is_favorite: bool = False
     keep_photo: bool = False
     photo_bytes: int = 0
+    held_for_review: bool = False
 
     @property
     def evictable_bytes(self) -> int:
         if self.is_favorite:
             return 0
-        if self.keep_photo:
+        if self.keep_photo or self.held_for_review:
             return max(0, self.bytes_on_disk - max(0, self.photo_bytes))
         return max(0, self.bytes_on_disk)
 
@@ -155,7 +156,8 @@ def plan_media_evictions(
     counts: Counter[str] = Counter()
     species_evictions: set[str] = set()
     for visit in newest:
-        if visit.is_favorite or visit.event_id in protected:
+        # A held capture is not in the history yet, so it may not push a published one out of its species' limit.
+        if visit.is_favorite or visit.held_for_review or visit.event_id in protected:
             continue
         if visit.keep_photo and visit.evictable_bytes <= 0:
             continue

@@ -2052,8 +2052,8 @@ class MediaCacheService:
     ) -> list[tuple[Path, Path]]:
         """Recheck the parents and record the eviction in one short, file-free write.
 
-        Returns the staged files to put back: all of them for a visit favourited meanwhile, and the main
-        photograph of one confirmed meanwhile.
+        Returns the staged files to put back: all of them for a visit favourited meanwhile, every photograph
+        of one held for review meanwhile, and the main photograph of one confirmed meanwhile.
         """
         from app.database import get_db
         from app.repositories.detection_repository import DetectionRepository
@@ -2064,7 +2064,7 @@ class MediaCacheService:
             await db.execute("BEGIN IMMEDIATE")
             try:
                 rows = await DetectionRepository(db).list_cached_media_visits(sorted(possible_owners))
-                if any(row["is_favorite"] for row in rows):
+                if any(row["is_favorite"] or (kind == "snapshots" and row["held_for_review"]) for row in rows):
                     await db.rollback()
                     return staged
                 returned: list[tuple[Path, Path]] = []
@@ -2114,7 +2114,7 @@ class MediaCacheService:
             return 0, 0, len(paths)
 
         rows = await self._cached_media_visit_rows(possible_owners)
-        if any(row["is_favorite"] for row in rows):
+        if any(row["is_favorite"] or (kind == "snapshots" and row["held_for_review"]) for row in rows):
             return 0, 0, len(paths)
         kept_paths: list[Path] = []
         if kind == "snapshots":

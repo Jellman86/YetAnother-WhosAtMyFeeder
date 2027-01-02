@@ -27,8 +27,6 @@ PAGE_PAUSE_SECONDS = 0.05
 def _any_photo_left(event_id: str, choices: Collection[Mapping[str, Any]]) -> bool:
     """Whether any photograph of the visit is still on disk. A name that cannot be checked counts as one."""
     media = cache_module.media_cache
-    if media._visit_has_set_aside({event_id}):
-        return True
     try:
         paths = [media._snapshot_path(event_id)]
         for choice in choices:
@@ -109,6 +107,9 @@ class DatabaseUpkeepService:
         async with cache_module.media_cache._snapshot_commit_lock(event_id):
             async with get_db() as db:
                 choices, birds = await EvictedPhotoChoiceRepository(db).choices_and_birds([event_id])
+            # Other cleanups add to the set-aside names on this loop, so they are read here and not in a thread.
+            if cache_module.media_cache._visit_has_set_aside({event_id}):
+                return 0
             if await asyncio.to_thread(_any_photo_left, event_id, choices[event_id]):
                 return 0
             unneeded = unneeded_photo_choices(choices[event_id], birds[event_id])

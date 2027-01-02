@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from io import BytesIO
 import os
 import sqlite3
+import threading
 
 from PIL import Image
 import pytest
@@ -295,6 +296,52 @@ async def test_statistics_are_still_refreshed_when_old_choices_cannot_be_removed
     await service.run_once()
     await _plans(feeder, 3)
     assert all("probe_many" in plan for plan in await _plans(feeder, 3))
+
+
+@pytest.mark.asyncio
+async def test_tables_measured_before_a_failure_reach_every_open_connection(feeder, monkeypatch):
+    await _skewed_table(feeder)
+    # The probe table first, then a statement that fails as a locked database would.
+    monkeypatch.setattr(
+        database_module,
+        "LIST_OUTDATED_STATISTICS",
+        "SELECT 'ANALYZE main.upkeep_probe' UNION ALL SELECT 'ANALYZE main.no_such_table'",
+    )
+    with pytest.raises(sqlite3.OperationalError):
+        await database_module.refresh_planner_statistics()
+
+    await _plans(feeder, 3)
+    assert all("probe_many" in plan for plan in await _plans(feeder, 3))
+
+
+@pytest.mark.asyncio
+async def test_files_set_aside_by_another_cleanup_meanwhile_do_not_end_the_pass(feeder):
+    # The other cleanup adds names on the event loop, so they may not be read from a worker thread.
+    await feeder.visit("old", minutes_ago=30)
+    await feeder.visit("new", minutes_ago=5)
+    await feeder.apply_limits()
+    loop_thread = threading.get_ident()
+    readers: list[int] = []
+
+    class Names(set):
+        def __iter__(self):
+            readers.append(threading.get_ident())
+            return super().__iter__()
+
+    feeder.media._set_aside_pending = Names({cache_module.SNAPSHOTS_DIR / "other.jpg"})
+    assert await upkeep_module.DatabaseUpkeepService().remove_evicted_photo_choices() == 3
+    assert readers and set(readers) == {loop_thread}
+
+
+@pytest.mark.asyncio
+async def test_a_visit_whose_photo_is_set_aside_keeps_its_choices(feeder):
+    await feeder.visit("old", minutes_ago=30)
+    await feeder.visit("new", minutes_ago=5)
+    await feeder.apply_limits()
+    feeder.media._set_aside_pending = {cache_module.SNAPSHOTS_DIR / "old.jpg"}
+
+    assert await upkeep_module.DatabaseUpkeepService().remove_evicted_photo_choices() == 0
+    assert await feeder.choices("old") == {"c0", "c1", "c2", "c3"}
 
 
 @pytest.mark.asyncio
