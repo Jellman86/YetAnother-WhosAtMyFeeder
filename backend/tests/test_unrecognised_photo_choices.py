@@ -1,9 +1,11 @@
 """A crop that neither the bird finder nor the species model recognises is not a photo choice (#1394)."""
 
+from io import BytesIO
 import json
 from uuid import uuid4
 
 import httpx
+from PIL import Image
 import pytest
 import pytest_asyncio
 
@@ -12,6 +14,7 @@ from app.main import app
 from app.repositories.detection_repository import Detection, DetectionRepository
 from app.services import high_quality_snapshot_service as hq
 from app.services import unrecognised_crops
+from app.services.media_cache import media_cache
 from app.services.unrecognised_crops import unrecognised_crop_ids
 from app.utils.api_datetime import utc_naive_now
 
@@ -130,6 +133,29 @@ async def test_naming_the_visit_brings_back_the_crops_of_that_animal(listed):
 
     assert "squirrel" not in ids(await listed([WHOLE_FRAME, squirrel]))
     assert "squirrel" in ids(await listed([WHOLE_FRAME, squirrel], name="Sciurus carolinensis"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["auto_best", "model_crop"])
+async def test_choosing_a_photo_by_kind_never_picks_a_crop_that_is_not_offered(listed, mode):
+    # Nothing is selected after going back to the recorded photo, so the highest-ranked choice is taken.
+    faint_bird = crop("bird", "Parus major", 0.5, 0.1)
+    photo = BytesIO()
+    Image.new("RGB", (64, 48), "green").save(photo, format="JPEG")
+    event = (await listed([{**WHOLE_FRAME, "selected": False}, faint_bird, *OBJECTS]))["event_id"]
+    for name in ("whole", "bird", "fat"):
+        await media_cache.cache_snapshot(f"{event}__{name}", photo.getvalue(), source="snapshot_candidate")
+    async with get_db() as db:
+        await db.execute(
+            "UPDATE snapshot_candidates SET image_ref = frigate_event || '__' || candidate_id WHERE frigate_event = ?",
+            (event,),
+        )
+        await db.commit()
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post(f"/api/frigate/{event}/snapshot/apply", json={"mode": mode})
+    assert response.status_code == 200, response.text
+    assert response.json()["applied_candidate_id"] == {"auto_best": "whole", "model_crop": "bird"}[mode]
 
 
 @pytest.mark.asyncio

@@ -82,10 +82,12 @@ follow the age window as before. The same setting is `MEDIA_CACHE__PER_SPECIES_M
 ## Captures held for review
 
 A capture waiting because you [always hold its species for review](explorer.md#always-hold-a-species-for-review)
-is not deleted while it waits. Age cleanup leaves it and its photograph alone, and the missing-event
-policy marks it missing instead of deleting it. Its clips still age out, and so can its photograph if
-you set a storage limit or a limit per species. Once you decide, the capture follows your retention
-period like any other, so an old one goes at the next cleanup.
+is not deleted while it waits. Age cleanup leaves it and its photographs alone, and the missing-event
+policy marks it missing instead of deleting it. A storage limit can take its clips and its other photo
+choices, but never the main photograph you decide by. A limit per species neither removes nor counts
+it, so captures that wait never push out the photographs of ones already in your history. Its clips
+still age out. Once you decide, the capture follows your retention period and limits like any other,
+so an old one goes at the next cleanup.
 
 ## Retention boundaries
 

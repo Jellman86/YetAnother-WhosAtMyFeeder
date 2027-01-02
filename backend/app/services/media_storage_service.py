@@ -832,9 +832,9 @@ class MediaStorageService:
                 ):
                     await db.rollback()
                     return None
-                keep_photo = any(row.get("owner_confirmed") for row in current) or await asyncio.to_thread(
-                    cache_module.has_manual_snapshot_selection, event_id
-                )
+                keep_photo = any(
+                    row["owner_confirmed"] or row["held_for_review"] for row in current
+                ) or await asyncio.to_thread(cache_module.has_manual_snapshot_selection, event_id)
                 target_paths = (
                     [path for path in paths if not cache_module.is_canonical_snapshot_file(event_id, path)]
                     if keep_photo
@@ -892,6 +892,7 @@ class MediaStorageService:
                 is_favorite=bool(row["is_favorite"]),
                 keep_photo=bool(row.get("owner_confirmed")) or (row["event_id"] in scan.manual_selected),
                 photo_bytes=scan.photo_sizes.get(row["event_id"], 0),
+                held_for_review=row["held_for_review"],
             )
             for row in all_rows
             if row["event_id"] in scan.sizes

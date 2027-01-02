@@ -700,8 +700,8 @@ class DatabasePool:
             for analyze_table in outdated:
                 await conn.execute(analyze_table)
                 await conn.commit()
-        if outdated:
-            self._on_old_statistics.update(self._all_connections)
+                # Marked table by table: a later one that fails must not hide the ones already measured.
+                self._on_old_statistics.update(self._all_connections)
         return len(outdated)
 
     async def _close(self, conn: aiosqlite.Connection) -> None:

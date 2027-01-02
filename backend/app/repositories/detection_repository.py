@@ -7235,7 +7235,7 @@ class DetectionRepository:
         return results
 
     async def list_cached_media_visits(self, event_ids: list[str]) -> list[dict]:
-        """Resolve ownership, canonical species, favourite and owner-confirmed state in bounded pages."""
+        """Resolve ownership, canonical species, favourite, owner-confirmed and held state in bounded pages."""
         key = self._canonical_key_sql()
         join = self._taxonomy_join_sql()
         confirmed = await owner_confirmed_sql(self.db, "d")
@@ -7246,7 +7246,7 @@ class DetectionRepository:
             async with self.db.execute(
                 f"""SELECT d.frigate_event, {key}, d.detection_time,
                     EXISTS(SELECT 1 FROM detection_favorites f WHERE f.detection_id=d.id),
-                    CASE WHEN {confirmed} THEN 1 ELSE 0 END
+                    CASE WHEN {confirmed} THEN 1 ELSE 0 END, d.held_for_review
                     FROM detections d {join} WHERE d.frigate_event IN ({placeholders})""",
                 page,
             ) as cursor:
@@ -7258,6 +7258,7 @@ class DetectionRepository:
                     "detected_at": str(row[2]),
                     "is_favorite": bool(row[3]),
                     "owner_confirmed": bool(row[4]),
+                    "held_for_review": bool(row[5]),
                 }
                 for row in rows
             )

@@ -2174,7 +2174,11 @@ async def _apply_snapshot_candidate(request_body: SnapshotApplyRequest, event_id
                 raise HTTPException(status_code=404, detail=image_unavailable)
             snapshot_source = "frigate_snapshot"
     else:
-        candidates = await _list_snapshot_candidates(event_id)
+        if request_body.mode == "candidate":
+            candidates = await _list_snapshot_candidates(event_id)
+        else:
+            # Picked by kind and not by name, so only among the photos a person would be offered (#1394).
+            candidates = (await _read_snapshot_candidate_listing(event_id)).candidates
         candidate = _pick_snapshot_candidate(candidates, request_body)
         if candidate is None:
             raise HTTPException(status_code=404, detail="Snapshot candidate unavailable")

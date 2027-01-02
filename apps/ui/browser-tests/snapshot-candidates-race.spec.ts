@@ -66,6 +66,33 @@ test('completed reclassification refreshes an open record even when its species 
     expect(fixture.errors).toEqual([]);
 });
 
+test('picking another species offers the photo choices that species brings back', async ({ page }) => {
+    const fixture = await open(page);
+    await page.route(url => url.pathname === '/api/species/search', route => route.fulfill({ json: [
+        { id: 'Sciurus carolinensis', display_name: 'Grey Squirrel', common_name: 'Grey Squirrel', scientific_name: 'Sciurus carolinensis' }
+    ] }));
+    await page.route(url => url.pathname === '/api/events/A', route => {
+        if (route.request().method() !== 'PATCH') return route.fallback();
+        // Crops that read as the new animal are offered from now on (#1394).
+        fixture.other = 'shown';
+        return route.fulfill({ json: { status: 'updated', event_id: 'A', old_species: 'Capture A', new_species: 'Grey Squirrel',
+            category_name: 'Sciurus carolinensis', scientific_name: 'Sciurus carolinensis', common_name: 'Grey Squirrel',
+            manual_tagged: true, photo_changed: false } });
+    });
+    await release(fixture, false);
+    const choices = page.locator('[data-frame-strip] button[aria-pressed]');
+    await expect(page.locator('[data-counted-birds-total]')).toHaveText('1');
+    const before = await choices.count();
+
+    await page.locator('[data-detection-pick]').click();
+    await page.locator('#manual-tag-species-search').fill('squirrel');
+    await page.getByRole('button', { name: /Grey Squirrel/ }).click();
+
+    await expect(page.locator('#manual-tag-species-search')).toHaveCount(0);
+    await expect(choices).toHaveCount(before + 1);
+    expect(fixture.errors).toEqual([]);
+});
+
 test('progress ticks and another record finishing do not reread the open record until it finishes', async ({ page }) => {
     const fixture = await open(page);
     await release(fixture, false);
