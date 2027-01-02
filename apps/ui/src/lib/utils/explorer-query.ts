@@ -1,3 +1,4 @@
+import { flag, oneOf, taxonId } from './address-values';
 import { firstOfLastDays, toLocalYMD } from './date-only';
 import type { ExplorerSubjects, GardenReview } from './garden-explorer';
 
@@ -49,8 +50,6 @@ export const EXPLORER_DATE_PRESETS: readonly ExplorerDatePreset[] = ['all', '24h
 const MAX_NAME_LENGTH = 128;
 export const MAX_SPECIES_LENGTH = 256;
 const MAX_PAGE = 100_000;
-// Catalogue ids are SQLite integers; anything this large is not one the catalogue gave out.
-const MAX_TAXON_ID = 2_147_483_647;
 
 export function defaultExplorerQuery(): ExplorerQuery {
     return {
@@ -72,14 +71,6 @@ export function defaultExplorerQuery(): ExplorerQuery {
     };
 }
 
-function oneOf<T extends string>(value: string | null, allowed: readonly T[]): T | null {
-    return value !== null && (allowed as readonly string[]).includes(value) ? (value as T) : null;
-}
-
-function flag(value: string | null): boolean {
-    return value === '1' || value === 'true';
-}
-
 /** A name as the rail would hold it: printable, trimmed and of a length the API accepts. */
 function name(value: string | null, maxLength: number): string {
     const trimmed = value?.trim() ?? '';
@@ -93,12 +84,6 @@ function calendarDay(value: string | null): string {
     const [year, month, day] = value.split('-').map(Number);
     const date = new Date(Date.UTC(year, month - 1, day));
     return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day ? value : '';
-}
-
-function taxonId(value: string | null): number | null {
-    if (!value || !/^\d+$/.test(value)) return null;
-    const id = Number(value);
-    return id >= 1 && id <= MAX_TAXON_ID ? id : null;
 }
 
 function pageNumber(value: string | null): number {

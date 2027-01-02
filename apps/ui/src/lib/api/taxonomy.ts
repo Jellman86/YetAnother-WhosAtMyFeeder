@@ -11,6 +11,8 @@ export type TaxonFactsPage = components['schemas']['TaxonFactsResponse'];
 export type TaxonPhoto = components['schemas']['TaxonPhotoResponse'];
 export type TaxonOtherName = components['schemas']['TaxonOtherNameResponse'];
 export type TaxonNames = components['schemas']['TaxonNamesResponse'];
+export type TaxonVisitor = components['schemas']['TaxonVisitorResponse'];
+export type TaxonVisitors = components['schemas']['TaxonVisitorsResponse'];
 
 export interface SpeciesLineageOptions {
     rank?: string | null;
@@ -72,6 +74,13 @@ export async function fetchTaxonChildren(taxonId: number, signal?: AbortSignal):
         timeoutMs: 15_000
     });
     return handleResponse<TaxonChildren>(response);
+}
+
+/** Every taxon at or above a species recorded here, with what was recorded: the whole tree in one read. */
+export async function fetchTaxonVisitors(signal?: AbortSignal): Promise<TaxonVisitors> {
+    // The first read of a long history builds the summary every later one reuses.
+    const response = await apiFetch(`${API_BASE}/taxonomy/visitors`, { signal, timeoutMs: 30_000 });
+    return handleResponse<TaxonVisitors>(response);
 }
 
 /** What this install recorded of each taxon, one open level of the tree in one request. */
