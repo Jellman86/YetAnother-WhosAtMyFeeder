@@ -505,6 +505,59 @@ describe('modal-history controller', () => {
         expect(browser.currentUrl()).toBe('/dashboard');
     });
 
+    it('leaves the page under a dialog at the address that opens its record again, then goes where it was asked', () => {
+        const browser = createFakeBrowser(['/', '/events?camera=Feeder']);
+        const controller = createModalHistoryController(browser.host, 'session-return');
+        const routeNavigations: string[] = [];
+        browser.onPopState((event) => {
+            if (controller.handlePopState(event)) return;
+            routeNavigations.push(browser.currentUrl());
+        });
+
+        const releaseRecord = controller.register(() => {});
+        let appliedAt: string | null = null;
+        controller.applyNavigation('/family-tree?taxon=7', {
+            returnTo: '/events?camera=Feeder&event=abc',
+            // The page that opens reads its own address, so it is told only once the address is right.
+            onapplied: () => {
+                appliedAt = browser.currentUrl();
+                releaseRecord();
+            }
+        });
+        expect(appliedAt).toBeNull();
+        browser.flushAll();
+
+        expect(appliedAt).toBe('/family-tree?taxon=7');
+        expect(browser.entries().map((entry) => entry.url)).toEqual(['/', '/events?camera=Feeder&event=abc', '/family-tree?taxon=7']);
+        expect(routeNavigations).toEqual([]);
+
+        browser.browserGo(-1);
+        browser.flushAll();
+        expect(routeNavigations).toEqual(['/events?camera=Feeder&event=abc']);
+        browser.browserGo(-1);
+        browser.flushAll();
+        expect(browser.currentUrl()).toBe('/');
+    });
+
+    it('says an ordinary navigation is done at once, and one from stacked dialogs when the address is', () => {
+        const browser = createFakeBrowser(['/']);
+        const controller = createModalHistoryController(browser.host, 'session-applied');
+        browser.onPopState((event) => void controller.handlePopState(event));
+        const applied: string[] = [];
+        const onapplied = (): void => void applied.push(browser.currentUrl());
+
+        controller.applyNavigation('/events', { onapplied });
+        expect(applied).toEqual(['/events']);
+
+        const releases = [controller.register(() => {}), controller.register(() => {})];
+        controller.applyNavigation('/species', { onapplied });
+        expect(applied).toEqual(['/events']);
+        releases.forEach((release) => release());
+        browser.flushAll();
+        expect(applied).toEqual(['/events', '/species']);
+        expect(browser.entries().slice(0, browser.index() + 1).map((entry) => entry.url)).toEqual(['/', '/events', '/species']);
+    });
+
     it('preserves query URL updates made while a modal (such as FilterSheet) is open', () => {
         const browser = createFakeBrowser(['/', '/events']);
         const controller = createModalHistoryController(browser.host, 'session-10');
@@ -749,7 +802,7 @@ describe('modal-history controller', () => {
         browser.flushAll();
 
         expect(browser.currentUrl()).toBe('/species');
-        expect(browser.entries().map((entry) => entry.url)).toEqual(['/', '/events', '/species']);
+        expect(browser.entries().slice(0, browser.index() + 1).map((entry) => entry.url)).toEqual(['/', '/events', '/species']);
     });
 
     it('does not over-rewind if a multi-step Back already landed past base before deferred unwind ran', () => {

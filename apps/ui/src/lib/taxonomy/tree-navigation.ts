@@ -9,38 +9,29 @@ export interface NavigableNode {
     id: string;
     parentId: string | null;
     depth: number;
-    expandable: boolean;
-    expanded: boolean;
 }
 
-export type TreeKeyAction = { kind: 'focus' | 'expand' | 'collapse'; id: string } | null;
-
 /**
- * What a key does from the focused node. Up and Down step through the visible nodes, Home and End
- * jump to the ends, Right opens a closed group or steps into an open one, and Left closes an open
- * group or steps out to the parent.
+ * The node a key moves to from the focused one, or null when it moves nowhere. Up and Down step
+ * through the nodes, Home and End jump to the ends, Right steps into a group and Left out of one.
+ * Every group is drawn open, so there is nothing for a key to open or close.
  */
-export function treeKeyAction(nodes: readonly NavigableNode[], focusedId: string, key: string): TreeKeyAction {
+export function treeKeyTarget(nodes: readonly NavigableNode[], focusedId: string, key: string): string | null {
     const index = nodes.findIndex((node) => node.id === focusedId);
     if (index < 0) return null;
-    const node = nodes[index];
-    const focus = (target: NavigableNode | undefined): TreeKeyAction => (target ? { kind: 'focus', id: target.id } : null);
-
     switch (key) {
         case 'ArrowDown':
-            return focus(nodes[index + 1]);
+            return nodes[index + 1]?.id ?? null;
         case 'ArrowUp':
-            return focus(nodes[index - 1]);
+            return nodes[index - 1]?.id ?? null;
         case 'Home':
-            return focus(nodes[0]);
+            return nodes[0].id;
         case 'End':
-            return focus(nodes[nodes.length - 1]);
+            return nodes[nodes.length - 1].id;
         case 'ArrowRight':
-            if (node.expandable && !node.expanded) return { kind: 'expand', id: node.id };
-            return nodes[index + 1]?.parentId === node.id ? focus(nodes[index + 1]) : null;
+            return nodes[index + 1]?.parentId === focusedId ? nodes[index + 1].id : null;
         case 'ArrowLeft':
-            if (node.expandable && node.expanded) return { kind: 'collapse', id: node.id };
-            return focus(nodes.find((candidate) => candidate.id === node.parentId));
+            return nodes[index].parentId;
         default:
             return null;
     }
@@ -52,7 +43,7 @@ export function treeKeyAction(nodes: readonly NavigableNode[], focusedId: string
  */
 export type OutlineGuide = 'none' | 'line' | 'tee' | 'last';
 
-export function outlineGuides(nodes: readonly Pick<NavigableNode, 'id' | 'parentId' | 'depth'>[]): Map<string, OutlineGuide[]> {
+export function outlineGuides(nodes: readonly NavigableNode[]): Map<string, OutlineGuide[]> {
     const lastChild = new Map<string | null, string>();
     const parentOf = new Map<string, string | null>();
     for (const node of nodes) {

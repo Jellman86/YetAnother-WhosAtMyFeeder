@@ -2,7 +2,7 @@ import type { TaxonVisitor } from '../api/taxonomy';
 
 const DAY_MS = 86_400_000;
 /** How long an animal counts as new, and how much history must come before that for "new" to mean anything. */
-export const NEW_FOR_DAYS = 30;
+const NEW_FOR_DAYS = 30;
 
 /**
  * The species first seen here in the last 30 days, or null when that cannot be told.

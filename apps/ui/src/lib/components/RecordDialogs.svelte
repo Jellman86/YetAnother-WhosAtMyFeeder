@@ -37,6 +37,8 @@
         /** The visit the record's capture belongs to, when the page opened it from that visit. Cleared on close. */
         visit?: RecordVisit | null;
         onViewSpecies: (speciesName: string, scientificName?: string | null) => void;
+        /** Opens another page from the record. */
+        onNavigate?: (path: string) => void;
         onDeleteSuccess?: (frigateEvent: string, detectionTime?: string) => void | Promise<void>;
         onHideSuccess?: (frigateEvent: string, detectionTime: string | undefined, isHidden: boolean) => void | Promise<void>;
         /** A bird correction, exclusion or recount, for a page that shows counts the server keeps. */
@@ -53,6 +55,7 @@
         video = $bindable(),
         visit = $bindable(null),
         onViewSpecies,
+        onNavigate,
         onDeleteSuccess,
         onHideSuccess,
         onbirdschanged,
@@ -325,6 +328,7 @@
                     onFetchFullVisit={fullVisitHandler}
                     onPlayVideo={play}
                     onViewSpecies={viewSpecies}
+                    {onNavigate}
                     {onDeleteSuccess}
                     {onHideSuccess}
                     {onbirdschanged}

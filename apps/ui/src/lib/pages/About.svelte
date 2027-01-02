@@ -360,6 +360,7 @@
     bind:record={selectedEvent}
     bind:video
     onViewSpecies={(species: string, scientificName?: string | null) => openSpecies(species, scientificName)}
+    {onNavigate}
     onDeleteSuccess={(frigateEvent: string) => forgetVisit(frigateEvent)}
     onHideSuccess={(frigateEvent: string, _time: string | undefined, isHidden: boolean) => {
         if (isHidden) forgetVisit(frigateEvent);

@@ -89,11 +89,6 @@
     "dark": 0,
     "arbitrary": 1
   },
-  "lib/components/FamilyTreeDialog.svelte": {
-    "palette": 0,
-    "dark": 0,
-    "arbitrary": 1
-  },
   "lib/components/FieldLog.svelte": {
     "palette": 0,
     "dark": 0,
@@ -263,16 +258,6 @@
     "palette": 0,
     "dark": 0,
     "arbitrary": 3
-  },
-  "lib/components/TaxonCard.svelte": {
-    "palette": 60,
-    "dark": 28,
-    "arbitrary": 1
-  },
-  "lib/components/TaxonMarker.svelte": {
-    "palette": 16,
-    "dark": 8,
-    "arbitrary": 0
   },
   "lib/components/Toast.svelte": {
     "palette": 15,

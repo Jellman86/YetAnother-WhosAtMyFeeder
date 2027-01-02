@@ -21,6 +21,7 @@
     import { currentNamingStyle } from '../taxonomy/naming-style';
     import { newThisMonth } from '../taxonomy/new-this-month';
     import { taxonNames } from '../taxonomy/nomenclature';
+    import { createSearchRevealController } from '../taxonomy/search-reveal';
     import { choose, compareTaxa, lightTree, NOTHING_CHOSEN, settleChoice, type TreeChoice } from '../taxonomy/tree-choice';
     import { layoutTree } from '../taxonomy/tree-layout';
     import { alignColumns } from '../taxonomy/visitor-geometry';
@@ -152,27 +153,26 @@
         void drawing?.reveal(taxonId);
     }
 
-    let finding: AbortController | null = null;
+    const finding = createSearchRevealController();
     function stopFinding(): void {
-        finding?.abort();
-        finding = null;
+        finding.cancel();
         notice = null;
     }
 
-    async function pickFound(taxon: Taxon): Promise<void> {
-        stopFinding();
-        const controller = new AbortController();
-        finding = controller;
-        try {
-            await reading.locate(taxon.taxon_id, controller.signal);
-            if (controller.signal.aborted) return;
-            if (!chosenIds.has(taxon.taxon_id)) pick(taxon.taxon_id);
-            await drawing?.reveal(taxon.taxon_id, { focus: true });
-        } catch (error) {
-            if (controller.signal.aborted) return;
-            logger.warn('Family tree search target unavailable', { taxon: taxon.taxon_id, error });
-            notice = $_('taxonomy.search_failed', { default: 'Search could not load.' });
-        }
+    async function pickFound({ taxon_id: taxonId }: Taxon): Promise<void> {
+        notice = null;
+        await finding.reveal({
+            load: (signal) => reading.locate(taxonId, signal),
+            apply: () => {
+                if (!chosenIds.has(taxonId)) pick(taxonId);
+                return true;
+            },
+            focus: () => drawing?.reveal(taxonId, { focus: true }),
+            onError: (error) => {
+                logger.warn('Family tree search target unavailable', { taxon: taxonId, error });
+                notice = $_('taxonomy.search_failed', { default: 'Search could not load.' });
+            }
+        });
     }
 
     function clear(): void {
@@ -262,11 +262,12 @@
         window.addEventListener('popstate', reread);
         return () => {
             window.removeEventListener('popstate', reread);
-            finding?.abort();
+            finding.cancel();
             reading.stop();
         };
     });
 
+    // Heard on the document: the shell's own shortcuts take every Escape that reaches the window.
     function onkeydown(event: KeyboardEvent): void {
         if (event.key !== 'Escape' || event.defaultPrevented || choice.first === null) return;
         // A dialog over the page takes Escape for itself.
@@ -287,7 +288,7 @@
     };
 </script>
 
-<svelte:window {onkeydown} />
+<svelte:document {onkeydown} />
 
 {#snippet panel(onclear?: () => void)}
     {#if reading.visitors}
@@ -300,7 +301,7 @@
         <StateBlock state="loading" cause={$_('taxonomy.loading', { default: 'Loading the family tree' })} />
         <div class="card-base h-96 animate-pulse motion-reduce:animate-none" aria-hidden="true"></div>
     {:else if reading.state === 'refused'}
-        <StateBlock state="off" cause={$_('taxonomy.page.refused', { default: 'This feeder does not share its history with visitors, so there is no tree to show. Sign in to see it.' })} />
+        <StateBlock state="off" cause={$_('taxonomy.page.refused', { default: 'This feeder does not share its history with guests, so there is no tree to show. Sign in to see it.' })} />
     {:else if reading.state === 'failed' || !reading.visitors}
         <StateBlock
             state="failed"

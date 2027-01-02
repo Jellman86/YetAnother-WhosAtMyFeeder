@@ -2,6 +2,7 @@
     import { accessibilityApplied, prefersReducedMotion } from '../stores/accessibility_applied.svelte';
     import Separator from '../components/Separator.svelte';
     import Segmented from '../components/ui/Segmented.svelte';
+    import FamilyTreeLink from '../components/family-tree/FamilyTreeLink.svelte';
     import Disclosure from '../components/ui/Disclosure.svelte';
     import ChartFigure from '../components/ui/ChartFigure.svelte';
     import DailyTotalsNote from '../components/DailyTotalsNote.svelte';
@@ -2495,6 +2496,7 @@
                         {$_('leaderboard.include_unknown')}
                     </label>
                 </Disclosure>
+                <FamilyTreeLink class="px-3 py-2 text-xs" {onNavigate} />
             </div>
         </div>
         {#if span === 'custom'}

@@ -1,12 +1,13 @@
 <script lang="ts">
     import { onMount, tick } from 'svelte';
+    import { MediaQuery } from 'svelte/reactivity';
     import { _ } from 'svelte-i18n';
     import { settingsScrollBehaviour } from '../../settings/scroll-behaviour';
     import type { TaxonFactsStore } from '../../utils/taxon-facts.svelte';
     import type { NodeLight, TreeChoice } from '../../taxonomy/tree-choice';
     import { currentNamingStyle } from '../../taxonomy/naming-style';
     import { taxonNames } from '../../taxonomy/nomenclature';
-    import { treeKeyAction } from '../../taxonomy/tree-navigation';
+    import { treeKeyTarget } from '../../taxonomy/tree-navigation';
     import { nodeWords } from '../../taxonomy/tree-words';
     import type { DrawnTaxon } from '../../taxonomy/visitor-tree';
     import type { AlignedLayout } from '../../taxonomy/visitor-geometry';
@@ -36,6 +37,9 @@
     let { layout, mode, junction, lights, choice, fresh, facts, onchoose }: Props = $props();
 
     const style = $derived(currentNamingStyle());
+    /** The list has room for the scientific name beside the common one, except on a phone. */
+    const beyondPhone = new MediaQuery('min-width: 640px', true);
+    const bothNames = $derived(mode === 'outline' && beyondPhone.current);
     const UNLIT: NodeLight = { path: null, chosen: null, shared: false, dimmed: false };
 
     /** A parent's tips and groups, its place among its siblings, and every word it shows or says. */
@@ -63,7 +67,8 @@
                 words,
                 isNew,
                 counted: item.taxon.species_seen > 1,
-                label: [names.primary.text, rank, ...words].filter(Boolean).join(', '),
+                // The words on screen come first and in their order, so that saying them finds the node.
+                label: [names.primary.text, bothNames && item.animal ? names.secondary?.text : null, ...words, rank].filter(Boolean).join(', '),
                 light: lights.get(node.id) ?? UNLIT,
                 photo: ownPhoto(facts.get(item.taxon.taxon_id))?.url ?? null,
                 tip: !parents.has(node.id),
@@ -104,16 +109,12 @@
             choose(node.item, node.id);
             return;
         }
-        const action = treeKeyAction(
-            nodes.map((node) => ({ id: node.id, parentId: node.parentId, depth: node.level, expandable: false, expanded: true })),
-            current,
-            event.key
-        );
-        if (!action) return;
+        const target = treeKeyTarget(nodes.map((node) => ({ id: node.id, parentId: node.parentId, depth: node.level })), current, event.key);
+        if (target === null) return;
         event.preventDefault();
-        focusedId = action.id;
+        focusedId = target;
         void tick().then(() => {
-            const element = elementFor(action.id);
+            const element = elementFor(target);
             element?.focus({ preventScroll: true });
             element?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
         });
@@ -165,7 +166,7 @@
             {onkeydown}
         >
             {#if mode === 'outline'}
-                <FamilyTreeList {nodes} {tabStop} comparing={choice.second !== null} onchoose={choose} onfocus={(id) => (focusedId = id)} />
+                <FamilyTreeList {nodes} {tabStop} {bothNames} comparing={choice.second !== null} onchoose={choose} onfocus={(id) => (focusedId = id)} />
             {:else if mode === 'fan'}
                 <FamilyTreeFan {nodes} links={layout.links} columns={layout.columns} rows={layout.rows} {room} {tabStop} onchoose={choose} onfocus={(id) => (focusedId = id)} />
             {:else}

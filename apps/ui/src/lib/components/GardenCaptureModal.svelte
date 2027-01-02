@@ -83,8 +83,10 @@
         /** Plays the capture's Frigate clip, as its card and row do. */
         /** The capture and its title, so the player can be titled by the animal. */
         onplay?: (capture: GardenCapture, title: string) => void;
+        /** Opens another page, such as the family tree, from the record. */
+        onNavigate?: (path: string) => void;
     }
-    let { capture, group = [capture], groupKind = 'position', groupTotal = group.length, groupOffset = 0, groupLoading = false, groupError = null, onpage, onclose, onchanged, onselect, ongroupdismissed, onplay }: Props = $props();
+    let { capture, group = [capture], groupKind = 'position', groupTotal = group.length, groupOffset = 0, groupLoading = false, groupError = null, onpage, onclose, onchanged, onselect, ongroupdismissed, onplay, onNavigate }: Props = $props();
 
     let dialog = $state<HTMLElement | null>(null);
     let size = $state<readonly [number, number] | undefined>(undefined);
@@ -774,7 +776,7 @@
                 {#if error}<p class="text-sm font-semibold text-status-fail" role="alert">{error}</p>{/if}
 
                 {#if lineageName || lineageTaxonId}
-                    <TaxonomyLineage scientificName={lineageName ?? ''} taxonId={lineageTaxonId} rank={lineageRank} commonName={view.name} subject="animal" />
+                    <TaxonomyLineage scientificName={lineageName ?? ''} taxonId={lineageTaxonId} rank={lineageRank} commonName={view.name} subject="animal" {onNavigate} />
                 {/if}
 
                 {#if referenceName && (speciesInfoLoading || speciesInfo || speciesInfoError)}

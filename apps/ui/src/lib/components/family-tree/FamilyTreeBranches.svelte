@@ -27,7 +27,7 @@
     let { nodes, links, columns, rows, room, unit, tabStop, onchoose, onfocus }: Props = $props();
 
     /** Room for a name on two lines with its visits beneath, and never under a 44px target. */
-    const rowHeight = $derived(Math.max(3.5, 46 / unit));
+    const rowHeight = $derived(Math.max(3.5, 54 / unit));
 
     // Names are measured in the typeface and the text size the reader chose, whatever the language.
     // Bold, because the ones on a lit branch are, and lighting one must not move it.

@@ -34,7 +34,7 @@
     <div class="space-y-1">
         <h2 class="font-display text-lg font-bold leading-snug text-strong">{$_('taxonomy.page.start_title', { default: 'Choose an animal' })}</h2>
         <p class="text-sm text-muted">
-            {$_('taxonomy.page.start', { default: 'Its branch lights up, back to everything it shares a group with. Choose a second to compare the two.' })}
+            {$_('taxonomy.page.start', { default: 'Its branch lights up, and this panel describes it. Choose a second animal to compare the two.' })}
         </p>
     </div>
     {#if summary.newest?.first_seen}

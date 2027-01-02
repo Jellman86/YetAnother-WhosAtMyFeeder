@@ -54,7 +54,7 @@
                         <button
                             type="button"
                             class="min-h-11 min-w-11 rounded-lg px-1.5 font-semibold text-muted focus-ring hover:bg-surface-raised hover:text-strong"
-                            aria-label={$_('taxonomy.page.trunk_more', { values: { count: hidden.length }, default: 'Show {count} more ranks' })}
+                            aria-label={$_('taxonomy.page.trunk_more', { values: { count: hidden.length }, default: '{count, plural, one {Show # more rank} other {Show # more ranks}}' })}
                             onclick={() => (opened = true)}
                             data-tree-trunk-more
                         >…</button>

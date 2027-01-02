@@ -60,11 +60,6 @@ export function layoutTree<T>(root: LayoutInput<T>): Layout<T> {
     return { nodes, links, rows: Math.max(1, nextRow), depth: maxDepth };
 }
 
-/** Pixel position on the horizontal tree: depth across, row down. */
-export function treePoint(node: { depth: number; row: number }, columnWidth: number, rowHeight: number, inset = 16) {
-    return { x: inset + node.depth * columnWidth, y: inset + node.row * rowHeight };
-}
-
 /**
  * Pixel position on the fan, relative to its centre: rows spread over `sweep` radians starting at
  * `start`, depth outward in rings. The root sits at the centre.

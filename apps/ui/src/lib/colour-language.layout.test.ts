@@ -187,7 +187,6 @@ const ATTENTION_COMPONENTS: Record<string, string> = {
     'components/LazyRoute.svelte': 'a page that could not load',
     'components/LanguageSelector.svelte': 'a language that could not load',
     'components/ProviderWarning.svelte': 'an accelerator that is not being used',
-    'components/FamilyTreeDialog.svelte': 'part of the tree that could not load',
     'components/health/HealthSystemStatus.svelte': 'a Frigate snapshot setting that needs the owner',
     'pages/Notifications.svelte': 'notifications and jobs that need the owner',
     'pages/AudioHistory.svelte': 'filters changed but not yet applied',

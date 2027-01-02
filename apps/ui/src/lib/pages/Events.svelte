@@ -59,6 +59,8 @@
     import { _ } from 'svelte-i18n';
     import Pagination from '../components/Pagination.svelte';
     import Segmented from '../components/ui/Segmented.svelte';
+    import FamilyTreeLink from '../components/family-tree/FamilyTreeLink.svelte';
+    import type { NavigateTo } from '../app/page-navigation';
     import AddObservationLink from '../components/AddObservationLink.svelte';
     import DetectionCard from '../components/DetectionCard.svelte';
     import DetectionRow from '../components/DetectionRow.svelte';
@@ -108,7 +110,7 @@
 
     type Props = {
         /** Opens an in-app address in place, so the shell stays and unsaved work elsewhere is asked about. */
-        onNavigate?: (path: string) => void;
+        onNavigate?: NavigateTo;
         /** Starts loading a page's code when its link is pointed at or focused. */
         onPrefetch?: (path: string) => void;
     };
@@ -1592,6 +1594,16 @@
         noteHistoryUrlReplaced(next);
     }
 
+    /** Leaves for another page from an open record. Back opens the same record again, over the same filters. */
+    function leaveRecord(param: 'event' | typeof GARDEN_CAPTURE_PARAM, id: string): ((path: string) => void) | undefined {
+        if (!onNavigate) return undefined;
+        return (path) => {
+            const url = new URL(window.location.href);
+            url.searchParams.set(param, id);
+            onNavigate(path, { returnTo: `${url.pathname}${url.search}` });
+        };
+    }
+
     async function openLinkedGardenCapture(id: string, signal: AbortSignal): Promise<void> {
         const narrowedSince = guestNarrowingWatch();
         try {
@@ -2630,10 +2642,15 @@
     {/if}
 {/snippet}
 
+{#snippet familyTree()}
+    <FamilyTreeLink class="px-3 py-2 text-xs" {onNavigate} {onPrefetch} />
+{/snippet}
+
 {#snippet sheetControls()}
     <div class="flex flex-wrap items-center gap-2" data-explorer-sheet-controls>
         {@render heardToggle()}
         {@render multiSelectToggle()}
+        {@render familyTree()}
     </div>
 {/snippet}
 
@@ -2715,6 +2732,7 @@
                 </button>
                 {@render viewSwitch()}
                 {@render multiSelectToggle()}
+                {@render familyTree()}
                 {@render addObservation()}
             </div>
         {/if}
@@ -3223,6 +3241,7 @@
         selectedSpecies = species;
         selectedScientificName = scientificName ?? null;
     }}
+    onNavigate={selectedEvent ? leaveRecord('event', selectedEvent.frigate_event) : undefined}
     onDeleteSuccess={async (deletedEventId: string, detectionTime?: string) => {
         events = events.filter((event) => event.frigate_event !== deletedEventId);
         detectionsStore.removeDetection(deletedEventId, detectionTime);
@@ -3267,6 +3286,7 @@
                     onselect={(capture) => (selectedGarden = capture)}
                     ongroupdismissed={gardenGroupDismissed}
                     onplay={(capture, title) => { closeGardenRecord(); playGardenClip(capture, title); }}
+                    onNavigate={leaveRecord(GARDEN_CAPTURE_PARAM, selectedGarden.id)}
                 />
             {/if}
         {/snippet}
@@ -3281,6 +3301,7 @@
                     scientificName={selectedScientificName}
                     onNavigate={onNavigate ? (path) => {
                         onNavigate(path);
+                        if (!path.startsWith('/events')) return;
                         openAddress();
                         void loadEvents();
                     } : undefined}

@@ -14,9 +14,11 @@
         nodes: TreeNodeView[];
         tabStop: string | null;
         comparing: boolean;
+        /** Each animal's scientific name beneath its common one. */
+        bothNames: boolean;
     }
 
-    let { nodes, tabStop, comparing, onchoose, onfocus }: Props = $props();
+    let { nodes, tabStop, comparing, bothNames, onchoose, onfocus }: Props = $props();
 
     const guides = $derived(outlineGuides(nodes.map((node) => ({ id: node.id, parentId: node.parentId, depth: node.level }))));
     const mark = (light: TreeNodeView['light']): string =>
@@ -51,8 +53,8 @@
                     <span class="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-center sm:justify-between sm:gap-4">
                         <span class="min-w-0 wrap-break-word">
                             <TaxonNameText name={node.names.primary} class="text-sm leading-tight {light.chosen ? 'font-bold text-strong' : light.dimmed ? 'text-muted' : 'font-medium text-strong'}" />
-                            {#if node.names.secondary}
-                                <TaxonNameText name={node.names.secondary} class="hidden text-xs text-muted sm:block" />
+                            {#if bothNames && node.names.secondary}
+                                <TaxonNameText name={node.names.secondary} class="block text-xs text-muted" />
                             {/if}
                         </span>
                         <TreeWords {node} class="text-xs sm:shrink-0 sm:text-right" />

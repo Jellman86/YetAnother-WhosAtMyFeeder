@@ -131,6 +131,8 @@
         onDeleteSuccess?: (frigateEvent: string, detectionTime?: string) => void | Promise<void>;
         onHideSuccess?: (frigateEvent: string, detectionTime: string | undefined, isHidden: boolean) => void | Promise<void>;
         onViewSpecies: (speciesName: string) => void;
+        /** Opens another page, such as the family tree, from the record. */
+        onNavigate?: (path: string) => void;
         onbirdschanged?: () => void;
         /** The block made from this record, while it can be undone or its Undo has something to say. */
         block?: RecordBlock | null;
@@ -158,6 +160,7 @@
         onDeleteSuccess,
         onHideSuccess,
         onViewSpecies,
+        onNavigate,
         onbirdschanged,
         block = null,
         blockDeciding = false,
@@ -2610,7 +2613,7 @@
             {#if recordShortLandscape.current}{@render decision()}{/if}
             <div class="flex min-w-0 flex-col gap-5 {showTagDropdown ? 'blur-xs pointer-events-none select-none' : ''}" data-detection-secondary-column>
             {#if !isUnknownSpecies && detection.scientific_name}
-                <TaxonomyLineage scientificName={detection.scientific_name} commonName={detection.common_name} />
+                <TaxonomyLineage scientificName={detection.scientific_name} commonName={detection.common_name} {onNavigate} />
             {/if}
 
             {#if !isUnknownSpecies && detection.display_name}

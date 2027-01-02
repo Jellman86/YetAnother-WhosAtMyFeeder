@@ -3,7 +3,6 @@ import type { components } from './generated/openapi';
 
 export type Taxon = components['schemas']['TaxonResponse'];
 type TaxonLineage = components['schemas']['TaxonLineageResponse'];
-type TaxonChildren = components['schemas']['TaxonChildrenResponse'];
 export type TaxonSearchHit = components['schemas']['TaxonSearchHitResponse'];
 export type TaxonSearchResponse = components['schemas']['TaxonSearchResponse'];
 export type TaxonFacts = components['schemas']['TaxonFactsItem'];
@@ -65,15 +64,6 @@ export async function fetchTaxonLineage(taxonId: number, signal?: AbortSignal): 
         timeoutMs: 15_000
     });
     return handleResponse<TaxonLineage>(response);
-}
-
-/** The taxa directly beneath one, in the source's order. */
-export async function fetchTaxonChildren(taxonId: number, signal?: AbortSignal): Promise<TaxonChildren> {
-    const response = await apiFetch(`${API_BASE}/taxonomy/${encodeURIComponent(String(taxonId))}/children`, {
-        signal,
-        timeoutMs: 15_000
-    });
-    return handleResponse<TaxonChildren>(response);
 }
 
 /** Every taxon at or above a species recorded here, with what was recorded: the whole tree in one read. */

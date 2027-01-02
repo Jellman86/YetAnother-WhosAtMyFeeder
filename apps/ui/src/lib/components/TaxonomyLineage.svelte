@@ -8,7 +8,7 @@
     import { logger } from '../utils/logger';
     import { TaxonFactsStore } from '../utils/taxon-facts.svelte';
     import { isHoverPointer, isKeyboardFocus, TaxonPeek } from '../utils/taxon-peek.svelte';
-    import FamilyTreeDialog from './FamilyTreeDialog.svelte';
+    import FamilyTreeLink from './family-tree/FamilyTreeLink.svelte';
     import TaxonCard from './TaxonCard.svelte';
     import TaxonNameText from './TaxonNameText.svelte';
 
@@ -28,20 +28,21 @@
         commonName?: string | null;
         /** A Garden animal: the catalogue holds only the model's animals, so no count is worldwide. */
         subject?: 'bird' | 'animal';
+        /** Opens the family tree at this taxon; without it the link is followed by the browser. */
+        onNavigate?: (path: string) => void;
         /** Chrome around the lineage, such as a rule above it, drawn only when there is a lineage. */
         class?: string;
     }
 
-    let { scientificName, taxonId = null, rank = null, commonName = null, subject = 'bird', class: className = '' }: Props = $props();
+    let { scientificName, taxonId = null, rank = null, commonName = null, subject = 'bird', onNavigate, class: className = '' }: Props = $props();
 
     let catalogueLineage = $state.raw<Taxon[] | null>(null);
     // One bird, one name: the taxon this record is about is named as its heading names it.
     const lineage = $derived(catalogueLineage ? [...withRecordName(catalogueLineage, scientificName, commonName)] : null);
     let loading = $state(true);
-    let open = $state(false);
     const peek = new TaxonPeek();
-    // What this install recorded, shared by the ladder's card and the tree it opens. Asked for when
-    // a card first opens, so a record that is only read costs nothing more.
+    // What this install recorded, for the ladder's card. Asked for when a card first opens, so a
+    // record that is only read costs nothing more.
     const facts = new TaxonFactsStore();
 
     $effect(() => {
@@ -212,17 +213,8 @@
                 })}
             </p>
         {/if}
-        <button type="button" class="btn btn-secondary min-h-11 px-4" onclick={() => {
-                peek.close();
-                open = true;
-            }} data-taxonomy-open-tree>
-            {$_('taxonomy.open', { default: 'Open the family tree' })}
-        </button>
+        <FamilyTreeLink taxonId={taxonSteps.at(-1)?.taxon_id} {onNavigate} />
     </section>
 {/if}
 
 <TaxonCard {peek} {facts} {subject} />
-
-{#if open && lineage}
-    <FamilyTreeDialog {lineage} {facts} {subject} onclose={() => (open = false)} />
-{/if}

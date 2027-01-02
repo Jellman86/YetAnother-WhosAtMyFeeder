@@ -653,20 +653,25 @@
     function handleExplorerLinkClick(event: MouseEvent): void {
         if (!explorerLink || !onNavigate || !isPlainClick(event)) return;
         event.preventDefault();
-        leaveForExplorer(explorerLink.path, onNavigate);
+        leaveFor(explorerLink.path, onNavigate);
     }
 
     /** The address is passed in, read before closing: closing clears the period this was opened from. */
-    function leaveForExplorer(path: string, navigate: (path: string) => void): void {
+    function leaveFor(path: string, navigate: (path: string) => void): void {
         onclose();
         navigate(path);
     }
+
+    const leaveForTree = $derived.by(() => {
+        const navigate = onNavigate;
+        return navigate ? (path: string): void => leaveFor(path, navigate) : undefined;
+    });
 
     /** Every Unknown bird, whatever period this was opened from: the button names none. */
     function handleOpenExplorer() {
         const everyVisit = explorerSpeciesFilter ? buildSpeciesExplorerLink({ speciesFilter: explorerSpeciesFilter }) : null;
         if (!everyVisit) return;
-        if (onNavigate) leaveForExplorer(everyVisit.path, onNavigate);
+        if (onNavigate) leaveFor(everyVisit.path, onNavigate);
         else window.location.assign(toAppPath(everyVisit.path));
     }
 
@@ -992,7 +997,7 @@
                 {/if}
 
                 {#if !isUnknownBird && lineageName}
-                    <TaxonomyLineage scientificName={lineageName} commonName={commonName} class="border-t border-line pt-8" />
+                    <TaxonomyLineage scientificName={lineageName} commonName={commonName} onNavigate={leaveForTree} class="border-t border-line pt-8" />
                 {/if}
 
                 <!-- Species Description -->
