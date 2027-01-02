@@ -258,3 +258,69 @@ def test_confidence_floor_uses_raw_consensus_median_not_reranked_score():
         False,
         "below_confidence_floor",
     )
+
+
+def test_whole_view_video_input_never_qualifies_for_video_consensus_feedback():
+    by_arg = extract_video_consensus_evidence(
+        {
+            "label": "Downy Woodpecker",
+            "score": 0.90,
+            "temporal_supporting_frames": 4,
+            "temporal_confident_frames": 4,
+            "temporal_support_ratio": 1.0,
+        },
+        video_diagnostics={"outcome": "accepted"},
+        video_input_source="full_frame",
+        video_score=0.90,
+    )
+    assert qualifies_for_video_consensus_feedback(by_arg, min_confidence_floor=0.70) == (
+        False,
+        "whole_view_video",
+    )
+
+    by_result_flag = extract_video_consensus_evidence(
+        {
+            "label": "Downy Woodpecker",
+            "score": 0.90,
+            "input_source": "video_evidence_full_frame",
+            "input_is_cropped": False,
+            "temporal_supporting_frames": 4,
+            "temporal_confident_frames": 4,
+            "temporal_support_ratio": 1.0,
+        },
+        video_diagnostics={"outcome": "accepted"},
+        video_score=0.90,
+    )
+    assert qualifies_for_video_consensus_feedback(by_result_flag, min_confidence_floor=0.70) == (
+        False,
+        "whole_view_video",
+    )
+
+    by_diag_source = extract_video_consensus_evidence(
+        {
+            "label": "Downy Woodpecker",
+            "score": 0.90,
+        },
+        video_diagnostics={
+            "outcome": "accepted",
+            "sources": {
+                "full_frame": {
+                    "reason": "accepted",
+                    "confident_frames": 4,
+                    "top_candidates": [
+                        {
+                            "label": "Downy Woodpecker",
+                            "supporting_frames": 4,
+                            "support_ratio": 1.0,
+                            "median_score": 0.90,
+                        }
+                    ],
+                }
+            },
+        },
+        video_score=0.90,
+    )
+    assert qualifies_for_video_consensus_feedback(by_diag_source, min_confidence_floor=0.70) == (
+        False,
+        "whole_view_video",
+    )

@@ -1406,3 +1406,510 @@ async def test_delete_all_if_count_is_withdraws_video_feedback_only():
         assert len(await _feedback_rows_for(ev_man)) == 1
     finally:
         await _cleanup_events(ev_vid, ev_man)
+
+
+@pytest.mark.asyncio
+async def test_held_capture_neither_stores_nor_counts_video_consensus_through_hold_and_undo(
+    client: httpx.AsyncClient,
+):
+    """Held captures never store video_consensus and never count existing ones while held,
+    including when put on hold later or restored to hold by undo; owner decisions still count."""
+    from app.config_models import BlockedSpeciesEntry
+
+    original_held = list(settings.classification.held_species)
+    camera = f"cam-held-{uuid.uuid4().hex[:6]}"
+    model_id = "eva02_large_inat21"
+    ev_renamed_to_held = f"vc-held-rename-{uuid.uuid4().hex[:8]}"
+    ev_direct_held = f"vc-held-direct-{uuid.uuid4().hex[:8]}"
+    ev_held_later = f"vc-held-later-{uuid.uuid4().hex[:8]}"
+    ev_visible_control = f"vc-held-visible-{uuid.uuid4().hex[:8]}"
+
+    try:
+        settings.classification.held_species = [
+            BlockedSpeciesEntry(
+                scientific_name="Dryobates pubescens",
+                common_name="Downy Woodpecker",
+                taxa_id=792988,
+            )
+        ]
+
+        async with get_db() as db:
+            repo = DetectionRepository(db)
+            await repo.create(_make_detection(ev_renamed_to_held, camera=camera, label="Hairy Woodpecker", score=0.72))
+            await repo.create(
+                Detection(
+                    detection_time=datetime(2026, 12, 30, 10, 1, 0),
+                    detection_index=12,
+                    score=0.88,
+                    display_name="Downy Woodpecker",
+                    category_name="Downy Woodpecker",
+                    scientific_name="Dryobates pubescens",
+                    common_name="Downy Woodpecker",
+                    taxa_id=792988,
+                    frigate_event=ev_direct_held,
+                    camera_name=camera,
+                    classification_model_id=model_id,
+                    held_for_review=True,
+                    classification_input=ClassificationEvidence(source="frigate_snapshot_cropped", is_cropped=True),
+                )
+            )
+            await repo.create(_make_detection(ev_held_later, camera=camera, label="Downy Woodpecker", score=0.88))
+            await repo.create(_make_detection(ev_visible_control, camera=camera, label="Hairy Woodpecker", score=0.72))
+
+        svc = DetectionService(_mock_classifier(model_id))
+        with (
+            patch(
+                "app.services.detection_service._lookup_capture_taxonomy",
+                new=AsyncMock(
+                    side_effect=lambda label, **_kw: (
+                        {
+                            "scientific_name": "Dryobates pubescens",
+                            "common_name": "Downy Woodpecker",
+                            "taxa_id": 792988,
+                        }
+                        if label == "Downy Woodpecker"
+                        else {
+                            "scientific_name": "Cyanocitta cristata",
+                            "common_name": "Blue Jay",
+                            "taxa_id": 8229,
+                        }
+                    )
+                ),
+            ),
+            patch(
+                "app.services.audio.audio_service.audio_service.correlate_species",
+                new=AsyncMock(return_value=(False, None, None)),
+            ),
+            patch.object(svc, "_broadcast_identification_update", new=AsyncMock()),
+            patch(
+                "app.services.garden_domestic_service.garden_domestic_service.move_renamed_detection",
+                new=AsyncMock(return_value=None),
+            ),
+        ):
+            # (a) Video renames capture to a held species -> capture waits for owner, NO lesson stored.
+            applied_held = await svc.apply_video_result(
+                frigate_event=ev_renamed_to_held,
+                video_label="Downy Woodpecker",
+                video_score=0.90,
+                video_index=12,
+                video_model_id=model_id,
+                video_input_source="frigate_hint_crop",
+                video_diagnostics=_accepted_diagnostics(supporting=4, confident=4, score=0.90),
+                video_consensus_evidence={
+                    "temporal_supporting_frames": 4,
+                    "temporal_confident_frames": 4,
+                    "temporal_support_ratio": 1.0,
+                    "score": 0.90,
+                },
+            )
+            assert applied_held is True
+            async with get_db() as db:
+                stored_held = await DetectionRepository(db).get_by_frigate_event(ev_renamed_to_held)
+            assert stored_held is not None and stored_held.held_for_review is True
+            assert await _feedback_rows_for(ev_renamed_to_held) == []
+
+            # Control: ordinary visible cropped capture renamed to a non-held species still teaches.
+            applied_vis = await svc.apply_video_result(
+                frigate_event=ev_visible_control,
+                video_label="Blue Jay",
+                video_score=0.90,
+                video_index=14,
+                video_model_id=model_id,
+                video_input_source="frigate_hint_crop",
+                video_diagnostics=_accepted_diagnostics(supporting=4, confident=4, score=0.90, label="Blue Jay"),
+                video_consensus_evidence={
+                    "temporal_supporting_frames": 4,
+                    "temporal_confident_frames": 4,
+                    "temporal_support_ratio": 1.0,
+                    "score": 0.90,
+                },
+            )
+            assert applied_vis is True
+            assert [r[5] for r in await _feedback_rows_for(ev_visible_control)] == [FEEDBACK_SOURCE_VIDEO_CONSENSUS]
+
+        # (b) Direct repository insert also refuses held_for_review = 1.
+        async with get_db() as db:
+            repo = DetectionRepository(db)
+            assert not await repo.insert_classification_feedback(
+                frigate_event=ev_direct_held,
+                camera_name=camera,
+                model_id=model_id,
+                predicted_label="Hairy Woodpecker",
+                corrected_label="Downy Woodpecker",
+                predicted_score=0.72,
+                source=FEEDBACK_SOURCE_VIDEO_CONSENSUS,
+                expected_category_name="Downy Woodpecker",
+                commit=True,
+            )
+        assert await _feedback_rows_for(ev_direct_held) == []
+
+        # (c) Existing video_consensus row is ignored as soon as the capture is put on hold later.
+        async with get_db() as db:
+            repo = DetectionRepository(db)
+            assert await repo.insert_classification_feedback(
+                frigate_event=ev_held_later,
+                camera_name=camera,
+                model_id=model_id,
+                predicted_label="Hairy Woodpecker",
+                corrected_label="Downy Woodpecker",
+                predicted_score=0.72,
+                source=FEEDBACK_SOURCE_VIDEO_CONSENSUS,
+                expected_category_name="Downy Woodpecker",
+                commit=True,
+            )
+            await db.execute("UPDATE detections SET held_for_review = 1 WHERE frigate_event = ?", (ev_held_later,))
+            await db.commit()
+
+        # Remove control event's feedback before checking personalization solely on ev_held_later.
+        async with get_db() as db:
+            await db.execute("DELETE FROM classification_feedback WHERE frigate_event = ?", (ev_visible_control,))
+            await db.commit()
+
+        p_svc = PersonalizationService(min_feedback_tags=1, video_consensus_weight=1.0)
+        base_results = [
+            {"label": "Hairy Woodpecker", "score": 0.55},
+            {"label": "Downy Woodpecker", "score": 0.45},
+        ]
+        reranked_while_held = await p_svc.rerank(
+            camera_name=camera,
+            model_id=model_id,
+            results=base_results,
+        )
+        assert reranked_while_held == base_results
+        count_while_held, rows_while_held = await p_svc._load_feedback_rows(
+            camera_name=camera,
+            model_id=model_id,
+            labels=["Hairy Woodpecker"],
+        )
+        assert count_while_held == 0.0
+        assert rows_while_held == []
+
+        # (d) Owner hides the held capture and clicks Undo -> capture is back on hold, still not counted.
+        with (
+            patch("app.routers.events.broadcaster.broadcast", new=AsyncMock()),
+            patch("app.routers.events.batch_check_clips", new=AsyncMock(return_value={})),
+        ):
+            hidden = await client.post(f"/api/events/{ev_held_later}/hide", json={"hidden": True})
+            assert hidden.status_code == 200, hidden.text
+            undo_token = hidden.json()["undo_token"]
+            assert undo_token
+
+            undone = await client.post(f"/api/events/{ev_held_later}/undo-decision", json={"undo_token": undo_token})
+            assert undone.status_code == 200, undone.text
+
+        async with get_db() as db:
+            restored = await DetectionRepository(db).get_by_frigate_event(ev_held_later)
+        assert restored is not None and restored.held_for_review is True
+        count_after_undo, rows_after_undo = await p_svc._load_feedback_rows(
+            camera_name=camera,
+            model_id=model_id,
+            labels=["Hairy Woodpecker"],
+        )
+        assert count_after_undo == 0.0
+        assert rows_after_undo == []
+
+        # (e) After the owner decides (renames), their manual_tag decision is what counts.
+        with (
+            patch(
+                "app.routers.events.taxonomy_service.get_names",
+                new=AsyncMock(
+                    return_value={
+                        "scientific_name": "Melanerpes carolinus",
+                        "common_name": "Red-bellied Woodpecker",
+                        "taxa_id": 18205,
+                    }
+                ),
+            ),
+            patch(
+                "app.routers.events.audio_service.correlate_species", new=AsyncMock(return_value=(False, None, None))
+            ),
+            patch("app.routers.events.broadcaster.broadcast", new=AsyncMock()),
+            patch("app.routers.events.batch_check_clips", new=AsyncMock(return_value={})),
+            patch("app.routers.events._get_active_model_id_for_feedback", return_value=model_id),
+        ):
+            renamed = await client.patch(
+                f"/api/events/{ev_held_later}",
+                json={"display_name": "Red-bellied Woodpecker", "expected_category_name": "Downy Woodpecker"},
+            )
+            assert renamed.status_code == 200, renamed.text
+
+        rows_after_decision = await _feedback_rows_for(ev_held_later)
+        assert [r[5] for r in rows_after_decision] == [FEEDBACK_SOURCE_MANUAL_TAG]
+        expected_corrected = rows_after_decision[0][3]
+        assert expected_corrected in {"Red-bellied Woodpecker", "Melanerpes carolinus"}
+        count_after_decision, loaded_after_decision = await p_svc._load_feedback_rows(
+            camera_name=camera,
+            model_id=model_id,
+            labels=["Downy Woodpecker"],
+        )
+        assert count_after_decision >= 1.0
+        assert any(r["corrected_label"] == expected_corrected for r in loaded_after_decision)
+    finally:
+        settings.classification.held_species = original_held
+        await _cleanup_events(ev_renamed_to_held, ev_direct_held, ev_held_later, ev_visible_control)
+
+
+@pytest.mark.asyncio
+async def test_whole_view_video_reading_does_not_record_video_consensus_feedback():
+    """Uncropped, whole-view video readings never teach, while cropped video agreement
+    on an ordinary visible capture still records and stays idempotent on replay."""
+    ev_full_frame = f"vc-wv-full-{uuid.uuid4().hex[:8]}"
+    ev_evidence_only = f"vc-wv-ev-{uuid.uuid4().hex[:8]}"
+    ev_repo_guard = f"vc-wv-repo-{uuid.uuid4().hex[:8]}"
+    ev_cropped_ok = f"vc-wv-crop-{uuid.uuid4().hex[:8]}"
+
+    async with get_db() as db:
+        repo = DetectionRepository(db)
+        for ev in (ev_full_frame, ev_evidence_only, ev_cropped_ok):
+            await repo.upsert_if_higher_score(
+                _make_detection(
+                    ev,
+                    label="Hairy Woodpecker",
+                    score=0.72,
+                    is_cropped=True,
+                    input_source="frigate_snapshot_cropped",
+                )
+            )
+        await repo.create(
+            _make_detection(
+                ev_repo_guard,
+                label="Downy Woodpecker",
+                score=0.88,
+                is_cropped=False,
+                input_source="full_frame",
+            )
+        )
+
+    svc = DetectionService(_mock_classifier())
+    try:
+        with (
+            patch(
+                "app.services.detection_service._lookup_capture_taxonomy",
+                new=AsyncMock(
+                    return_value={
+                        "scientific_name": "Dryobates pubescens",
+                        "common_name": "Downy Woodpecker",
+                        "taxa_id": 792988,
+                    }
+                ),
+            ),
+            patch(
+                "app.services.audio.audio_service.audio_service.correlate_species",
+                new=AsyncMock(return_value=(False, None, None)),
+            ),
+            patch.object(svc, "_broadcast_identification_update", new=AsyncMock()),
+            patch(
+                "app.services.garden_domestic_service.garden_domestic_service.move_renamed_detection",
+                new=AsyncMock(return_value=None),
+            ),
+        ):
+            # (a) Cropped initial photo, whole-view video (video_input_source="full_frame") -> refused.
+            applied_full = await svc.apply_video_result(
+                frigate_event=ev_full_frame,
+                video_label="Downy Woodpecker",
+                video_score=0.90,
+                video_index=12,
+                video_model_id="eva02_large_inat21",
+                video_input_source="full_frame",
+                input_evidence=ClassificationEvidence(source="full_frame", is_cropped=False),
+                video_diagnostics=_accepted_diagnostics(source="full_frame", supporting=4, confident=4, score=0.90),
+                video_consensus_evidence={
+                    "input_source": "full_frame",
+                    "input_is_cropped": False,
+                    "temporal_supporting_frames": 4,
+                    "temporal_confident_frames": 4,
+                    "temporal_support_ratio": 1.0,
+                    "score": 0.90,
+                },
+            )
+            assert applied_full is True
+            assert await _feedback_rows_for(ev_full_frame) == []
+
+            # (b) Whole-view input_evidence even without video_input_source="full_frame" -> refused.
+            applied_ev = await svc.apply_video_result(
+                frigate_event=ev_evidence_only,
+                video_label="Downy Woodpecker",
+                video_score=0.90,
+                video_index=12,
+                video_model_id="eva02_large_inat21",
+                video_input_source=None,
+                input_evidence=ClassificationEvidence(source="video_evidence_full_frame", is_cropped=False),
+                video_diagnostics=_accepted_diagnostics(source="full_frame", supporting=4, confident=4, score=0.90),
+                video_consensus_evidence={
+                    "temporal_supporting_frames": 4,
+                    "temporal_confident_frames": 4,
+                    "temporal_support_ratio": 1.0,
+                    "score": 0.90,
+                },
+            )
+            assert applied_ev is True
+            assert await _feedback_rows_for(ev_evidence_only) == []
+
+            # (c) Cropped initial photo AND cropped video still teaches (and re-running stays idempotent).
+            for _ in range(2):
+                applied_crop = await svc.apply_video_result(
+                    frigate_event=ev_cropped_ok,
+                    video_label="Downy Woodpecker",
+                    video_score=0.90,
+                    video_index=12,
+                    video_model_id="eva02_large_inat21",
+                    video_input_source="frigate_hint_crop",
+                    input_evidence=ClassificationEvidence(source="frigate_hint_crop", is_cropped=True),
+                    video_diagnostics=_accepted_diagnostics(
+                        source="frigate_hint_crop", supporting=4, confident=4, score=0.90
+                    ),
+                    video_consensus_evidence={
+                        "input_source": "frigate_hint_crop",
+                        "input_is_cropped": True,
+                        "temporal_supporting_frames": 4,
+                        "temporal_confident_frames": 4,
+                        "temporal_support_ratio": 1.0,
+                        "score": 0.90,
+                    },
+                )
+                assert applied_crop is True
+            assert len(await _feedback_rows_for(ev_cropped_ok)) == 1
+
+        # (d) Direct repository insert rejects video_consensus when detection's current input is whole-view.
+        async with get_db() as db:
+            repo = DetectionRepository(db)
+            assert not await repo.insert_classification_feedback(
+                frigate_event=ev_repo_guard,
+                camera_name="feeder-north",
+                model_id="eva02_large_inat21",
+                predicted_label="Hairy Woodpecker",
+                corrected_label="Downy Woodpecker",
+                predicted_score=0.72,
+                source=FEEDBACK_SOURCE_VIDEO_CONSENSUS,
+                expected_category_name="Downy Woodpecker",
+                commit=True,
+            )
+        assert await _feedback_rows_for(ev_repo_guard) == []
+    finally:
+        await _cleanup_events(ev_full_frame, ev_evidence_only, ev_repo_guard, ev_cropped_ok)
+
+
+@pytest.mark.asyncio
+async def test_move_to_garden_and_cleanup_paths_withdraw_video_consensus_without_touching_manual_tag():
+    """GardenRepository.move_detection_to_garden, DailyTotalsRepository.delete_lost_capture,
+    and DailyTotalsRepository.seal_and_delete_older_than remove video_consensus in the same
+    transaction while preserving manual_tag rows."""
+    from datetime import timedelta, timezone
+
+    from app.repositories.daily_totals_repository import DailyTotalsRepository
+    from app.services.garden_domestic_service import garden_domestic_service
+
+    original_beta = settings.system.beta_garden_animals
+    original_domestic = list(settings.frigate.garden_domestic_birds)
+
+    camera = f"cam-garden-{uuid.uuid4().hex[:6]}"
+    ev_garden = f"vc-garden-{uuid.uuid4().hex[:8]}"
+    ev_lost_vid = f"vc-lost-vid-{uuid.uuid4().hex[:8]}"
+    ev_lost_man = f"vc-lost-man-{uuid.uuid4().hex[:8]}"
+    ev_aged_vid = f"vc-aged-vid-{uuid.uuid4().hex[:8]}"
+    ev_aged_man = f"vc-aged-man-{uuid.uuid4().hex[:8]}"
+
+    old_time = datetime(2025, 1, 10, 9, 0, 0)
+    cutoff = datetime(2025, 2, 1, 0, 0, 0)
+    now = datetime(2025, 3, 1, 12, 0, 0, tzinfo=timezone.utc)
+
+    try:
+        settings.system.beta_garden_animals = True
+        settings.frigate.garden_domestic_birds = ["chicken"]
+
+        async with get_db() as db:
+            repo = DetectionRepository(db)
+            await repo.create(
+                Detection(
+                    detection_time=old_time,
+                    detection_index=5,
+                    score=0.92,
+                    display_name="Gallus gallus",
+                    category_name="Gallus gallus",
+                    scientific_name="Gallus gallus",
+                    common_name="Chicken",
+                    frigate_event=ev_garden,
+                    camera_name=camera,
+                    classification_model_id="eva02_large_inat21",
+                    classification_input=ClassificationEvidence(source="frigate_snapshot_cropped", is_cropped=True),
+                )
+            )
+            await repo.create(_make_detection(ev_lost_vid, camera=camera, label="Downy Woodpecker", score=0.90))
+            await repo.create(_make_detection(ev_lost_man, camera=camera, label="European Robin", score=0.90))
+            aged_vid = _make_detection(ev_aged_vid, camera=camera, label="Downy Woodpecker", score=0.90)
+            aged_vid.detection_time = old_time
+            await repo.create(aged_vid)
+            aged_man = _make_detection(ev_aged_man, camera=camera, label="European Robin", score=0.90)
+            aged_man.detection_time = old_time
+            await repo.create(aged_man)
+
+            for ev, pred, corr, src in (
+                (ev_garden, "Ring-necked Pheasant", "Gallus gallus", FEEDBACK_SOURCE_VIDEO_CONSENSUS),
+                (ev_lost_vid, "Hairy Woodpecker", "Downy Woodpecker", FEEDBACK_SOURCE_VIDEO_CONSENSUS),
+                (ev_lost_man, "House Sparrow", "European Robin", FEEDBACK_SOURCE_MANUAL_TAG),
+                (ev_aged_vid, "Hairy Woodpecker", "Downy Woodpecker", FEEDBACK_SOURCE_VIDEO_CONSENSUS),
+                (ev_aged_man, "House Sparrow", "European Robin", FEEDBACK_SOURCE_MANUAL_TAG),
+            ):
+                assert await repo.insert_classification_feedback(
+                    frigate_event=ev,
+                    camera_name=camera,
+                    model_id="eva02_large_inat21",
+                    predicted_label=pred,
+                    corrected_label=corr,
+                    predicted_score=0.72,
+                    source=src,
+                    expected_category_name=corr if src == FEEDBACK_SOURCE_VIDEO_CONSENSUS else None,
+                    commit=True,
+                )
+
+        # (a) Move to Garden withdraws video_consensus in the same transaction; cleanup cannot resurrect it.
+        with patch("app.services.garden_domestic_service.broadcaster.broadcast", new=AsyncMock()):
+            moved = await garden_domestic_service.move_detection(ev_garden)
+        assert moved is not None
+        assert await _feedback_rows_for(ev_garden) == []
+
+        # (b) Deleting a lost capture withdraws video_consensus but preserves manual_tag.
+        async with get_db() as db:
+            totals_repo = DailyTotalsRepository(db)
+            assert await totals_repo.delete_lost_capture(ev_lost_vid, zone=timezone.utc, now=now) is True
+            assert await totals_repo.delete_lost_capture(ev_lost_man, zone=timezone.utc, now=now) is True
+        assert await _feedback_rows_for(ev_lost_vid) == []
+        assert [r[5] for r in await _feedback_rows_for(ev_lost_man)] == [FEEDBACK_SOURCE_MANUAL_TAG]
+
+        # (c) Retention age cleanup withdraws video_consensus for removed rows and preserves manual_tag.
+        async with get_db() as db:
+            totals_repo = DailyTotalsRepository(db)
+            deleted = await totals_repo.seal_and_delete_older_than(
+                cutoff + timedelta(days=1),
+                zone=timezone.utc,
+                now=now,
+                preserve_favorites=False,
+                species_floor=0,
+            )
+            assert deleted >= 3
+        assert await _feedback_rows_for(ev_garden) == []
+        assert await _feedback_rows_for(ev_aged_vid) == []
+        assert [r[5] for r in await _feedback_rows_for(ev_aged_man)] == [FEEDBACK_SOURCE_MANUAL_TAG]
+
+        p_svc = PersonalizationService(min_feedback_tags=1, video_consensus_weight=1.0)
+        count_after, rows_after = await p_svc._load_feedback_rows(
+            camera_name=camera,
+            model_id="eva02_large_inat21",
+            labels=["Ring-necked Pheasant", "Hairy Woodpecker"],
+            allowed_sources=(FEEDBACK_SOURCE_VIDEO_CONSENSUS,),
+        )
+        assert count_after == 0.0
+        assert rows_after == []
+    finally:
+        settings.system.beta_garden_animals = original_beta
+        settings.frigate.garden_domestic_birds = original_domestic
+        async with get_db() as db:
+            await db.execute("DELETE FROM garden_captures WHERE frigate_event = ?", (ev_garden,))
+            await db.execute(
+                "DELETE FROM lost_captures WHERE frigate_event IN (?, ?)",
+                (ev_lost_vid, ev_lost_man),
+            )
+            await db.execute("DELETE FROM species_daily_totals WHERE day = '2025-01-10'")
+            await db.execute("DELETE FROM daily_totals_days WHERE day = '2025-01-10'")
+            await db.commit()
+        await _cleanup_events(ev_garden, ev_lost_vid, ev_lost_man, ev_aged_vid, ev_aged_man)

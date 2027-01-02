@@ -980,6 +980,14 @@ class GardenRepository:
         if not hidden.rowcount:
             await self.db.rollback()
             return None
+        from app.repositories.detection_repository import DetectionRepository
+        from app.services.personalization_service import FEEDBACK_SOURCE_VIDEO_CONSENSUS
+
+        await DetectionRepository(self.db).delete_classification_feedback_for_event(
+            event_id,
+            source=FEEDBACK_SOURCE_VIDEO_CONSENSUS,
+            commit=False,
+        )
         await sealed_days.after_write(sealed_day)
         await self.db.commit()
         return MovedToGarden(capture_id=capture_id, was_held=bool(waiting and waiting[0]))

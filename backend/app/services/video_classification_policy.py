@@ -396,6 +396,7 @@ class VideoConsensusFeedbackEvidence:
     score: float
     outcome: str | None = None
     personalized_rerank_overturned: bool = False
+    is_whole_view: bool = False
 
 
 def extract_video_consensus_evidence(
@@ -441,21 +442,25 @@ def extract_video_consensus_evidence(
         if isinstance(result_score, (int, float)) and not isinstance(result_score, bool):
             fallback_score = float(result_score)
 
+    resolved_source_key = str(
+        video_input_source or (result.get("input_source") if isinstance(result, Mapping) else "") or ""
+    ).strip()
+
     if isinstance(video_diagnostics, Mapping):
         sources = video_diagnostics.get("sources")
         if isinstance(sources, Mapping):
-            source_key = str(
-                video_input_source or (result.get("input_source") if isinstance(result, Mapping) else "") or ""
-            ).strip()
+            source_key = resolved_source_key
             source_diag = sources.get(source_key) if source_key else None
             if not isinstance(source_diag, Mapping):
-                accepted_sources = [
-                    diag
-                    for diag in sources.values()
+                accepted_entries = [
+                    (str(key).strip(), diag)
+                    for key, diag in sources.items()
                     if isinstance(diag, Mapping) and str(diag.get("reason") or "").strip().lower() == "accepted"
                 ]
-                if len(accepted_sources) == 1:
-                    source_diag = accepted_sources[0]
+                if len(accepted_entries) == 1:
+                    source_key, source_diag = accepted_entries[0]
+                    if source_key:
+                        resolved_source_key = source_key
             if isinstance(source_diag, Mapping):
                 diag_confident = source_diag.get("confident_frames")
                 top_candidates = source_diag.get("top_candidates")
@@ -499,6 +504,21 @@ def extract_video_consensus_evidence(
     else:
         support_ratio = min(support_ratio, computed_ratio)
 
+    from app.services.classification_input_provenance import classification_evidence
+
+    is_whole_view = False
+    for candidate_input in (
+        dict(result) if isinstance(result, Mapping) else None,
+        {"input_source": video_input_source} if video_input_source else None,
+        {"input_source": resolved_source_key} if resolved_source_key else None,
+    ):
+        if candidate_input is None:
+            continue
+        parsed_input = classification_evidence(candidate_input)
+        if parsed_input is not None and parsed_input.is_whole_view:
+            is_whole_view = True
+            break
+
     return VideoConsensusFeedbackEvidence(
         supporting_frames=supporting,
         confident_frames=confident,
@@ -506,6 +526,7 @@ def extract_video_consensus_evidence(
         score=score,
         outcome=outcome,
         personalized_rerank_overturned=personalized_rerank_overturned,
+        is_whole_view=is_whole_view,
     )
 
 
@@ -517,6 +538,8 @@ def qualifies_for_video_consensus_feedback(
     """Return whether video temporal consensus is strong enough to teach initial identification."""
     if evidence is None:
         return False, "missing_evidence"
+    if evidence.is_whole_view:
+        return False, "whole_view_video"
     if evidence.outcome is not None and evidence.outcome != "accepted":
         return False, "abstained"
     if evidence.personalized_rerank_overturned:

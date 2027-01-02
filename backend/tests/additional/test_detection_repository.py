@@ -173,21 +173,27 @@ class TestDetectionRepository:
 
     @pytest.mark.asyncio
     async def test_delete_older_than(self, mock_db):
-        """Test deleting old detections and their diagnostic traces."""
+        """Old detections go with their diagnostic traces and video lessons, in one commit."""
         from app.repositories.detection_repository import DetectionRepository
 
         repo = DetectionRepository(mock_db)
         mock_db.queue_cursor(MockCursor(fetchall_result=[("evt-1",), ("evt-2",)]))
         mock_db.queue_cursor(MockCursor(rowcount=2))
+        mock_db.queue_cursor(MockCursor(fetchone_result=(1,)))  # classification_feedback exists
+        mock_db.queue_cursor(MockCursor(rowcount=1))
         mock_db.queue_cursor(MockCursor(fetchall_result=[]))
 
         cutoff = datetime.now() - timedelta(days=90)
         deleted_count = await repo.delete_older_than(cutoff)
 
         assert deleted_count == 2
-        assert len(mock_db.execute_calls) == 3
-        assert "DELETE FROM detections" in mock_db.execute_calls[0][0][0]
-        assert "capture_diagnostic_traces" in mock_db.execute_calls[1][0][0]
+        deletes = [args for args, _ in mock_db.execute_calls if "DELETE FROM" in args[0]]
+        assert len(deletes) == 4
+        assert "DELETE FROM detections" in deletes[0][0]
+        assert "DELETE FROM capture_diagnostic_traces" in deletes[1][0]
+        assert "DELETE FROM classification_feedback" in deletes[2][0]
+        assert deletes[2][1] == ["video_consensus", "evt-1", "evt-2"]
+        assert "DELETE FROM detections" in deletes[3][0]  # the next batch, which finds nothing
         assert mock_db.commit.await_count == 1
 
     @pytest.mark.asyncio

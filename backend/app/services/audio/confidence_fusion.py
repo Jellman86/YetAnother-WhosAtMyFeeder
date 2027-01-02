@@ -260,6 +260,16 @@ def _format_offset_phrase(offset_seconds: int | None) -> str:
     return f"{minutes} min {seconds} s away"
 
 
+def _rounded_percent(score: float) -> int:
+    """Round a [0, 1] score to whole percentage points matching JS Math.round(score * 100)."""
+    return math.floor(score * 100.0 + 0.5)
+
+
+def _format_subpoint_percent(abs_delta: float) -> str:
+    pct = abs_delta * 100.0
+    return "<0.1%" if pct < 0.05 else f"{pct:.1f}%"
+
+
 def build_fusion_explanation(
     *,
     explanation_code: FusionExplanationCode,
@@ -270,10 +280,13 @@ def build_fusion_explanation(
     """Render a concise plain-language English explanation for API consumers."""
     species = species_name or "another species"
     offset = _format_offset_phrase(offset_seconds)
-    delta_points = max(1, round(abs(score_delta) * 100.0))
+    abs_delta = abs(score_delta)
+    delta_points = max(1, round(abs_delta * 100.0))
     delta_text = str(delta_points)
     point_word = "percentage point" if delta_points == 1 else "percentage points"
     short_point_word = "point" if delta_points == 1 else "points"
+    is_subpoint = 0.0 < abs_delta < NEGLIGIBLE_DELTA_THRESHOLD
+    subpoint_text = _format_subpoint_percent(abs_delta)
 
     templates: dict[FusionExplanationCode, str] = {
         "owner_confirmed": "Owner confirmed this species, so audio does not adjust the model score.",
@@ -296,7 +309,9 @@ def build_fusion_explanation(
             "No calls were heard on this camera's linked microphone inside the correlation window. Nearby calls were heard only on other microphones, so the visual score stays unchanged."
         ),
         "agreement_boosted": (
-            f"A matching {species} call heard {offset} supports the visual score, adding {delta_text} {point_word} within the bounded cap."
+            f"A matching {species} call heard {offset} supports the visual score, adding {subpoint_text} within the bounded cap."
+            if is_subpoint
+            else f"A matching {species} call heard {offset} supports the visual score, adding {delta_text} {point_word} within the bounded cap."
         ),
         "agreement_visual_floor": (
             f"A matching {species} call was heard {offset}, but the visual score is below the floor for audio to raise it."
@@ -308,7 +323,9 @@ def build_fusion_explanation(
             f"A matching {species} call heard {offset} supports this visit; the visual score is already near or at the upper cap."
         ),
         "disagreement_discounted": (
-            f"Nearby audio heard {species} {offset} rather than this species. The visual species stays unchanged with a small caution adjustment of {delta_text} {short_point_word}."
+            f"Nearby audio heard {species} {offset} rather than this species. The visual species stays unchanged with a small caution adjustment of {subpoint_text}."
+            if is_subpoint
+            else f"Nearby audio heard {species} {offset} rather than this species. The visual species stays unchanged with a small caution adjustment of {delta_text} {short_point_word}."
         ),
         "disagreement_neutral": (
             f"Nearby audio heard {species} {offset} rather than this species, too far in time or at a score boundary to adjust the score. The visual species stays unchanged."
@@ -540,6 +557,8 @@ def compute_confidence_fusion(
             explanation_code: FusionExplanationCode = "agreement_boosted"
         elif cap_reason == "headroom_cap" and uncapped_delta >= NEGLIGIBLE_DELTA_THRESHOLD:
             explanation_code = "agreement_at_ceiling"
+        elif actual_delta > 0.0 and _rounded_percent(fused) != _rounded_percent(v):
+            explanation_code = "agreement_boosted"
         else:
             explanation_code = "agreement_edge_of_window"
         return _result(
@@ -559,7 +578,9 @@ def compute_confidence_fusion(
         delta = -(penalty_cap * eff_evidence * low_taper)
         fused = max(0.0, v + delta)
         actual_delta = fused - v
-        if abs(actual_delta) >= NEGLIGIBLE_DELTA_THRESHOLD and actual_delta < 0.0:
+        if actual_delta < 0.0 and (
+            abs(actual_delta) >= NEGLIGIBLE_DELTA_THRESHOLD or _rounded_percent(fused) != _rounded_percent(v)
+        ):
             return _result(
                 agreement_state="disagreement",
                 fused_score=fused,

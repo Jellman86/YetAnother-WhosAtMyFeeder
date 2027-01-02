@@ -388,8 +388,14 @@ class DailyTotalsRepository(DetectionRepository):
                 await self.db.rollback()
                 return False
             from app.repositories.capture_diagnostics_repository import CaptureDiagnosticsRepository
+            from app.services.personalization_service import FEEDBACK_SOURCE_VIDEO_CONSENSUS
 
             await CaptureDiagnosticsRepository(self.db).delete_for_capture("bird", frigate_event, commit=False)
+            await self.delete_classification_feedback_for_event(
+                frigate_event,
+                source=FEEDBACK_SOURCE_VIDEO_CONSENSUS,
+                commit=False,
+            )
             await self.db.commit()
             return True
         except BaseException:
